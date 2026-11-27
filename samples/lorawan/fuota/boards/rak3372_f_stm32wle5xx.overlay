@@ -15,3 +15,8 @@
 &spi1 {
 	status = "disabled";
 };
+
+/* Keep the SysTick-based LoRaWAN receive windows aligned to the LSE. */
+&clk_msi {
+	msi-pll-mode;
+};
