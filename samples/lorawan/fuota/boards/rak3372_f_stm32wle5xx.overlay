@@ -1,0 +1,9 @@
+/* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+#include "../app.overlay"
+
+/* Keep the SysTick-based LoRaWAN receive windows aligned to the LSE. */
+&clk_msi {
+	msi-pll-mode;
+};
