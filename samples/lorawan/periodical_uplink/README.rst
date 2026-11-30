@@ -243,6 +243,52 @@ a downlink, the next uplink is followed by a line such as:
 MCUboot prints its own lines before the Zephyr banner. LoRa Basics Modem
 traces stay off unless ``CONFIG_USP_LOG_LEVEL_INF=y`` is set.
 
+Callback validation on hardware
+*******************************
+
+Use the opt-in ``prj_callback_validation.conf`` fragment for a USP build
+with Class B and the serial shell. The verification firmware uses the same
+board, region and OTAA configuration as the periodic-uplink sample.
+Build from the west workspace root. For RAK3372-F:
+
+.. code-block:: bash
+
+   west build --sysbuild -b rak3372_f/stm32wle5xx -d build/callback-validation-3372f \
+     rzi/samples/lorawan/periodical_uplink -- -DEXTRA_CONF_FILE=prj_callback_validation.conf
+
+For RAK4631, use ``-b rak4631/nrf52840/rzi`` and a separate build directory.
+Use a local credential overlay and the region configured on your test
+network. Connect the UART selected by ``zephyr,shell-uart`` at 115200 baud,
+8N1. On RAK3372-F this is LPUART1. The RAK4631 target uses UART1.
+
+Wait for ``Joined``, then submit one command at a time:
+
+.. code-block:: text
+
+   rzi_cb link_check
+   rzi_cb ping_slot_info
+   rzi_cb class_b
+
+``Accepted`` only confirms submission. A rejection prints the RZI error
+code and name. The first two commands log their network results separately:
+
+* ``LINK_CHECK: margin ...`` means a LinkCheck answer with readable data.
+  ``LINK_CHECK_INCOMPLETE: no answer`` and
+  ``LINK_CHECK_INCOMPLETE: answer data unavailable`` distinguish incomplete
+  results.
+* ``PING_SLOT_INFO: answered`` or ``PING_SLOT_INFO: no answer`` reports the
+  explicit PingSlotInfo request.
+* ``CLASS_B: ...`` reports device class acquisition separately. Use
+  ``rzi_cb class_b`` after the request-result checks to exercise these
+  state transitions, where the network supports Class B.
+
+Wait for the corresponding result before submitting another request. For
+the no-answer cases, use a controlled network setup that can omit the
+corresponding MAC answer. Record the firmware identifier, server conditions
+and serial output, including any overflow or test window that expires without
+an event. The shell fragment is intended for callback validation and should
+be used separately from the low-power configuration.
+
 Troubleshooting
 ***************
 

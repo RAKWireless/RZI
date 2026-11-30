@@ -324,6 +324,50 @@ Two stack status events report conditions LoRa Basics Modem detects on its own:
   `RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_USER_THRESHOLD` after too many uplinks without a
   downlink (see `rzi_lorawan_set_no_downlink_threshold()`).
 
+### LinkCheck and PingSlotInfo results
+
+- `RZI_LORAWAN_EVENT_LINK_CHECK` carries the existing LinkCheck result when
+  the network answered and the backend can read the answer data.
+- On USP/LBM, `RZI_LORAWAN_EVENT_LINK_CHECK_INCOMPLETE` reports either
+  `RZI_LORAWAN_LINK_CHECK_NO_ANSWER` or
+  `RZI_LORAWAN_LINK_CHECK_DATA_UNAVAILABLE` in
+  `event->link_check_incomplete`. In the second case the modem reported an
+  answer but could not read its data. The Zephyr backend continues to report
+  readable answers only.
+- After joining, `rzi_lorawan_request_ping_slot_info()` submits a one-shot
+  PingSlotInfo request on USP builds with Class B enabled. A zero return
+  means the modem accepted the request. An active backend without this
+  feature returns `-RZI_ERR_NOT_SUPPORTED`.
+- The USP/LBM network result arrives as
+  `RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO`. The field
+  `event->ping_slot_info_answered` indicates whether the network answered.
+  Read `RZI_LORAWAN_EVENT_CLASS_B` separately for Class B readiness. Setting
+  the periodicity only changes the setting. Automatic Class B management
+  follows LBM's own event behavior.
+
+Both additions use the existing `on_event()` subscription and dispatcher.
+Backend or queue event loss continues to use the existing overflow event.
+
+### LBM to RZI event mapping
+
+The RZI names in the middle column omit the RZI_LORAWAN_EVENT_ prefix.
+
+| USP/LBM source | RZI LoRaWAN event | Delivery and Zephyr backend differences |
+| --- | --- | --- |
+| SMTC_MODEM_EVENT_RESET | READY | USP configures the modem first. The Zephyr backend reports READY after its own startup. |
+| SMTC_MODEM_EVENT_JOINED | JOINED | Both backends report successful activation. |
+| SMTC_MODEM_EVENT_JOINFAIL | JOIN_FAILED | RZI reports final failure after the configured join attempts, rather than publishing every failed attempt. |
+| SMTC_MODEM_EVENT_TXDONE | TXDONE | The USP result maps to SENT, CONFIRMED, or NOT_SENT. The alternate backend maps its own send result to the same RZI status contract. |
+| SMTC_MODEM_EVENT_DOWNDATA | DOWNDATA | USP drains available frames. The Zephyr backend supplies the metadata available from its downlink hook. |
+| SMTC_MODEM_EVENT_LINK_CHECK | LINK_CHECK / LINK_CHECK_INCOMPLETE | USP distinguishes no answer from unreadable answer data. The Zephyr backend only reports readable answers where it supports LinkCheck. |
+| SMTC_MODEM_EVENT_LORAWAN_MAC_TIME | LORAWAN_MAC_TIME | USP reports success or timeout. Zephyr can signal a successful DeviceTime update from its downlink flags. |
+| SMTC_MODEM_EVENT_CLASS_B_PING_SLOT_INFO | CLASS_B_PING_SLOT_INFO | Separate USP result. The alternate Zephyr backend does not provide this event. |
+| SMTC_MODEM_EVENT_CLASS_B_STATUS | CLASS_B | USP maps readiness changes; RZI also emits acquisition or idle transitions for class selection. Zephyr does not support Class B. |
+| SMTC_MODEM_EVENT_REGIONAL_DUTY_CYCLE / SMTC_MODEM_EVENT_NO_DOWNLINK_THRESHOLD | REGIONAL_DUTY_CYCLE / NO_DOWNLINK_THRESHOLD | USP reports the modem status or threshold reasons. |
+| Event loss or backend failure | ERROR | RZI reports source or queue overflow and backend errors. |
+| RZI service lifecycle | STATE_CHANGED | The RZI service reports state transitions independently of the source events. |
+| LBM FUOTA and multicast-session progress | Separate FUOTA callbacks | The FUOTA service consumes these events when configured. See [FUOTA](fuota.md). |
+
 ## 5a. Link control
 
 These functions map one-to-one onto LoRa Basics Modem controls. A backend

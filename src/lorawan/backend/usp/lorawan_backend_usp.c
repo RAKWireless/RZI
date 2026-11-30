@@ -325,18 +325,8 @@ static void handle_event(const smtc_modem_event_t *source, int error)
 		rzi_lorawan_usp_publish(&event);
 		break;
 	case SMTC_MODEM_EVENT_LINK_CHECK:
-		if (source->event_data.link_check.status == SMTC_MODEM_EVENT_MAC_REQUEST_ANSWERED) {
-			uint8_t margin = 0;
-			uint8_t gateways = 0;
-
-			if (smtc_modem_get_lorawan_link_check_data(STACK_ID, &margin, &gateways) ==
-			    SMTC_MODEM_RC_OK) {
-				event.type = RZI_LORAWAN_BACKEND_LINK_CHECK;
-				event.link_check.demod_margin = margin;
-				event.link_check.gateway_count = gateways;
-				rzi_lorawan_usp_publish(&event);
-			}
-		}
+	case SMTC_MODEM_EVENT_CLASS_B_PING_SLOT_INFO:
+		rzi_lorawan_usp_handle_mac_result(source);
 		break;
 	case SMTC_MODEM_EVENT_LORAWAN_MAC_TIME:
 		event.type = RZI_LORAWAN_BACKEND_DEVICE_TIME;

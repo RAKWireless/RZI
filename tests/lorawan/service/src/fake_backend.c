@@ -579,6 +579,17 @@ static int fake_link_check_request(void)
 	return 0;
 }
 
+static int fake_ping_slot_info_request(void)
+{
+	const struct rzi_lorawan_backend_event event = {
+		.type = RZI_LORAWAN_BACKEND_CLASS_B_PING_SLOT_INFO,
+		.ping_slot_info_answered = true,
+	};
+
+	fake_sink(&event);
+	return 0;
+}
+
 static int fake_device_time_request(void)
 {
 	struct rzi_lorawan_backend_event event = {
@@ -600,6 +611,7 @@ static int fake_get_network_time(struct rzi_lorawan_network_time *time)
 
 static const struct rzi_lorawan_mac_ops fake_mac_ops = {
 	.request_link_check = fake_link_check_request,
+	.request_ping_slot_info = fake_ping_slot_info_request,
 	.request_device_time = fake_device_time_request,
 	.get_network_time = fake_get_network_time,
 };

@@ -4,6 +4,9 @@
 #include <zephyr/devicetree.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#if defined(CONFIG_SHELL)
+#include <zephyr/shell/shell.h>
+#endif
 #include <rzi/err.h>
 #include <rzi/init.h>
 #include <rzi/lorawan/lorawan.h>
@@ -29,6 +32,46 @@ static void uplink_work_handler(struct k_work *work);
 
 static K_WORK_DELAYABLE_DEFINE(join_work, join_work_handler);
 static K_WORK_DELAYABLE_DEFINE(uplink_work, uplink_work_handler);
+
+#if defined(CONFIG_SHELL)
+static int report_command(const struct shell *shell, int rc)
+{
+	if (rc != 0) {
+		shell_error(shell, "Rejected (%d): %s", rc, rzi_err_str(rc));
+	} else {
+		shell_print(shell, "Accepted");
+	}
+	return rc;
+}
+
+static int cmd_link_check(const struct shell *shell, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	return report_command(shell, rzi_lorawan_request_link_check(RZI_LORAWAN_LINK_CHECK_ONCE));
+}
+
+static int cmd_ping_slot_info(const struct shell *shell, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	return report_command(shell, rzi_lorawan_request_ping_slot_info());
+}
+
+static int cmd_class_b(const struct shell *shell, size_t argc, char **argv)
+{
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	return report_command(shell, rzi_lorawan_set_class(RZI_LORAWAN_CLASS_B));
+}
+
+SHELL_STATIC_SUBCMD_SET_CREATE(
+	callback_commands,
+	SHELL_CMD_ARG(link_check, NULL, "Submit one LinkCheckReq", cmd_link_check, 1, 0),
+	SHELL_CMD_ARG(ping_slot_info, NULL, "Submit one PingSlotInfoReq", cmd_ping_slot_info, 1, 0),
+	SHELL_CMD_ARG(class_b, NULL, "Select Class B", cmd_class_b, 1, 0), SHELL_SUBCMD_SET_END);
+SHELL_CMD_REGISTER(rzi_cb, &callback_commands, "LoRaWAN callback validation", NULL);
+#endif
 
 static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 {
@@ -95,6 +138,18 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 			event->link_check.demod_margin, event->link_check.gateway_count,
 			event->link_check.rssi_dbm, event->link_check.snr_quarter_db);
 		break;
+#if defined(CONFIG_SHELL)
+	case RZI_LORAWAN_EVENT_LINK_CHECK_INCOMPLETE:
+		LOG_INF("LINK_CHECK_INCOMPLETE: %s",
+			event->link_check_incomplete == RZI_LORAWAN_LINK_CHECK_NO_ANSWER
+				? "no answer"
+				: "answer data unavailable");
+		break;
+	case RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO:
+		LOG_INF("PING_SLOT_INFO: %s",
+			event->ping_slot_info_answered ? "answered" : "no answer");
+		break;
+#endif
 	case RZI_LORAWAN_EVENT_LORAWAN_MAC_TIME:
 		if (event->error != 0) {
 			LOG_WRN("LORAWAN_MAC_TIME: %s", rzi_err_str(event->error));

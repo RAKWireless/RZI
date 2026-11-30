@@ -35,7 +35,7 @@ enum rzi_lorawan_backend_event_type {
 	RZI_LORAWAN_BACKEND_STATE_CHANGED,
 	/** Optional FUOTA session event consumed by the FUOTA service. */
 	RZI_LORAWAN_BACKEND_FUOTA,
-	/** LinkCheckAns received or the request timed out. */
+	/** LinkCheckAns received with readable data. */
 	RZI_LORAWAN_BACKEND_LINK_CHECK,
 	/** DeviceTimeAns received or the request timed out. */
 	RZI_LORAWAN_BACKEND_DEVICE_TIME,
@@ -47,6 +47,10 @@ enum rzi_lorawan_backend_event_type {
 	RZI_LORAWAN_BACKEND_NO_DOWNLINK,
 	/** Service-owned dispatcher barrier; never published by a backend. */
 	RZI_LORAWAN_BACKEND_BARRIER,
+	/** LinkCheck completed without readable data. */
+	RZI_LORAWAN_BACKEND_LINK_CHECK_INCOMPLETE,
+	/** PingSlotInfo request result. */
+	RZI_LORAWAN_BACKEND_CLASS_B_PING_SLOT_INFO,
 };
 
 /** FUOTA session kind carried by RZI_LORAWAN_BACKEND_FUOTA. */
@@ -122,6 +126,8 @@ struct rzi_lorawan_backend_event {
 		bool duty_cycle_limited;
 		/** RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_* reasons for NO_DOWNLINK_THRESHOLD. */
 		uint8_t no_downlink;
+		enum rzi_lorawan_link_check_incomplete link_check_incomplete;
+		bool ping_slot_info_answered;
 	};
 };
 
