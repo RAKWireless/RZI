@@ -50,7 +50,7 @@ From the workspace root:
 
    west build -p always -b rak4631/nrf52840/rzi --sysbuild rzi/samples/lorawan/fuota
 
-For RAK3372-F use ``-b rak3372_f/stm32wle5xx``. Console is LPUART1.
+For RAK3372-F use ``-b rak3372_f/stm32wle5xx``. The AT port is LPUART1.
 Flash ``build/merged_rak3372_f_stm32wle5xx.hex``.
 
 Credentials are in ``app.overlay``, with the same properties as
@@ -64,7 +64,23 @@ FUOTA needs the secondary image slot. This sample builds for
 Expected output
 ***************
 
-On the console UART at 115200 baud, with timestamps omitted:
+On RAK3172-F, the AT port runs at 115200 baud. Application diagnostics
+start disabled on a device with no saved setting. Use these commands on
+the unlocked AT port:
+
+* ``AT+DEBUG`` displays the existing version, lock and echo information.
+* ``AT+DEBUG=?`` reads the switch. ``AT+DEBUG?`` displays help.
+* ``AT+DEBUG=1`` enables diagnostics and ``AT+DEBUG=0`` disables them.
+  Both persist across reboot. A failed save returns an error and keeps
+  the previous setting. Factory reset restores the default.
+
+The deferred logger writes complete ``#LOG `` lines through the AT output
+lock. Each line has a 160-byte content limit, with ``...`` marking
+truncation. The next diagnostic record after a logger drop notification
+includes the number of dropped messages. The selected sources are ``rzi_fuota_sample``, ``rzi_fuota``
+and ``uplink_log_rzi``, up to INFO. AT responses, asynchronous events
+and FPort 101 reports operate in both settings. MCUboot has its own
+console. The following examples omit the diagnostic prefix and timestamp:
 
 .. code-block:: console
 

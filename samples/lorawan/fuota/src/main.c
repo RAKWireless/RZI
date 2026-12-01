@@ -398,8 +398,6 @@ int main(void)
 	int rc;
 
 	(void)rzi_fuota_set_device_code(DEVICE_CODE);
-	LOG_INF("RZI LoRaWAN FUOTA sample %d.%d.%d.%d", APP_VERSION_MAJOR, APP_VERSION_MINOR,
-		APP_PATCHLEVEL, APP_TWEAK);
 	rc = uplink_log_rzi_init(&log_options);
 	if (rc != UPLINK_LOG_OK) {
 		LOG_ERR("Uplink log init failed: %d", rc);
@@ -420,6 +418,8 @@ int main(void)
 		LOG_ERR("AT start failed: %s", rzi_err_str(rc));
 		return rc;
 	}
+	LOG_INF("RZI LoRaWAN FUOTA sample %d.%d.%d.%d", APP_VERSION_MAJOR, APP_VERSION_MINOR,
+		APP_PATCHLEVEL, APP_TWEAK);
 	/* AT+DEVEUI, AT+APPEUI and AT+APPKEY must already be stored. */
 	while (!credentials_stored()) {
 		k_msleep(500);
