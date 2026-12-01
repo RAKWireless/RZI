@@ -314,21 +314,32 @@ static void submit_boot_report(enum uplink_log_reset_reason reset_reason, uint32
 	}
 }
 
-static void confirm_running_image(void)
+static void report_running_image(enum uplink_log_reset_reason reset_reason, uint32_t join_failures)
 {
-#ifdef CONFIG_IMG_MANAGER
-	int rc;
+	bool upgrade_confirmed = false;
 
-	if (boot_is_img_confirmed()) {
-		return;
+#ifdef CONFIG_IMG_MANAGER
+	if (!boot_is_img_confirmed()) {
+		/* A running TEST image would revert on reset until image_ok is written. */
+		bool running_test = mcuboot_swap_type() == BOOT_SWAP_TYPE_REVERT;
+		int rc = boot_write_img_confirmed();
+
+		if (rc == 0) {
+			upgrade_confirmed = running_test;
+			LOG_INF("Running image confirmed");
+		} else {
+			LOG_ERR("Image confirm failed: %d", rc);
+		}
 	}
-	rc = boot_write_img_confirmed();
-	if (rc != 0) {
-		LOG_ERR("Image confirm failed: %d", rc);
-		return;
-	}
-	LOG_INF("Running image confirmed");
 #endif
+
+	submit_boot_report(upgrade_confirmed ? UPLINK_LOG_RESET_FUOTA : reset_reason, join_failures);
+	if (upgrade_confirmed) {
+		submit_fuota_item(&(struct fuota_log_item){
+			.code = UPLINK_LOG_EVENT_FUOTA_SUCCESS,
+			.has_event = true,
+		});
+	}
 }
 
 static int start_at(void)
@@ -443,8 +454,7 @@ int main(void)
 		k_sleep(RETRY_DELAY);
 	}
 	LOG_INF("Joined");
-	confirm_running_image();
-	submit_boot_report(reset_reason, join_failures);
+	report_running_image(reset_reason, join_failures);
 
 	next_uplink = k_uptime_get();
 	for (;;) {
