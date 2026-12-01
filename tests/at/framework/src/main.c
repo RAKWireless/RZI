@@ -139,6 +139,13 @@ ZTEST(rzi_at_framework, test_attention_and_crlf)
 	zassert_equal(strcmp(output, "\r\nOK\r\n"), 0);
 }
 
+ZTEST(rzi_at_framework, test_debug_legacy_operations)
+{
+	send_command_until("AT+DEBUG\r", " locked=0 echo=0\r\nOK\r\n");
+	send_command_until("AT+DEBUG=?\r", "\r\nAT_ERROR\r\n");
+	send_command_until("AT+DEBUG=1\r", "\r\nAT_ERROR\r\n");
+}
+
 ZTEST(rzi_at_framework, test_command_name_is_case_insensitive)
 {
 	send_command("at+ver=?\r");

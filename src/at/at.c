@@ -256,6 +256,9 @@ int rzi_at_init(const struct rzi_at_io *io)
 		atomic_clear(&active);
 		return rc;
 	}
+#if defined(CONFIG_RZI_AT_DEBUG_LOG)
+	rzi_at_debug_log_init();
+#endif
 	k_thread_create(&at_thread, at_stack, K_THREAD_STACK_SIZEOF(at_stack), thread_entry, NULL,
 			NULL, NULL, K_PRIO_PREEMPT(CONFIG_RZI_AT_THREAD_PRIORITY), 0, K_NO_WAIT);
 	k_thread_name_set(&at_thread, "rzi_at");

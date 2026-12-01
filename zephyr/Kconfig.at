@@ -58,6 +58,24 @@ config RZI_AT_NVM
 	  selects the Zephyr settings backend itself (CONFIG_SETTINGS_NVS=y
 	  recommended). RZI never hardcodes flash addresses.
 
+config RZI_AT_DEBUG_LOG
+	bool "Control application diagnostics with AT+DEBUG"
+	depends on RZI_AT_NVM && LOG_MODE_DEFERRED && LOG_RUNTIME_FILTERING && LOG_PROCESS_THREAD
+	depends on !LOG_FRONTEND_ONLY
+	select LOG_OUTPUT
+	help
+	  Route selected local Zephyr log sources through the AT transport.
+	  The AT thread restores the switch from NVM at startup. The logging
+	  thread formats diagnostic lines and shares the normal AT write lock.
+
+config RZI_AT_DEBUG_LOG_SOURCES
+	string "Diagnostic log sources (comma-separated module names)"
+	depends on RZI_AT_DEBUG_LOG
+	default ""
+	help
+	  Only these exact local module names are enabled by AT+DEBUG=1.
+	  Specify names without whitespace. The maximum output level is INF.
+
 config RZI_AT_MAX_COMMANDS
 	int "Maximum registered AT commands"
 	range 8 256
