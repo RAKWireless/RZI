@@ -8,6 +8,7 @@
 #include <zephyr/drivers/uart.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/storage/flash_map.h>
 #include <zephyr/sys/util.h>
 #if defined(CONFIG_HWINFO)
 #include <zephyr/drivers/hwinfo.h>
@@ -304,6 +305,10 @@ static void submit_boot_report(enum uplink_log_reset_reason reset_reason, uint32
 		.reset_reason = reset_reason,
 		.cap_fuota = true,
 		.cap_full = true,
+		.cap_delta = IS_ENABLED(CONFIG_RZI_LORAWAN_FUOTA_DIFF) &&
+			     IS_ENABLED(CONFIG_RZI_LORAWAN_BACKEND_USP) &&
+			     PARTITION_EXISTS(slot0_partition) && PARTITION_EXISTS(slot1_partition) &&
+			     PARTITION_EXISTS(fuota_delta_partition),
 		.cap_rollback = IS_ENABLED(CONFIG_MCUBOOT_BOOTLOADER_MODE_SWAP_SCRATCH),
 		.join_fail_count = (uint8_t)MIN(join_failures, UINT8_MAX),
 	};
