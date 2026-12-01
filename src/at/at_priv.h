@@ -44,6 +44,14 @@ void rzi_at_parser_reset(void);
 int rzi_at_builtin_register(void);
 int rzi_at_write_raw(const char *text);
 
+#if defined(CONFIG_RZI_AT_DEBUG_LOG)
+#define RZI_AT_DEBUG_KEY "debug"
+/* Restore after AT I/O is ready. Set/query run on the AT command thread. */
+void rzi_at_debug_log_init(void);
+bool rzi_at_debug_log_enabled(void);
+int rzi_at_debug_log_set(bool enable);
+#endif
+
 /** Write help for every registered command, then OK. */
 int rzi_at_registry_write_all_help(void);
 

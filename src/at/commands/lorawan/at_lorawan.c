@@ -384,7 +384,12 @@ static int extension_factory_reset(void)
 
 #if defined(CONFIG_RZI_AT_NVM)
 	/* AT-owned system settings; radio settings belong to the service. */
-	static const char *const keys[] = {"alias", "sn", "pword", "lpm"};
+	static const char *const keys[] = {
+		"alias", "sn", "pword", "lpm",
+#if defined(CONFIG_RZI_AT_DEBUG_LOG)
+		RZI_AT_DEBUG_KEY,
+#endif
+	};
 
 	for (size_t i = 0; i < ARRAY_SIZE(keys); ++i) {
 		int rc = delete_stored_key("rzi", keys[i]);
