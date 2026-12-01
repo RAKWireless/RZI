@@ -43,17 +43,6 @@ enum rzi_fuota_desc rzi_fuota_classify_descriptor(uint32_t descriptor, bool diff
 	return RZI_FUOTA_DESC_REJECT;
 }
 
-static uint32_t load_le32(const uint8_t *bytes)
-{
-	return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) | ((uint32_t)bytes[2] << 16) |
-	       ((uint32_t)bytes[3] << 24);
-}
-
-static uint16_t load_le16(const uint8_t *bytes)
-{
-	return (uint16_t)((uint16_t)bytes[0] | ((uint16_t)bytes[1] << 8));
-}
-
 static int read_exact(const struct rzi_fuota_install_io *io, size_t offset, void *buf, size_t len)
 {
 	if (offset > io->pkg_size || len > io->pkg_size - offset) {

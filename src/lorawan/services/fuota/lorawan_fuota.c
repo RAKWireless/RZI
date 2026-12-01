@@ -109,6 +109,7 @@ static bool power_flash_held;
 static size_t image_size;
 static size_t expected_size;
 static int last_error;
+static enum rzi_fuota_reason last_reason;
 static struct rzi_fuota_callbacks callbacks;
 static const struct rzi_lorawan_fuota_ops *ops;
 
@@ -161,7 +162,6 @@ int rzi_fuota_set_device_code(uint8_t device_code)
 	local_device_code = device_code;
 	return 0;
 }
-static enum rzi_fuota_reason last_reason;
 
 static enum rzi_fuota_reason reason_from_header(enum fuota_hdr_result result)
 {
@@ -978,7 +978,7 @@ static int install_delta_pkg(size_t pkg_size)
 	io.write_slot1 = delta_slot1_write;
 	io.flush_slot1 = delta_slot1_flush;
 	io.slot1_ctx = &img;
-	io.slot1_cap = FIXED_PARTITION_SIZE(slot1_partition);
+	io.slot1_cap = PARTITION_SIZE(slot1_partition);
 	rc = rzi_fuota_install(FUOTA_DESCRIPTOR_DELTA, FUOTA_HDR_LEN, &io);
 	flash_area_close(slot0);
 	if (rc != 0 && img.flash_area != NULL) {
