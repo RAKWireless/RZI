@@ -256,6 +256,10 @@ static void handle_event(const smtc_modem_event_t *source, int error)
 #ifdef CONFIG_RZI_LORAWAN_FUOTA
 		fuota_image_ready = false;
 #endif
+		event.type = RZI_LORAWAN_BACKEND_MODEM_RESET;
+		event.modem_reset_count = source->event_data.reset.count;
+		rzi_lorawan_usp_publish(&event);
+
 		rc = configure_service();
 		if (rc == 0 && credentials_valid) {
 			rc = configure_credentials();
@@ -284,6 +288,7 @@ static void handle_event(const smtc_modem_event_t *source, int error)
 		 * No Join-Accept is reported as timeout.
 		 */
 		event.type = RZI_LORAWAN_BACKEND_JOIN_FAILED;
+		event.join_attempt_failed = true;
 		event.error = -RZI_ERR_TIMEOUT;
 		rzi_lorawan_usp_publish(&event);
 		break;

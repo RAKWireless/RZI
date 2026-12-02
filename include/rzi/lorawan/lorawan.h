@@ -345,6 +345,10 @@ enum rzi_lorawan_event_type {
 	RZI_LORAWAN_EVENT_LINK_CHECK_INCOMPLETE,
 	/** PingSlotInfo request result. Active member is ping_slot_info_answered. */
 	RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO,
+	/** A USP join attempt failed, including the last attempt. Active member is error. */
+	RZI_LORAWAN_EVENT_JOIN_ATTEMPT_FAILED,
+	/** USP modem reset. Active member is modem_reset_count. */
+	RZI_LORAWAN_EVENT_MODEM_RESET,
 };
 
 /**
@@ -357,10 +361,12 @@ struct rzi_lorawan_event {
 	/** Selects the active union member. */
 	enum rzi_lorawan_event_type type;
 	union {
-		/** JOIN_FAILED and ERROR carry a negative RZI_ERR_*.
+		/** JOIN_FAILED, JOIN_ATTEMPT_FAILED, and ERROR carry a negative RZI_ERR_*.
 		 * LORAWAN_MAC_TIME carries zero on success or a negative RZI_ERR_*.
 		 */
 		int error;
+		/** Reset count reported by the USP modem. */
+		uint16_t modem_reset_count;
 		/** Uplink result for RZI_LORAWAN_EVENT_TXDONE. */
 		struct rzi_lorawan_tx_result tx;
 		/** State for RZI_LORAWAN_EVENT_STATE_CHANGED. */

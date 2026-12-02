@@ -354,9 +354,9 @@ The RZI names in the middle column omit the RZI_LORAWAN_EVENT_ prefix.
 
 | USP/LBM source | RZI LoRaWAN event | Delivery and Zephyr backend differences |
 | --- | --- | --- |
-| SMTC_MODEM_EVENT_RESET | READY | USP configures the modem first. The Zephyr backend reports READY after its own startup. |
+| SMTC_MODEM_EVENT_RESET | MODEM_RESET / READY | USP reports the modem reset counter, then reports READY if configuration succeeds. Zephyr reports READY after its own startup. |
 | SMTC_MODEM_EVENT_JOINED | JOINED | Both backends report successful activation. |
-| SMTC_MODEM_EVENT_JOINFAIL | JOIN_FAILED | RZI reports final failure after the configured join attempts, rather than publishing every failed attempt. |
+| SMTC_MODEM_EVENT_JOINFAIL | JOIN_ATTEMPT_FAILED / JOIN_FAILED | USP reports each failed attempt. RZI also reports the final failure after the configured retries are exhausted. |
 | SMTC_MODEM_EVENT_TXDONE | TXDONE | The USP result maps to SENT, CONFIRMED, or NOT_SENT. The alternate backend maps its own send result to the same RZI status contract. |
 | SMTC_MODEM_EVENT_DOWNDATA | DOWNDATA | USP drains available frames. The Zephyr backend supplies the metadata available from its downlink hook. |
 | SMTC_MODEM_EVENT_LINK_CHECK | LINK_CHECK / LINK_CHECK_INCOMPLETE | USP distinguishes no answer from unreadable answer data. The Zephyr backend only reports readable answers where it supports LinkCheck. |

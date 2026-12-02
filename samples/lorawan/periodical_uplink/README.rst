@@ -246,55 +246,47 @@ traces stay off unless ``CONFIG_USP_LOG_LEVEL_INF=y`` is set.
 Callback validation on hardware
 *******************************
 
-Use the opt-in ``prj_callback_validation.conf`` fragment for a USP build
-with Class B and the serial shell. The verification firmware uses the same
-board, region and OTAA configuration as the periodic-uplink sample.
-Build from the west workspace root. For RAK3372-F:
+The sample logs public RZI events, including modem reset and individual join
+failures. The sample schedules a new join on the final ``JOIN_FAILED`` event.
+
+Use the opt-in ``prj_callback_validation.conf`` fragment to run an automatic
+callback validation sequence on the USP backend. For RAK3372-F, build from the
+west workspace root:
 
 .. code-block:: bash
 
    west build --sysbuild -b rak3372_f/stm32wle5xx -d build/callback-validation-3372f \
      rzi/samples/lorawan/periodical_uplink -- -DEXTRA_CONF_FILE=prj_callback_validation.conf
 
-For RAK4631, use ``-b rak4631/nrf52840/rzi`` and a separate build directory.
-Use a local credential overlay and the region configured on your test
-network. Connect the UART selected by ``zephyr,shell-uart`` at 115200 baud,
-8N1. On RAK3372-F this is LPUART1. The RAK4631 target uses UART1.
+For RAK4631 or RAK3362, use ``rak4631/nrf52840/rzi`` or
+``rak3362/nrf54l15/cpuapp`` and a separate build directory. Set credentials
+with a local overlay, use the test network's region, and connect the board's
+console UART at 115200 baud, 8N1.
 
-Wait for ``Joined``, then submit one command at a time:
+After joining, the sample requests LinkCheck. Its result advances the sequence
+to PingSlotInfo. After the PingSlotInfo result, the sample requests Class B.
+The periodic uplinks carry the MAC requests. A rejected API call stops the
+sequence and logs the RZI error. Normal builds leave the sequence disabled.
 
-.. code-block:: text
+* ``LinkCheck request accepted`` and ``PingSlotInfo request accepted`` confirm
+  submission.
+* ``LINK_CHECK`` reports a readable answer. ``LINK_CHECK_INCOMPLETE`` reports
+  no answer or unavailable answer data.
+* ``PING_SLOT_INFO`` reports whether the network answered.
+* ``CLASS_B`` reports subsequent state changes where the network supports
+  Class B.
 
-   rzi_cb link_check
-   rzi_cb ping_slot_info
-   rzi_cb class_b
-
-``Accepted`` only confirms submission. A rejection prints the RZI error
-code and name. The first two commands log their network results separately:
-
-* ``LINK_CHECK: margin ...`` means a LinkCheck answer with readable data.
-  ``LINK_CHECK_INCOMPLETE: no answer`` and
-  ``LINK_CHECK_INCOMPLETE: answer data unavailable`` distinguish incomplete
-  results.
-* ``PING_SLOT_INFO: answered`` or ``PING_SLOT_INFO: no answer`` reports the
-  explicit PingSlotInfo request.
-* ``CLASS_B: ...`` reports device class acquisition separately. Use
-  ``rzi_cb class_b`` after the request-result checks to exercise these
-  state transitions, where the network supports Class B.
-
-Wait for the corresponding result before submitting another request. For
-the no-answer cases, use a controlled network setup that can omit the
-corresponding MAC answer. Record the firmware identifier, server conditions
-and serial output, including any overflow or test window that expires without
-an event. The shell fragment is intended for callback validation and should
-be used separately from the low-power configuration.
+Use a controlled network to check answered and unanswered paths. Record the
+firmware identifier, network conditions, submission and result logs, and any
+overflow or result that fails to arrive within the test window. Use this
+fragment separately from the low-power configuration.
 
 Troubleshooting
 ***************
 
 Failed calls print an ``RZI_ERR_*`` name from ``include/rzi/err.h``.
 
-``Join attempt failed; retry scheduled`` repeats
+``JOIN_FAILED: scheduling a new join`` repeats
    The network server did not accept the join. Check that DevEUI, JoinEUI and
    AppKey match the server byte for byte, that the region matches the gateway,
    and that the gateway is online. The placeholder zero keys never join.

@@ -77,6 +77,7 @@ static void publish_type(enum rzi_lorawan_backend_event_type type)
 	const struct rzi_lorawan_backend_event event = {
 		.type = type,
 		.error = type == RZI_LORAWAN_BACKEND_JOIN_FAILED ? -RZI_ERR_TIMEOUT : 0,
+		.join_attempt_failed = type == RZI_LORAWAN_BACKEND_JOIN_FAILED,
 	};
 
 	fake_sink(&event);

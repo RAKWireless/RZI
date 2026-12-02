@@ -39,8 +39,11 @@ extern uint8_t fake_otaa_app_skey[16];
 
 struct callback_stats {
 	atomic_t ready;
+	atomic_t modem_resets;
 	atomic_t joined;
 	atomic_t join_failed;
+	atomic_t join_attempt_failed;
+	atomic_t attempts_at_final_failure;
 	atomic_t uplink;
 	atomic_t downlink;
 	atomic_t errors;
@@ -69,6 +72,10 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 	struct callback_stats *stats = user_data;
 
 	switch (event->type) {
+	case RZI_LORAWAN_EVENT_MODEM_RESET:
+		atomic_set(&stats->modem_resets, event->modem_reset_count);
+		k_sem_give(&callback_sem);
+		break;
 	case RZI_LORAWAN_EVENT_READY:
 		atomic_inc(&stats->ready);
 		k_sem_give(&callback_sem);
@@ -77,7 +84,13 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 		atomic_inc(&stats->joined);
 		k_sem_give(&callback_sem);
 		break;
+	case RZI_LORAWAN_EVENT_JOIN_ATTEMPT_FAILED:
+		zassert_equal(event->error, -RZI_ERR_TIMEOUT);
+		atomic_inc(&stats->join_attempt_failed);
+		break;
 	case RZI_LORAWAN_EVENT_JOIN_FAILED:
+		atomic_set(&stats->attempts_at_final_failure,
+			   atomic_get(&stats->join_attempt_failed));
 		atomic_set(&stats->last_join_error, event->error);
 		atomic_inc(&stats->join_failed);
 		k_sem_give(&callback_sem);
@@ -309,6 +322,14 @@ ZTEST(rzi_lorawan_service, test_lifecycle_and_multiple_subscribers)
 			.type = RZI_LORAWAN_BACKEND_JOIN_FAILED,
 		};
 
+		const struct rzi_lorawan_backend_event reset = {
+			.type = RZI_LORAWAN_BACKEND_MODEM_RESET,
+			.modem_reset_count = 0x1234,
+		};
+
+		fake_sink(&reset);
+		wait_for_callbacks(1);
+		zassert_equal(atomic_get(&second.modem_resets), 0x1234);
 		fake_sink(&downlink);
 		wait_for_callbacks(1);
 		fake_sink(&tx_error);
@@ -631,13 +652,14 @@ ZTEST(rzi_lorawan_service, test_usp_join_retries_run_in_the_stack)
 	ensure_ready_and_left();
 	stats = subscribe();
 
-	/* Two failed attempts are absorbed; the third attempt joins. */
+	/* Two attempts fail before the third attempt joins. */
 	fake_join_failures = 2;
 	zassert_ok(rzi_lorawan_join(1, 0, RZI_LORAWAN_JOIN_INTERVAL_DEFAULT, 3));
 	wait_for_count(&stats->joined, 1);
 	zassert_equal(atomic_get(&stats->join_failed), 0);
 	zassert_equal(fake_join_attempts, 3);
 	zassert_equal(fake_leave_calls, 0);
+	zassert_equal(atomic_get(&stats->join_attempt_failed), 2);
 	zassert_ok(rzi_lorawan_is_joined(&joined));
 	zassert_true(joined);
 
@@ -651,10 +673,18 @@ ZTEST(rzi_lorawan_service, test_usp_join_retries_run_in_the_stack)
 	zassert_equal(atomic_get(&stats->last_join_error), -RZI_ERR_TIMEOUT);
 	zassert_equal(fake_join_attempts, 3);
 	zassert_equal(fake_leave_calls, 1);
+	zassert_equal(atomic_get(&stats->attempts_at_final_failure), 5);
 	zassert_equal(atomic_get(&stats->last_state), RZI_LORAWAN_STATE_READY);
 	k_sleep(K_MSEC(30));
 	zassert_equal(fake_join_attempts, 3);
 	zassert_equal(atomic_get(&stats->join_failed), 1);
+
+	/* With no retries, the first failure is also the final failure. */
+	fake_join_attempts = 0;
+	zassert_ok(rzi_lorawan_join(1, 0, RZI_LORAWAN_JOIN_INTERVAL_DEFAULT, 0));
+	wait_for_count(&stats->join_failed, 2);
+	zassert_equal(fake_join_attempts, 1);
+	zassert_equal(atomic_get(&stats->attempts_at_final_failure), 6);
 }
 
 ZTEST(rzi_lorawan_service, test_usp_busy_and_empty_uplink)

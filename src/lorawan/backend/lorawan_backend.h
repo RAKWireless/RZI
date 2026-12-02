@@ -51,6 +51,8 @@ enum rzi_lorawan_backend_event_type {
 	RZI_LORAWAN_BACKEND_LINK_CHECK_INCOMPLETE,
 	/** PingSlotInfo request result. */
 	RZI_LORAWAN_BACKEND_CLASS_B_PING_SLOT_INFO,
+	/** USP modem reset with its reset counter. */
+	RZI_LORAWAN_BACKEND_MODEM_RESET,
 };
 
 /** FUOTA session kind carried by RZI_LORAWAN_BACKEND_FUOTA. */
@@ -82,6 +84,10 @@ struct rzi_lorawan_backend_event {
 	 */
 	int error;
 	union {
+		/** JOIN_FAILED represents an individually reported backend attempt. */
+		bool join_attempt_failed;
+		/** Reset count from USP. */
+		uint16_t modem_reset_count;
 		/** Uplink result for RZI_LORAWAN_BACKEND_TX_DONE. */
 		enum rzi_lorawan_tx_status tx_status;
 		/** State for RZI_LORAWAN_BACKEND_STATE_CHANGED. */
