@@ -480,11 +480,13 @@ static int copy_image_to_slot(void)
 #endif
 
 #if FUOTA_DIRECT_SLOT
-/* First 4 KB of image-scratch. MCUboot's swap trailer stays in the rest. */
+/* First 4 KB of image-scratch stages one NOR sector. The next 4 KB holds the
+ * business header and must stay intact until verify_stored() reads it.
+ */
 #define SCRATCH_PAGE_SIZE 4096U
 
 #if PARTITION_EXISTS(scratch_partition)
-BUILD_ASSERT(PARTITION_SIZE(scratch_partition) >= SCRATCH_PAGE_SIZE);
+BUILD_ASSERT(PARTITION_SIZE(scratch_partition) >= SCRATCH_PAGE_SIZE + FUOTA_HDR_AREA_SIZE);
 
 static int copy_flash_area(const struct flash_area *src, uint32_t src_off,
 			   const struct flash_area *dst, uint32_t dst_off, size_t len)
@@ -509,24 +511,28 @@ static int copy_flash_area(const struct flash_area *src, uint32_t src_off,
 	return 0;
 }
 
-/* Erase image-scratch, stage one sector there, erase the target, copy it back. */
+/* Stage one sector in the first 4 KB of image-scratch, then copy it back.
+ * The business header lives at FUOTA_HDR_AREA_OFF; do not erase that far.
+ */
 static int program_unit_via_scratch(uint32_t unit_off, uint32_t unit, size_t page_index,
 				    const uint8_t *data, size_t count)
 {
 	const struct flash_area *scratch = NULL;
 	uint8_t chunk[APPLY_CHUNK];
 	size_t off = 0U;
+	size_t stage;
 	int rc = flash_area_open(PARTITION_ID(scratch_partition), &scratch);
 	int erase_rc;
 
 	if (rc != 0) {
 		return rzi_err_from_errno(rc);
 	}
-	if (scratch->fa_size < unit) {
+	stage = MIN(scratch->fa_size, (size_t)SCRATCH_PAGE_SIZE);
+	if (unit > stage) {
 		flash_area_close(scratch);
 		return -RZI_ERR_NO_RESOURCE;
 	}
-	rc = flash_area_erase(scratch, 0, MIN(scratch->fa_size, SCRATCH_PAGE_SIZE));
+	rc = flash_area_erase(scratch, 0, stage);
 	if (rc != 0) {
 		flash_area_close(scratch);
 		return rzi_err_from_errno(rc);
@@ -561,7 +567,7 @@ static int program_unit_via_scratch(uint32_t unit_off, uint32_t unit, size_t pag
 	if (rc == 0) {
 		rc = copy_flash_area(scratch, 0, slot, unit_off, unit);
 	}
-	erase_rc = flash_area_erase(scratch, 0, scratch->fa_size);
+	erase_rc = flash_area_erase(scratch, 0, stage);
 	flash_area_close(scratch);
 	if (rc != 0) {
 		return rc;
