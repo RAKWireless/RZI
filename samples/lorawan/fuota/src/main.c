@@ -53,6 +53,7 @@ LOG_MODULE_REGISTER(rzi_fuota_sample, LOG_LEVEL_INF);
 
 struct fuota_log_item {
 	uint8_t code;
+	uint8_t reason;
 	bool pause_drain;
 	bool resume_drain;
 	bool has_event;
@@ -158,12 +159,83 @@ static void queue_fuota_log(const struct fuota_log_item *item)
 	uplink_log_rzi_wakeup();
 }
 
+static bool fuota_flash_error(int err)
+{
+	if (err < 0) {
+		err = -err;
+	}
+	return err == RZI_ERR_IO || err == RZI_ERR_NO_RESOURCE || err == RZI_ERR_NO_DEVICE;
+}
+
+static void fuota_air_event(enum rzi_fuota_reason reason, int last_error, bool write_failed,
+			    uint8_t *code, uint8_t *detail)
+{
+	*detail = 0U;
+	/* An incomplete image with a write error is a flash failure, not a short transfer. */
+	if (write_failed && (reason == RZI_FUOTA_REASON_NONE ||
+			     reason == RZI_FUOTA_REASON_FRAG_INCOMPLETE)) {
+		*code = UPLINK_LOG_EVENT_FUOTA_TRANSFER_FAIL;
+		*detail = UPLINK_LOG_FUOTA_TRANSFER_FLASH;
+		return;
+	}
+	switch (reason) {
+	case RZI_FUOTA_REASON_FRAG_INCOMPLETE:
+		*code = UPLINK_LOG_EVENT_FUOTA_TRANSFER_FAIL;
+		*detail = UPLINK_LOG_FUOTA_TRANSFER_INCOMPLETE;
+		return;
+	case RZI_FUOTA_REASON_FLASH_FAIL:
+		*code = UPLINK_LOG_EVENT_FUOTA_TRANSFER_FAIL;
+		*detail = UPLINK_LOG_FUOTA_TRANSFER_FLASH;
+		return;
+	case RZI_FUOTA_REASON_HDR_DEVICE:
+		*code = UPLINK_LOG_EVENT_FUOTA_HEADER_FAIL;
+		*detail = UPLINK_LOG_FUOTA_HEADER_DEVICE;
+		return;
+	case RZI_FUOTA_REASON_HDR_CRC:
+		*code = UPLINK_LOG_EVENT_FUOTA_HEADER_FAIL;
+		*detail = UPLINK_LOG_FUOTA_HEADER_CRC;
+		return;
+	case RZI_FUOTA_REASON_HDR_BASE:
+		*code = UPLINK_LOG_EVENT_FUOTA_HEADER_FAIL;
+		*detail = UPLINK_LOG_FUOTA_HEADER_BASE;
+		return;
+	case RZI_FUOTA_REASON_HDR_LENGTH:
+		*code = UPLINK_LOG_EVENT_FUOTA_HEADER_FAIL;
+		*detail = UPLINK_LOG_FUOTA_HEADER_LENGTH;
+		return;
+	case RZI_FUOTA_REASON_SIGN_FAIL:
+		*code = UPLINK_LOG_EVENT_FUOTA_CONFIRM_FAIL;
+		*detail = UPLINK_LOG_FUOTA_CONFIRM_SIGN;
+		return;
+	case RZI_FUOTA_REASON_DELTA_APPLY_FAIL:
+		if (fuota_flash_error(last_error)) {
+			*code = UPLINK_LOG_EVENT_FUOTA_TRANSFER_FAIL;
+			*detail = UPLINK_LOG_FUOTA_TRANSFER_FLASH;
+			return;
+		}
+		*code = UPLINK_LOG_EVENT_FUOTA_PATCH_FAIL;
+		return;
+	case RZI_FUOTA_REASON_FAIL:
+	case RZI_FUOTA_REASON_HDR_INVALID:
+	case RZI_FUOTA_REASON_HDR_VERSION:
+		*code = UPLINK_LOG_EVENT_FUOTA_OTHER;
+		return;
+	case RZI_FUOTA_REASON_NONE:
+	default:
+		break;
+	}
+	*code = UPLINK_LOG_EVENT_FUOTA_TRANSFER_FAIL;
+	*detail = UPLINK_LOG_FUOTA_TRANSFER_INCOMPLETE;
+}
+
 static void queue_fuota_result(const struct rzi_fuota_round *round, bool have_round)
 {
 	struct fuota_log_item item = {
 		.resume_drain = true,
 		.has_event = true,
 	};
+	struct rzi_fuota_status snapshot = {0};
+	enum rzi_fuota_reason reason = RZI_FUOTA_REASON_NONE;
 
 	if (have_round && round->generation != 0U && round->generation == fuota_result_generation) {
 		item.has_event = false;
@@ -173,16 +245,11 @@ static void queue_fuota_result(const struct rzi_fuota_round *round, bool have_ro
 	if (have_round && round->generation != 0U) {
 		fuota_result_generation = round->generation;
 	}
-	struct rzi_fuota_status snapshot;
-	uint8_t reason = 0U;
-
-	if (rzi_fuota_get_status(&snapshot) == 0 &&
-	    snapshot.reason != RZI_FUOTA_REASON_NONE) {
-		reason = (uint8_t)snapshot.reason;
+	if (rzi_fuota_get_status(&snapshot) == 0) {
+		reason = snapshot.reason;
 	}
-	item.code = reason != 0U ? reason
-		   : (have_round && round->write_failed ? UPLINK_LOG_EVENT_FUOTA_FLASH_FAIL
-							: UPLINK_LOG_EVENT_FUOTA_FRAG_INCOMPLETE);
+	fuota_air_event(reason, snapshot.last_error, have_round && round->write_failed, &item.code,
+			&item.reason);
 	queue_fuota_log(&item);
 }
 
@@ -203,9 +270,7 @@ static void on_fuota_state(enum rzi_fuota_state state, void *user_data)
 static void on_fuota_session_started(void *user_data)
 {
 	const struct fuota_log_item item = {
-		.code = UPLINK_LOG_EVENT_FUOTA_STARTED,
 		.pause_drain = true,
-		.has_event = true,
 	};
 
 	ARG_UNUSED(user_data);
@@ -244,6 +309,7 @@ static void submit_fuota_item(const struct fuota_log_item *item)
 		const struct uplink_log_event event = {
 			.domain = UPLINK_LOG_EVENT_DOMAIN_FUOTA,
 			.code = item->code,
+			.data = {item->reason, 0, 0, 0},
 		};
 
 		if (uplink_log_submit_event(&event) != UPLINK_LOG_OK) {

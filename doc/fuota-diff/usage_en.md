@@ -209,7 +209,7 @@ Expected: `FEC_BOUNDARIES_PASS cases=7`, `FEC_RECONSTRUCTION_PASS ... mismatches
 west flash -d build\real-new --runner jlink
 ```
 
-Watch the serial log; FPort 101 carries the event codes (0x11-0x16 etc.).
+Watch the serial log; FPort 101 carries the event code and reason byte (header failure is `0x03`, reason `0x01`-`0x04`).
 
 Notes:
 

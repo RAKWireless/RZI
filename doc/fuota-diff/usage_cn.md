@@ -209,7 +209,7 @@ build\fuota_fec_host\replay.exe RZI\tests\lorawan\fuota_fec\replay.bin
 west flash -d build\real-new --runner jlink
 ```
 
-用串口观察日志；FPort 101 看事件码（0x11–0x16 等）。
+用串口观察日志；FPort 101 看事件码和原因字节（头校验失败为 `0x03`，原因 `0x01`–`0x04`）。
 
 注意：
 

@@ -199,7 +199,7 @@ int rzi_fuota_install(uint32_t descriptor, uint16_t header_length,
 
 ### 接口与数据流
 
-| 场景 | 动作 | 原因码 |
+| 场景 | 动作 | 内部原因码 |
 |---|---|---|
 | 头校验失败 | 擦 `fuota_delta`/slot1 → `FAILED` | 0x11–0x16 |
 | 差分安装失败 | 擦 slot1（delta 留到下次 Setup）→ `FAILED` | 0x05 |
@@ -209,7 +209,7 @@ int rzi_fuota_install(uint32_t descriptor, uint16_t header_length,
 ### 代码位置
 
 - `finish_window()`：校验失败分支、`install_delta_pkg()` 失败分支。
-- `status.reason`：`enum rzi_fuota_reason`，数值与 FPort 101 事件码一致。
+- `status.reason`：`enum rzi_fuota_reason`，内部原因码。FPort 101 由应用映射为事件码加原因字节。
 
 ### 坑与取舍
 

@@ -199,7 +199,7 @@ A bad package must never boot, and a failure must leave a trace. The rule: **era
 
 ### Interface and data flow
 
-| Scenario | Action | Reason |
+| Scenario | Action | Internal reason |
 |---|---|---|
 | header check failure | erase `fuota_delta`/slot1 -> `FAILED` | 0x11-0x16 |
 | delta install failure | erase slot1 (delta is left for the next Setup) -> `FAILED` | 0x05 |
@@ -209,7 +209,7 @@ A bad package must never boot, and a failure must leave a trace. The rule: **era
 ### Code location
 
 - `finish_window()`: the check-failure branch and the `install_delta_pkg()` failure branch.
-- `status.reason`: `enum rzi_fuota_reason`, values equal the FPort 101 event codes.
+- `status.reason`: `enum rzi_fuota_reason`, an internal reason. The application maps it to an FPort 101 event code and reason byte.
 
 ### Pitfalls and trade-offs
 

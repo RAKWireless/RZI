@@ -56,7 +56,7 @@ enum rzi_fuota_state {
 	RZI_FUOTA_STATE_FAILED,
 };
 
-/** Reason recorded for the latest failed session. Values match FPort 101. */
+/** Reason recorded for the latest failed session. The application maps this to FPort 101. */
 enum rzi_fuota_reason {
 	RZI_FUOTA_REASON_NONE = 0x00,
 	RZI_FUOTA_REASON_FAIL = 0x03,

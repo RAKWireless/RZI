@@ -111,7 +111,9 @@ static bool reached(uint32_t now, uint32_t deadline)
 
 static bool is_fuota_result(uint8_t domain, uint8_t code)
 {
-	return domain == UPLINK_LOG_EVENT_DOMAIN_FUOTA && code >= UPLINK_LOG_EVENT_FUOTA_SUCCESS;
+	return domain == UPLINK_LOG_EVENT_DOMAIN_FUOTA &&
+	       code >= UPLINK_LOG_EVENT_FUOTA_SUCCESS &&
+	       code <= UPLINK_LOG_EVENT_FUOTA_OTHER;
 }
 
 static uint32_t record_age(const struct record *r, uint32_t now)

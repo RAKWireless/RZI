@@ -39,13 +39,13 @@ extern "C" {
  *  @{
  */
 #ifndef UPLINK_LOG_PROTO_VER_MAJOR
-#define UPLINK_LOG_PROTO_VER_MAJOR 1U
+#define UPLINK_LOG_PROTO_VER_MAJOR 0U
 #endif
 #ifndef UPLINK_LOG_PROTO_VER_MINOR
 #define UPLINK_LOG_PROTO_VER_MINOR 0U
 #endif
 #ifndef UPLINK_LOG_PROTO_VER_PATCH
-#define UPLINK_LOG_PROTO_VER_PATCH 0U
+#define UPLINK_LOG_PROTO_VER_PATCH 1U
 #endif
 /** @} */
 
@@ -169,24 +169,37 @@ enum uplink_log_system_event {
 };
 
 /**
- * FUOTA domain event codes. Codes from UPLINK_LOG_EVENT_FUOTA_SUCCESS upwards
- * are result events and are always treated as urgent for this boot.
+ * FUOTA domain result codes. Every value here is a result event and is always
+ * treated as urgent. Session start is not reported. The reason is event data
+ * byte 0; bytes 1-3 are zero.
  */
 enum uplink_log_fuota_event {
-	UPLINK_LOG_EVENT_FUOTA_STARTED = 0x01,
-	UPLINK_LOG_EVENT_FUOTA_SUCCESS = 0x02,
-	UPLINK_LOG_EVENT_FUOTA_FAIL = 0x03,
-	UPLINK_LOG_EVENT_FUOTA_ROLLBACK = 0x04,
-	UPLINK_LOG_EVENT_FUOTA_DELTA_APPLY_FAIL = 0x05,
-	UPLINK_LOG_EVENT_FUOTA_SIGN_FAIL = 0x06,
-	UPLINK_LOG_EVENT_FUOTA_FLASH_FAIL = 0x07,
-	UPLINK_LOG_EVENT_FUOTA_FRAG_INCOMPLETE = 0x08,
-	UPLINK_LOG_EVENT_FUOTA_HDR_INVALID = 0x11,
-	UPLINK_LOG_EVENT_FUOTA_HDR_DEVICE = 0x12,
-	UPLINK_LOG_EVENT_FUOTA_HDR_VERSION = 0x13,
-	UPLINK_LOG_EVENT_FUOTA_HDR_BASE = 0x14,
-	UPLINK_LOG_EVENT_FUOTA_HDR_LENGTH = 0x15,
-	UPLINK_LOG_EVENT_FUOTA_HDR_CRC = 0x16,
+	UPLINK_LOG_EVENT_FUOTA_SUCCESS = 0x01,
+	UPLINK_LOG_EVENT_FUOTA_TRANSFER_FAIL = 0x02,
+	UPLINK_LOG_EVENT_FUOTA_HEADER_FAIL = 0x03,
+	UPLINK_LOG_EVENT_FUOTA_CONFIRM_FAIL = 0x04,
+	UPLINK_LOG_EVENT_FUOTA_PATCH_FAIL = 0x05,
+	UPLINK_LOG_EVENT_FUOTA_OTHER = 0x06,
+};
+
+/** Reason byte for UPLINK_LOG_EVENT_FUOTA_TRANSFER_FAIL. */
+enum uplink_log_fuota_transfer_reason {
+	UPLINK_LOG_FUOTA_TRANSFER_INCOMPLETE = 0x01,
+	UPLINK_LOG_FUOTA_TRANSFER_FLASH = 0x02,
+};
+
+/** Reason byte for UPLINK_LOG_EVENT_FUOTA_HEADER_FAIL. */
+enum uplink_log_fuota_header_reason {
+	UPLINK_LOG_FUOTA_HEADER_DEVICE = 0x01,
+	UPLINK_LOG_FUOTA_HEADER_CRC = 0x02,
+	UPLINK_LOG_FUOTA_HEADER_BASE = 0x03,
+	UPLINK_LOG_FUOTA_HEADER_LENGTH = 0x04,
+};
+
+/** Reason byte for UPLINK_LOG_EVENT_FUOTA_CONFIRM_FAIL. */
+enum uplink_log_fuota_confirm_reason {
+	UPLINK_LOG_FUOTA_CONFIRM_SIGN = 0x01,
+	UPLINK_LOG_FUOTA_CONFIRM_ROLLBACK = 0x02,
 };
 
 /** Config report status (4 bits). */
@@ -251,7 +264,7 @@ struct uplink_log_event {
 	uint8_t domain;
 	/** Domain-specific event code. */
 	uint8_t code;
-	/** Event Data (Byte 7-10); zero when unused. */
+	/** Event Data (Byte 7-10). FUOTA puts the reason in byte 0 and zeros the rest. */
 	uint8_t data[4];
 	/** Urgent records are sent before normal ones. Forced for FUOTA results. */
 	bool urgent;
