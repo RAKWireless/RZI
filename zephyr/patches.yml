@@ -7,6 +7,18 @@ clean-command: >-
   drivers/usp/sx126x/stm32wl_subghz_board.c
 
 patches:
+  - path: mcuboot/0001-log-scratch-swap-progress.patch
+    sha256sum: 1b140bf76422073e9aaf422c400dafd64f1c640c741b97232b095dd568366c51
+    module: mcuboot
+    author: rzi
+    email: patches@rzi.local
+    date: 2026-12-02
+    upstreamable: true
+    apply-command: git apply
+    comments: |
+      Log completed scratch swap groups and the saved progress when resuming
+      a test upgrade or rollback after reset.
+
   - path: usp/0001-export-secure-element-session-keys.patch
     sha256sum: e36f6f69a855a12969801a8c19f19e13903c7503683a5d7a2c074a33fe78b27a
     module: usp
