@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless
+# SPDX-License-Identifier: Apache-2.0
+
+mainmenu "RZI LoRaWAN periodical uplink"
+
+source "Kconfig.zephyr"
+
+config PERIODICAL_UPLINK_CALLBACK_VALIDATION
+	bool "Run the callback validation sequence after joining"
+	depends on RZI_LORAWAN_BACKEND_USP && LORA_BASICS_MODEM_CLASS_B
+	help
+	  Request LinkCheck and PingSlotInfo, then select Class B, using the RZI API.

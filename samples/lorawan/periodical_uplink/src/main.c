@@ -30,6 +30,43 @@ static void uplink_work_handler(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(join_work, join_work_handler);
 static K_WORK_DELAYABLE_DEFINE(uplink_work, uplink_work_handler);
 
+enum callback_validation_step {
+	CALLBACK_VALIDATION_IDLE,
+	CALLBACK_VALIDATION_LINK_CHECK,
+	CALLBACK_VALIDATION_PING_SLOT_INFO,
+};
+
+static enum callback_validation_step callback_validation_step;
+
+static void start_callback_validation(void)
+{
+	int rc = rzi_lorawan_request_link_check(RZI_LORAWAN_LINK_CHECK_ONCE);
+
+	if (rc != 0) {
+		LOG_WRN("LinkCheck request rejected: %s", rzi_err_str(rc));
+		return;
+	}
+	callback_validation_step = CALLBACK_VALIDATION_LINK_CHECK;
+	LOG_INF("LinkCheck request accepted");
+}
+
+static void advance_callback_validation(void)
+{
+	int rc;
+
+	if (callback_validation_step != CALLBACK_VALIDATION_LINK_CHECK) {
+		return;
+	}
+	callback_validation_step = CALLBACK_VALIDATION_IDLE;
+	rc = rzi_lorawan_request_ping_slot_info();
+	if (rc != 0) {
+		LOG_WRN("PingSlotInfo request rejected: %s", rzi_err_str(rc));
+		return;
+	}
+	callback_validation_step = CALLBACK_VALIDATION_PING_SLOT_INFO;
+	LOG_INF("PingSlotInfo request accepted");
+}
+
 static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 {
 	uint32_t backoff_s;
@@ -37,6 +74,10 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 
 	ARG_UNUSED(user_data);
 	switch (event->type) {
+	case RZI_LORAWAN_EVENT_MODEM_RESET:
+		callback_validation_step = CALLBACK_VALIDATION_IDLE;
+		LOG_INF("MODEM_RESET: count %u", (unsigned int)event->modem_reset_count);
+		break;
 	case RZI_LORAWAN_EVENT_READY:
 		/* RZI publishes READY after LBM RESET setup has completed. */
 		k_work_reschedule(&join_work, K_NO_WAIT);
@@ -61,10 +102,18 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 			return;
 		}
 
+		if (IS_ENABLED(CONFIG_PERIODICAL_UPLINK_CALLBACK_VALIDATION)) {
+			start_callback_validation();
+		}
+
 		k_work_reschedule(&uplink_work, K_NO_WAIT);
 		break;
+	case RZI_LORAWAN_EVENT_JOIN_ATTEMPT_FAILED:
+		LOG_WRN("JOIN_ATTEMPT_FAILED: %s", rzi_err_str(event->error));
+		break;
 	case RZI_LORAWAN_EVENT_JOIN_FAILED:
-		LOG_WRN("Join attempt failed; retry scheduled");
+		callback_validation_step = CALLBACK_VALIDATION_IDLE;
+		LOG_WRN("JOIN_FAILED: scheduling a new join");
 		rc = rzi_lorawan_get_join_backoff(&backoff_s);
 		if (rc == 0 && backoff_s > 0U) {
 			LOG_INF("Join backoff remaining: %u s", backoff_s);
@@ -94,6 +143,25 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 		LOG_INF("LINK_CHECK: margin %u dB, %u gateways, RSSI %d dBm, SNR %d/4 dB",
 			event->link_check.demod_margin, event->link_check.gateway_count,
 			event->link_check.rssi_dbm, event->link_check.snr_quarter_db);
+		advance_callback_validation();
+		break;
+	case RZI_LORAWAN_EVENT_LINK_CHECK_INCOMPLETE:
+		LOG_INF("LINK_CHECK_INCOMPLETE: %s",
+			event->link_check_incomplete == RZI_LORAWAN_LINK_CHECK_NO_ANSWER
+				? "no answer"
+				: "answer data unavailable");
+		advance_callback_validation();
+		break;
+	case RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO:
+		LOG_INF("PING_SLOT_INFO: %s",
+			event->ping_slot_info_answered ? "answered" : "no answer");
+		if (callback_validation_step == CALLBACK_VALIDATION_PING_SLOT_INFO) {
+			callback_validation_step = CALLBACK_VALIDATION_IDLE;
+			rc = rzi_lorawan_set_class(RZI_LORAWAN_CLASS_B);
+			if (rc != 0) {
+				LOG_WRN("Class B selection rejected: %s", rzi_err_str(rc));
+			}
+		}
 		break;
 	case RZI_LORAWAN_EVENT_LORAWAN_MAC_TIME:
 		if (event->error != 0) {

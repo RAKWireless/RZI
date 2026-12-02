@@ -23,6 +23,7 @@ int rzi_lorawan_usp_finish(int rc);
 /** With the lock held: -RZI_ERR_NOT_JOINED unless a session is active. */
 int rzi_lorawan_usp_require_joined(void);
 void rzi_lorawan_usp_publish(const struct rzi_lorawan_backend_event *event);
+void rzi_lorawan_usp_handle_mac_result(const smtc_modem_event_t *source);
 bool rzi_lorawan_usp_tx_pending(void);
 void rzi_lorawan_usp_set_tx_pending(void);
 bool rzi_lorawan_usp_set_class_b_state(enum rzi_lorawan_class_b_state state);

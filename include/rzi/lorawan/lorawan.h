@@ -164,6 +164,14 @@ struct rzi_lorawan_link_check_result {
 	int8_t snr_quarter_db;
 };
 
+/** Incomplete LinkCheck result reported without answer data. */
+enum rzi_lorawan_link_check_incomplete {
+	/** The modem did not receive a LinkCheckAns. */
+	RZI_LORAWAN_LINK_CHECK_NO_ANSWER,
+	/** The modem received an answer but its data could not be read. */
+	RZI_LORAWAN_LINK_CHECK_DATA_UNAVAILABLE,
+};
+
 /** LinkCheckReq scheduling policy. */
 enum rzi_lorawan_link_check_mode {
 	/** Do not append LinkCheckReq. */
@@ -332,6 +340,15 @@ enum rzi_lorawan_event_type {
 	 * a bitwise OR of RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_* reasons.
 	 */
 	RZI_LORAWAN_EVENT_NO_DOWNLINK_THRESHOLD,
+	/** LinkCheck finished without readable answer data. Active member is link_check_incomplete.
+	 */
+	RZI_LORAWAN_EVENT_LINK_CHECK_INCOMPLETE,
+	/** PingSlotInfo request result. Active member is ping_slot_info_answered. */
+	RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO,
+	/** A USP join attempt failed, including the last attempt. Active member is error. */
+	RZI_LORAWAN_EVENT_JOIN_ATTEMPT_FAILED,
+	/** USP modem reset. Active member is modem_reset_count. */
+	RZI_LORAWAN_EVENT_MODEM_RESET,
 };
 
 /**
@@ -344,10 +361,12 @@ struct rzi_lorawan_event {
 	/** Selects the active union member. */
 	enum rzi_lorawan_event_type type;
 	union {
-		/** JOIN_FAILED and ERROR carry a negative RZI_ERR_*.
+		/** JOIN_FAILED, JOIN_ATTEMPT_FAILED, and ERROR carry a negative RZI_ERR_*.
 		 * LORAWAN_MAC_TIME carries zero on success or a negative RZI_ERR_*.
 		 */
 		int error;
+		/** Reset count reported by the USP modem. */
+		uint16_t modem_reset_count;
 		/** Uplink result for RZI_LORAWAN_EVENT_TXDONE. */
 		struct rzi_lorawan_tx_result tx;
 		/** State for RZI_LORAWAN_EVENT_STATE_CHANGED. */
@@ -362,6 +381,10 @@ struct rzi_lorawan_event {
 		bool duty_cycle_limited;
 		/** RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_* reasons. */
 		uint8_t no_downlink;
+		/** Reason that no valid LinkCheck data is available. */
+		enum rzi_lorawan_link_check_incomplete link_check_incomplete;
+		/** True when a PingSlotInfoAns was received. */
+		bool ping_slot_info_answered;
 	};
 };
 
@@ -1082,7 +1105,9 @@ __must_check int rzi_lorawan_get_link_check_mode(enum rzi_lorawan_link_check_mod
 /**
  * @brief Request LinkCheckReq according to mode.
  *
- * Completion is reported through on_event() as RZI_LORAWAN_EVENT_LINK_CHECK.
+ * An answer with readable data is reported as RZI_LORAWAN_EVENT_LINK_CHECK.
+ * A supported backend can report RZI_LORAWAN_EVENT_LINK_CHECK_INCOMPLETE
+ * when it receives no answer or cannot read the answer data.
  * A return of zero means the mode was stored. ONCE and EVERY_UPLINK trigger
  * a request immediately;
  * EVERY_UPLINK also piggybacks on later uplinks.
@@ -1098,6 +1123,24 @@ __must_check int rzi_lorawan_get_link_check_mode(enum rzi_lorawan_link_check_mod
  * @note Thread context only.
  */
 __must_check int rzi_lorawan_request_link_check(enum rzi_lorawan_link_check_mode mode);
+
+/**
+ * @brief Submit an explicit PingSlotInfoReq.
+ *
+ * The modem reports the network result through on_event() as
+ * RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO. The request leaves the configured
+ * periodicity and the current device class unchanged.
+ *
+ * @retval 0 Request accepted by the backend.
+ * @retval -RZI_ERR_NOT_READY The service or backend is not ready.
+ * @retval -RZI_ERR_NOT_SUPPORTED The backend does not support this request.
+ * @retval -RZI_ERR_NOT_JOINED The device has no active network session.
+ * @retval -RZI_ERR_ISR Called from an ISR.
+ * @return Another negative RZI error if the backend rejects the request.
+ *
+ * @note Thread context only. Join the network before requesting PingSlotInfo.
+ */
+__must_check int rzi_lorawan_request_ping_slot_info(void);
 
 /**
  * @brief Read whether DeviceTimeReq is enabled.

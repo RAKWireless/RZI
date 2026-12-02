@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /**
  * @file
- * @brief DeviceTimeReq and LinkCheckReq public implementation.
+ * @brief Public LoRaWAN MAC request implementation.
  */
 
 #include <errno.h>
@@ -79,6 +79,21 @@ int rzi_lorawan_request_link_check(enum rzi_lorawan_link_check_mode mode)
 		link_check_mode = RZI_LORAWAN_LINK_CHECK_DISABLED;
 	}
 	return rc;
+}
+
+int rzi_lorawan_request_ping_slot_info(void)
+{
+	const struct rzi_lorawan_mac_ops *ops;
+	int rc = rzi_lorawan_check_ready();
+
+	if (rc != 0) {
+		return rc;
+	}
+	ops = mac_ops();
+	if (ops == NULL || ops->request_ping_slot_info == NULL) {
+		return -RZI_ERR_NOT_SUPPORTED;
+	}
+	return ops->request_ping_slot_info();
 }
 
 int rzi_lorawan_get_device_time_enabled(bool *enabled)

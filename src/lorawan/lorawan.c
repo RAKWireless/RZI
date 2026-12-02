@@ -115,6 +115,10 @@ static bool event_from_backend(const struct rzi_lorawan_backend_event *event,
 {
 	memset(out, 0, sizeof(*out));
 	switch (event->type) {
+	case RZI_LORAWAN_BACKEND_MODEM_RESET:
+		out->type = RZI_LORAWAN_EVENT_MODEM_RESET;
+		out->modem_reset_count = event->modem_reset_count;
+		return true;
 	case RZI_LORAWAN_BACKEND_READY:
 		out->type = RZI_LORAWAN_EVENT_READY;
 		return true;
@@ -157,6 +161,14 @@ static bool event_from_backend(const struct rzi_lorawan_backend_event *event,
 	case RZI_LORAWAN_BACKEND_LINK_CHECK:
 		out->type = RZI_LORAWAN_EVENT_LINK_CHECK;
 		out->link_check = event->link_check;
+		return true;
+	case RZI_LORAWAN_BACKEND_LINK_CHECK_INCOMPLETE:
+		out->type = RZI_LORAWAN_EVENT_LINK_CHECK_INCOMPLETE;
+		out->link_check_incomplete = event->link_check_incomplete;
+		return true;
+	case RZI_LORAWAN_BACKEND_CLASS_B_PING_SLOT_INFO:
+		out->type = RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO;
+		out->ping_slot_info_answered = event->ping_slot_info_answered;
 		return true;
 	case RZI_LORAWAN_BACKEND_DEVICE_TIME:
 		out->type = RZI_LORAWAN_EVENT_LORAWAN_MAC_TIME;
@@ -261,6 +273,21 @@ static void dispatch(const struct rzi_lorawan_backend_event *event)
 		}
 	}
 	k_mutex_unlock(&callbacks_lock);
+
+	if (event->type == RZI_LORAWAN_BACKEND_JOIN_FAILED && event->join_attempt_failed) {
+		const struct rzi_lorawan_event attempt = {
+			.type = RZI_LORAWAN_EVENT_JOIN_ATTEMPT_FAILED,
+			.error = event->error != 0 ? event->error : -RZI_ERR_TIMEOUT,
+		};
+
+		for (size_t i = 0; i < count; ++i) {
+			const struct rzi_lorawan_callbacks *callbacks = &subscribers[i].callbacks;
+
+			if (callbacks->on_event != NULL) {
+				callbacks->on_event(&attempt, callbacks->user_data);
+			}
+		}
+	}
 
 	if (swallow_join_event(event)) {
 		return;
