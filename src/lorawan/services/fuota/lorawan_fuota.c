@@ -475,7 +475,7 @@ static int copy_image_to_slot(void)
 		offset += request;
 		remaining -= request;
 	}
-	return rzi_err_from_errno(boot_request_upgrade(BOOT_UPGRADE_TEST));
+	return 0;
 }
 #endif
 
@@ -783,8 +783,6 @@ static int apply_image(bool claimed);
 
 static void finish_try_apply(void)
 {
-	int rc;
-
 	if (!round.finish_wait || !round.image_committed) {
 		return;
 	}
@@ -802,13 +800,8 @@ static void finish_try_apply(void)
 	set_state_locked(RZI_FUOTA_STATE_INSTALLING);
 	notify_complete(0);
 	k_mutex_unlock(&lock);
-	rc = apply_image(true);
+	(void)apply_image(true);
 	k_mutex_lock(&lock, K_FOREVER);
-	if (rc != 0) {
-		LOG_ERR("FUOTA install failed: %d", rc);
-		last_error = rc;
-		set_state_locked(RZI_FUOTA_STATE_FAILED);
-	}
 }
 
 static void stop_fuota_multicast(bool group_valid, uint8_t group, uint8_t mc_mask)
@@ -1652,38 +1645,52 @@ static int apply_image(bool claimed)
 		return -RZI_ERR_BUSY;
 	}
 #endif
+	int rc = -RZI_ERR_NOT_SUPPORTED;
+
 	set_state_locked(RZI_FUOTA_STATE_INSTALLING);
 	k_mutex_unlock(&lock);
 
-#ifndef CONFIG_IMG_MANAGER
-	ARG_UNUSED(ops);
-	k_mutex_lock(&lock, K_FOREVER);
-	last_error = -RZI_ERR_NOT_SUPPORTED;
-	set_state_locked(RZI_FUOTA_STATE_FAILED);
-	k_mutex_unlock(&lock);
-	return -RZI_ERR_NOT_SUPPORTED;
-#else
-	int rc;
-
+#ifdef CONFIG_IMG_MANAGER
+	rc = 0;
 #if FUOTA_DIRECT_SLOT
-	rc = slot != NULL ? rzi_err_from_errno(boot_request_upgrade(BOOT_UPGRADE_TEST))
-			  : copy_image_to_slot();
-#else
-	rc = copy_image_to_slot();
+	if (slot == NULL)
 #endif
+	{
+		rc = copy_image_to_slot();
+	}
+	if (rc == 0) {
+		rc = rzi_err_from_errno(boot_request_upgrade(BOOT_UPGRADE_TEST));
+		/* A backend can return an error after it wrote the TEST trailer. */
+		int swap = rc == 0 ? BOOT_SWAP_TYPE_TEST : mcuboot_swap_type();
 
-	if (rc != 0) {
-		k_mutex_lock(&lock, K_FOREVER);
-		last_error = rc;
-		set_state_locked(RZI_FUOTA_STATE_FAILED);
-		k_mutex_unlock(&lock);
-		return rc;
+		if (swap != BOOT_SWAP_TYPE_NONE && swap != BOOT_SWAP_TYPE_FAIL &&
+		    swap != BOOT_SWAP_TYPE_TEST) {
+			k_mutex_lock(&lock, K_FOREVER);
+			last_error = rc;
+			k_mutex_unlock(&lock);
+			LOG_ERR("MCUboot TEST state unknown (%d): %d", swap, rc);
+			return rc;
+		}
+		if (swap == BOOT_SWAP_TYPE_TEST) {
+			rc = ops && ops->reboot ? ops->reboot() : -RZI_ERR_NOT_SUPPORTED;
+			if (rc != 0) {
+				k_mutex_lock(&lock, K_FOREVER);
+				last_error = rc;
+				k_mutex_unlock(&lock);
+				LOG_ERR("MCUboot TEST pending, reboot failed: %d", rc);
+			}
+			return rc;
+		}
 	}
-	if (ops != NULL && ops->reboot != NULL) {
-		return ops->reboot();
-	}
-	return -RZI_ERR_NOT_SUPPORTED;
 #endif
+	k_mutex_lock(&lock, K_FOREVER);
+	last_reason = RZI_FUOTA_REASON_FAIL;
+	last_error = rc;
+	set_state_locked(RZI_FUOTA_STATE_FAILED);
+	notify_complete(rc);
+	k_mutex_unlock(&lock);
+	LOG_ERR("FUOTA install failed: %d", rc);
+	return rc;
 }
 
 int rzi_fuota_apply(void)
