@@ -127,6 +127,7 @@ static bool event_from_backend(const struct rzi_lorawan_backend_event *event,
 		return true;
 	case RZI_LORAWAN_BACKEND_TX_DONE:
 		out->type = RZI_LORAWAN_EVENT_TXDONE;
+		out->tx.id = event->tx_id;
 		out->tx.status = event->tx_status;
 		out->tx.error = event->error;
 		return true;
@@ -814,8 +815,8 @@ static int check_joined(void)
 	return joined ? 0 : -RZI_ERR_NOT_JOINED;
 }
 
-int rzi_lorawan_send(uint8_t port, const uint8_t *data, size_t size,
-		     enum rzi_lorawan_message_type type)
+static int send_request(uint8_t port, const uint8_t *data, size_t size,
+			enum rzi_lorawan_message_type type, uint32_t *id)
 {
 	int rc;
 
@@ -830,7 +831,35 @@ int rzi_lorawan_send(uint8_t port, const uint8_t *data, size_t size,
 		return rc;
 	}
 	rzi_lorawan_mac_commands_on_uplink();
+	if (id != NULL) {
+		static atomic_t sequence;
+		uint32_t token;
+
+		if (rzi_lorawan_backend.base.send_tracked == NULL) {
+			return -RZI_ERR_NOT_SUPPORTED;
+		}
+		do {
+			token = (uint32_t)atomic_inc(&sequence) + 1U;
+		} while (!token);
+		rc = rzi_lorawan_backend.base.send_tracked(port, data, size, type, token);
+		if (!rc) {
+			*id = token;
+		}
+		return rc;
+	}
 	return rzi_lorawan_backend.base.send(port, data, size, type);
+}
+
+int rzi_lorawan_send(uint8_t port, const uint8_t *data, size_t size,
+		     enum rzi_lorawan_message_type type)
+{
+	return send_request(port, data, size, type, NULL);
+}
+
+int rzi_lorawan_send_tracked(uint8_t port, const uint8_t *data, size_t size,
+			     enum rzi_lorawan_message_type type, uint32_t *id)
+{
+	return id ? send_request(port, data, size, type, id) : -RZI_ERR_INVALID;
 }
 
 int rzi_lorawan_send_empty(bool with_port, uint8_t port, enum rzi_lorawan_message_type type)

@@ -38,6 +38,7 @@ BUILD_ASSERT(SMTC_MODEM_CHANNEL_MASK_MAX_LENGTH == 2 * RZI_LORAWAN_CHANNEL_MASK_
 static bool ready;
 static bool platform_acquired;
 static bool tx_pending;
+static uint32_t pending_tx_id;
 static bool credentials_valid;
 static struct rzi_lorawan_join_config join_settings;
 static bool join_backoff_bypass;
@@ -288,6 +289,7 @@ static void handle_event(const smtc_modem_event_t *source, int error)
 		rzi_lorawan_usp_publish(&event);
 		break;
 	case SMTC_MODEM_EVENT_TXDONE:
+		event.tx_id = tx_pending ? pending_tx_id : 0U;
 		tx_pending = false;
 		event.type = RZI_LORAWAN_BACKEND_TX_DONE;
 		switch (source->event_data.txdone.status) {
@@ -452,6 +454,7 @@ bool rzi_lorawan_usp_tx_pending(void)
 
 void rzi_lorawan_usp_set_tx_pending(void)
 {
+	pending_tx_id = 0;
 	tx_pending = true;
 }
 
@@ -537,8 +540,8 @@ static int usp_leave(void)
 	return rzi_lorawan_usp_finish(rzi_usp_result(smtc_modem_leave_network(STACK_ID)));
 }
 
-static int usp_send(uint8_t port, const uint8_t *data, size_t size,
-		    enum rzi_lorawan_message_type type)
+static int usp_send_tracked(uint8_t port, const uint8_t *data, size_t size,
+		    enum rzi_lorawan_message_type type, uint32_t id)
 {
 	int rc = rzi_lorawan_usp_enter();
 
@@ -551,9 +554,16 @@ static int usp_send(uint8_t port, const uint8_t *data, size_t size,
 	rc = rzi_usp_result(smtc_modem_request_uplink(
 		STACK_ID, port, type == RZI_LORAWAN_MSG_CONFIRMED, data, size));
 	if (rc == 0) {
+		pending_tx_id = id;
 		tx_pending = true;
 	}
 	return rzi_lorawan_usp_finish(rc);
+}
+
+static int usp_send(uint8_t port, const uint8_t *data, size_t size,
+		    enum rzi_lorawan_message_type type)
+{
+	return usp_send_tracked(port, data, size, type, 0);
 }
 
 static int usp_is_joined(bool *joined)
@@ -897,6 +907,7 @@ const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 	.base.join = usp_join,
 	.base.leave = usp_leave,
 	.base.send = usp_send,
+	.base.send_tracked = usp_send_tracked,
 	.base.set_class = usp_set_class,
 	.base.get_class = usp_get_class,
 	.base.is_joined = usp_is_joined,

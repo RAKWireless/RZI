@@ -238,6 +238,8 @@ struct rzi_lorawan_tx_result {
 	enum rzi_lorawan_tx_status status;
 	/** Zero on normal completion, otherwise a negative RZI_ERR_* value. */
 	int error;
+	/** Request identifier for tracked sends, zero for untracked transmissions. */
+	uint32_t id;
 };
 
 /** Receive window that carried a downlink. */
@@ -1057,6 +1059,12 @@ __must_check int rzi_lorawan_leave(void);
  */
 __must_check int rzi_lorawan_send(uint8_t port, const uint8_t *data, size_t size,
 				  enum rzi_lorawan_message_type type);
+
+/** As rzi_lorawan_send(), returning a nonzero ID on acceptance. Match TXDONE.tx.id.
+ * Thread context. The output is copied before return and unchanged on failure.
+ * Returns -RZI_ERR_NOT_SUPPORTED on backends without tagged completions. */
+__must_check int rzi_lorawan_send_tracked(uint8_t port, const uint8_t *data, size_t size,
+					 enum rzi_lorawan_message_type type, uint32_t *id);
 
 /** @} */
 

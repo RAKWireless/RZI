@@ -71,6 +71,7 @@ static bool joined;
 static bool join_pending;
 static bool join_stop;
 static bool tx_pending;
+static uint32_t pending_tx_id;
 static uint16_t next_dev_nonce = 1U;
 static enum rzi_lorawan_region current_region = RZI_LORAWAN_REGION_EU_868;
 static rzi_lorawan_event_sink_t event_sink;
@@ -334,6 +335,7 @@ static void send_work_handler(struct k_work *work)
 							    : LORAWAN_MSG_UNCONFIRMED);
 
 	k_mutex_lock(&lock, K_FOREVER);
+	event.tx_id = pending_tx_id;
 	tx_pending = false;
 	k_mutex_unlock(&lock);
 
@@ -602,8 +604,8 @@ static int zephyr_leave(void)
 	return rc;
 }
 
-static int zephyr_send(uint8_t port, const uint8_t *data, size_t size,
-		       enum rzi_lorawan_message_type type)
+static int zephyr_send_tracked(uint8_t port, const uint8_t *data, size_t size,
+		       enum rzi_lorawan_message_type type, uint32_t id)
 {
 	int rc = 0;
 
@@ -621,6 +623,7 @@ static int zephyr_send(uint8_t port, const uint8_t *data, size_t size,
 		if (size > 0U) {
 			memcpy(tx_data, data, size);
 		}
+		pending_tx_id = id;
 		tx_pending = true;
 	}
 	k_mutex_unlock(&lock);
@@ -630,6 +633,12 @@ static int zephyr_send(uint8_t port, const uint8_t *data, size_t size,
 
 	k_work_submit_to_queue(&worker_q, &send_work);
 	return 0;
+}
+
+static int zephyr_send(uint8_t port, const uint8_t *data, size_t size,
+		       enum rzi_lorawan_message_type type)
+{
+	return zephyr_send_tracked(port, data, size, type, 0);
 }
 
 static int zephyr_set_class(enum rzi_lorawan_class device_class)
@@ -688,6 +697,7 @@ const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 	.base.join = zephyr_join,
 	.base.leave = zephyr_leave,
 	.base.send = zephyr_send,
+	.base.send_tracked = zephyr_send_tracked,
 	.base.set_class = zephyr_set_class,
 	.base.get_class = zephyr_get_class,
 	.base.is_joined = zephyr_is_joined,

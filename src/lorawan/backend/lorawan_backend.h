@@ -83,6 +83,8 @@ struct rzi_lorawan_backend_event {
 	 * ERROR with -RZI_ERR_OVERFLOW means the stack dropped events.
 	 */
 	int error;
+	/** Copied at TX completion before making the transmitter available again. */
+	uint32_t tx_id;
 	union {
 		/** Uplink result for RZI_LORAWAN_BACKEND_TX_DONE. */
 		enum rzi_lorawan_tx_status tx_status;
@@ -184,6 +186,8 @@ struct rzi_lorawan_base_ops {
 	/** Request an application uplink and copy data before returning. */
 	int (*send)(uint8_t port, const uint8_t *data, size_t size,
 		    enum rzi_lorawan_message_type type);
+	int (*send_tracked)(uint8_t port, const uint8_t *data, size_t size,
+			    enum rzi_lorawan_message_type type, uint32_t tx_id);
 	/** Select a device class supported by capabilities. */
 	int (*set_class)(enum rzi_lorawan_class device_class);
 	/** Read the current device class from the stack, or NULL. */

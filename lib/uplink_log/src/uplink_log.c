@@ -20,6 +20,7 @@ enum inflight_kind {
 
 /* Event or config record. seq == 0 marks a free slot; lower seq is older. */
 struct record {
+	uint32_t tag;
 	uint32_t seq;
 	uint32_t enqueued_at;
 	uint8_t type;
@@ -144,8 +145,11 @@ static struct record *find_record(uint32_t seq)
 	return NULL;
 }
 
-static void remove_record(struct record *r)
+static void remove_record(struct record *r, enum uplink_log_disposition why)
 {
+	if (r->tag && s.opts.event_removed) {
+		s.opts.event_removed(r->tag, why, s.opts.user_data);
+	}
 	if (r->seq == s.fresh_seq) {
 		s.fresh_seq = 0U;
 	}
@@ -189,7 +193,7 @@ static struct record *alloc_record(void)
 	if (r == NULL) {
 		r = oldest_record(true);
 	}
-	remove_record(r);
+	remove_record(r, UPLINK_LOG_EVICTED);
 	return r;
 }
 
@@ -251,7 +255,7 @@ static void expire_records(uint32_t now)
 		struct record *r = &s.queue[i];
 
 		if (r->seq != 0U && record_age(r, now) >= UPLINK_LOG_GIVE_UP_SEC) {
-			remove_record(r);
+			remove_record(r, UPLINK_LOG_EXPIRED);
 		}
 	}
 }
@@ -297,7 +301,7 @@ static void handle_result(enum uplink_log_tx_result result, uint32_t now)
 			struct record *r = find_record(s.inflight_id);
 
 			if (r != NULL) {
-				remove_record(r);
+				remove_record(r, UPLINK_LOG_ACKNOWLEDGED);
 			}
 			s.drain_requested = true;
 		} else {
@@ -606,6 +610,11 @@ static int submit_record(uint8_t type, uint8_t nibble, uint8_t code, const uint8
 
 int uplink_log_submit_event(const struct uplink_log_event *event)
 {
+	return uplink_log_submit_event_tracked(event, 0);
+}
+
+int uplink_log_submit_event_tracked(const struct uplink_log_event *event, uint32_t tag)
+{
 	uint8_t key[COOLDOWN_KEY_SZ] = {0};
 	bool fuota;
 	bool result;
@@ -626,6 +635,9 @@ int uplink_log_submit_event(const struct uplink_log_event *event)
 	}
 	rc = submit_record(UPLINK_LOG_TYPE_EVENT, event->domain, event->code, event->data,
 			   event->urgent || result, !fuota, key);
+	if (rc == UPLINK_LOG_OK) {
+		find_record(s.fresh_seq)->tag = tag;
+	}
 	unlock();
 	wakeup();
 	return rc;

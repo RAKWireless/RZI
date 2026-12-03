@@ -290,6 +290,12 @@ struct uplink_log_config_report {
 typedef bool (*uplink_log_periodic_fn)(void *user_data, struct uplink_log_periodic *out);
 
 /** Application options passed to uplink_log_init(). */
+enum uplink_log_disposition {
+	UPLINK_LOG_ACKNOWLEDGED,
+	UPLINK_LOG_EXPIRED,
+	UPLINK_LOG_EVICTED,
+};
+
 struct uplink_log_options {
 	/** Byte 1 of every frame, one of enum uplink_log_device_code. */
 	uint8_t device_code;
@@ -297,8 +303,10 @@ struct uplink_log_options {
 	uint16_t periodic_interval_min;
 	/** Optional. When NULL, periodic reports come only from uplink_log_submit_periodic(). */
 	uplink_log_periodic_fn periodic_snapshot;
-	/** Passed to periodic_snapshot. */
+	/** Passed to application callbacks. */
 	void *user_data;
+	/** Called under the port lock for a tracked event only. Do not call library APIs. */
+	void (*event_removed)(uint32_t tag, enum uplink_log_disposition why, void *user_data);
 };
 
 /**
@@ -319,6 +327,10 @@ int uplink_log_submit_periodic(const struct uplink_log_periodic *periodic);
  * @retval UPLINK_LOG_ERR_SUPPRESSED The Domain/Code pair is in its cooldown.
  */
 int uplink_log_submit_event(const struct uplink_log_event *event);
+
+/** Same queue and errors as submit_event. A nonzero, application-owned tag is copied
+ * locally and returned to event_removed on removal. The wire frame is unchanged. */
+int uplink_log_submit_event_tracked(const struct uplink_log_event *event, uint32_t tag);
 
 /**
  * @brief Queue a config report.

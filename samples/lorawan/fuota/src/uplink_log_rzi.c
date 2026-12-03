@@ -13,15 +13,11 @@
 
 LOG_MODULE_REGISTER(uplink_log_rzi, LOG_LEVEL_INF);
 
-/* Zero means "no result"; otherwise enum uplink_log_tx_result + 1. */
-#define NO_TX_RESULT 0
-
 static K_MUTEX_DEFINE(lib_lock);
 static K_SEM_DEFINE(wake, 0, 1);
 
-/* Set once rzi_lorawan_send() accepts a log frame: the next TXDONE is ours. */
-static atomic_t log_tx_outstanding;
-static atomic_t tx_result = ATOMIC_INIT(NO_TX_RESULT);
+/* Accessed under lib_lock, including asynchronous TXDONE delivery. */
+static uint32_t expected_tx_id;
 static atomic_t tx_fail_count;
 static atomic_t last_rssi = ATOMIC_INIT(-180);
 static atomic_t last_snr;
@@ -37,10 +33,10 @@ static int port_send(void *ctx, const uint8_t *frame, size_t size, bool confirme
 	int rc;
 
 	ARG_UNUSED(ctx);
-	rc = rzi_lorawan_send(UPLINK_LOG_FPORT, frame, size,
-			      confirmed ? RZI_LORAWAN_MSG_CONFIRMED : RZI_LORAWAN_MSG_UNCONFIRMED);
+	rc = rzi_lorawan_send_tracked(UPLINK_LOG_FPORT, frame, size,
+			      confirmed ? RZI_LORAWAN_MSG_CONFIRMED : RZI_LORAWAN_MSG_UNCONFIRMED,
+				      &expected_tx_id);
 	if (rc == 0) {
-		atomic_set(&log_tx_outstanding, 1);
 		LOG_INF("Log uplink type 0x%02x, %s", frame[2],
 			confirmed ? "confirmed" : "unconfirmed");
 	} else if (rc != -RZI_ERR_BUSY) {
@@ -123,10 +119,12 @@ void uplink_log_rzi_on_lorawan_event(const struct rzi_lorawan_event *event)
 		    atomic_get(&tx_fail_count) < UINT8_MAX) {
 			atomic_inc(&tx_fail_count);
 		}
-		if (atomic_cas(&log_tx_outstanding, 1, 0)) {
-			atomic_set(&tx_result, (atomic_val_t)map_tx_result(&event->tx) + 1);
-			k_sem_give(&wake);
+		k_mutex_lock(&lib_lock, K_FOREVER);
+		if (expected_tx_id && expected_tx_id == event->tx.id) {
+			expected_tx_id = 0;
+			(void)uplink_log_on_tx_result(map_tx_result(&event->tx));
 		}
+		k_mutex_unlock(&lib_lock);
 		break;
 	case RZI_LORAWAN_EVENT_DOWNDATA:
 		atomic_set(&last_rssi, event->downlink.rssi_dbm);
@@ -139,13 +137,9 @@ void uplink_log_rzi_on_lorawan_event(const struct rzi_lorawan_event *event)
 
 void uplink_log_rzi_poll(uint32_t max_wait_ms)
 {
-	atomic_val_t result = atomic_set(&tx_result, NO_TX_RESULT);
 	uint64_t wait_ms = max_wait_ms;
 	uint32_t next;
 
-	if (result != NO_TX_RESULT) {
-		(void)uplink_log_on_tx_result((enum uplink_log_tx_result)(result - 1));
-	}
 	next = uplink_log_process();
 	if (next != UPLINK_LOG_NO_DEADLINE) {
 		wait_ms = MIN(wait_ms, (uint64_t)next * MSEC_PER_SEC);
