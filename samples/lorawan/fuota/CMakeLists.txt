@@ -10,6 +10,7 @@ set(UPLINK_LOG_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../lib/uplink_log)
 
 target_sources(app PRIVATE
   src/main.c
+  src/fuota_result.c
   src/uplink_log_rzi.c
   ${UPLINK_LOG_DIR}/src/uplink_log.c
   ${UPLINK_LOG_DIR}/src/uplink_log_frame.c

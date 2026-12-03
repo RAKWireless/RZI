@@ -98,10 +98,16 @@ struct rzi_fuota_callbacks {
 	void (*state_changed)(enum rzi_fuota_state state, void *user_data);
 	/** Called when a multicast fragment session starts. */
 	void (*session_started)(void *user_data);
-	/** Called with zero after a successful transfer, otherwise a negative RZI_ERR_*. */
+	/** Zero denotes a successful transfer. A subsequent installation failure is
+	 * reported once as a negative RZI_ERR_* after the transition to FAILED.
+	 * A pending MCUboot TEST is resolved by a subsequent boot. */
 	void (*complete)(int status, void *user_data);
 	/** Opaque pointer passed to every callback. */
 	void *user_data;
+	/** Optional, synchronous thread-context hook after staging and before requesting
+	 * MCUboot TEST. Return zero to proceed or a negative RZI error to abort apply.
+	 * Called without the service mutex. Do not start another apply from this hook. */
+	int (*prepare_test)(void *user_data);
 };
 
 /**

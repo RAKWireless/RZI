@@ -245,7 +245,7 @@ static K_WORK_DELAYABLE_DEFINE(keepalive_work, keepalive_work_handler);
 static bool callbacks_empty(const struct rzi_fuota_callbacks *table)
 {
 	return table->state_changed == NULL && table->session_started == NULL &&
-	       table->complete == NULL;
+	       table->complete == NULL && table->prepare_test == NULL;
 }
 
 static const struct rzi_lorawan_fuota_ops *resolve_ops(void)
@@ -1645,6 +1645,7 @@ static int apply_image(bool claimed)
 		return -RZI_ERR_BUSY;
 	}
 #endif
+	struct rzi_fuota_callbacks table = callbacks;
 	int rc = -RZI_ERR_NOT_SUPPORTED;
 
 	set_state_locked(RZI_FUOTA_STATE_INSTALLING);
@@ -1657,6 +1658,9 @@ static int apply_image(bool claimed)
 #endif
 	{
 		rc = copy_image_to_slot();
+	}
+	if (rc == 0 && table.prepare_test != NULL) {
+		rc = table.prepare_test(table.user_data);
 	}
 	if (rc == 0) {
 		rc = rzi_err_from_errno(boot_request_upgrade(BOOT_UPGRADE_TEST));
@@ -1682,6 +1686,8 @@ static int apply_image(bool claimed)
 			return rc;
 		}
 	}
+#else
+	ARG_UNUSED(table);
 #endif
 	k_mutex_lock(&lock, K_FOREVER);
 	last_reason = RZI_FUOTA_REASON_FAIL;
