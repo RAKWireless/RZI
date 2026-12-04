@@ -29,7 +29,8 @@ rzi/
         │   ├── 0013-gate-2g4-region-on-radio-support.patch
         │   ├── 0014-usp-idle-until-init.patch
         │   ├── 0016-optional-certification-and-test-mode.patch
-        │   └── 0017-context-erase-follows-device-page.patch
+        │   ├── 0017-context-erase-follows-device-page.patch
+        │   └── 0018-sx126x-sleep-at-init.patch
         └── zephyr/
             ├── 0009-stm32wl-locked-pm-resume.patch
             ├── 0010-stm32-spi-resume-config.patch
@@ -78,7 +79,8 @@ gate the LoRaWAN certification package and radio test mode on
 sizes the LoRaWAN context read-modify-write buffer to at least 4 KiB and erases
 the page reported by the flash device that holds the context partition. The
 internal STM32WL page is 2 KiB, which an MX25L400 rejects because its sector
-is 4 KiB. `zephyr/0012` drains
+is 4 KiB. `usp_zephyr/0018` puts external SX126x radios into warm-start sleep
+in `sx126x_init()`, as `0005` does for the STM32WL. `zephyr/0012` drains
 the LPUART FIFO after STOP, before the PM core restores clocks. Apply it
 after `0009`. `zephyr/0013` keeps the kernel clock of a `wakeup-source` UART
 enabled across STOP when `CONFIG_PM` is on. Gating that clock drops the waking
