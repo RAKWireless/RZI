@@ -68,7 +68,7 @@ static enum fuota_hdr_result verify(struct blob *blob, const uint8_t current[4])
 	expect.package_kind = 0U;
 	expect.payload_length = blob->size - FUOTA_HDR_LEN_V1;
 	return fuota_hdr_verify(blob->data + blob->size - FUOTA_HDR_LEN_V1, &expect, read_payload,
-				 blob);
+				blob);
 }
 
 int main(int argc, char **argv)

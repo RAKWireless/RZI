@@ -17,11 +17,11 @@
 #include <zephyr/toolchain.h>
 
 /** Descriptor 0x00000000: a full image for this module. */
-#define RZI_FUOTA_DESC_FULL_WIRE 0x00000000U
+#define RZI_FUOTA_DESC_FULL_WIRE  0x00000000U
 /** Descriptor bytes 52 41 4B 30, ASCII "RAK0": a differential patch. */
 #define RZI_FUOTA_DESC_DELTA_WIRE 0x304B4152U
 /** Descriptor bytes 52 41 4B 31, ASCII "RAK1": a package for the host MCU. */
-#define RZI_FUOTA_DESC_HOST_WIRE 0x314B4152U
+#define RZI_FUOTA_DESC_HOST_WIRE  0x314B4152U
 
 /** How a FragSessionSetup descriptor is handled on this firmware. */
 enum rzi_fuota_desc {
@@ -93,6 +93,6 @@ struct rzi_fuota_install_io {
  * @retval -RZI_ERR_ISR Called from an ISR.
  */
 __must_check int rzi_fuota_install(uint32_t descriptor, size_t payload_length,
-					const struct rzi_fuota_install_io *io);
+				   const struct rzi_fuota_install_io *io);
 
 #endif /* RZI_FUOTA_INSTALL_H */

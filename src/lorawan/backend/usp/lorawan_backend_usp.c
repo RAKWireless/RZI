@@ -541,7 +541,7 @@ static int usp_leave(void)
 }
 
 static int usp_send_tracked(uint8_t port, const uint8_t *data, size_t size,
-		    enum rzi_lorawan_message_type type, uint32_t id)
+			    enum rzi_lorawan_message_type type, uint32_t id)
 {
 	int rc = rzi_lorawan_usp_enter();
 

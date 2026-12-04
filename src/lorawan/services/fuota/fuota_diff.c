@@ -21,10 +21,10 @@
 #include "hpatch_lite.h"
 #include "tuz_dec.h"
 
-#define RZI_FUOTA_DIFF_DICT_MAX 512U
-#define RZI_FUOTA_DIFF_CACHE    256U
+#define RZI_FUOTA_DIFF_DICT_MAX    512U
+#define RZI_FUOTA_DIFF_CACHE       256U
 #define RZI_FUOTA_DIFF_PATCH_CACHE (((RZI_FUOTA_DIFF_CACHE) + 1U) * 3U / 4U)
-#define RZI_FUOTA_DIFF_DEC_CACHE ((RZI_FUOTA_DIFF_CACHE) - (RZI_FUOTA_DIFF_PATCH_CACHE))
+#define RZI_FUOTA_DIFF_DEC_CACHE   ((RZI_FUOTA_DIFF_CACHE) - (RZI_FUOTA_DIFF_PATCH_CACHE))
 
 struct diff_cursor {
 	const struct rzi_fuota_diff_io *io;
@@ -44,7 +44,8 @@ static hpi_BOOL read_patch(hpi_TInputStreamHandle handle, hpi_byte *out_data, hp
 	size_t left = cursor->io->patch_size - cursor->pos;
 	size_t take = want < left ? want : left;
 
-	if (take > 0U && cursor->io->read_patch(cursor->io->patch_ctx, cursor->pos, out_data, take) != 0) {
+	if (take > 0U &&
+	    cursor->io->read_patch(cursor->io->patch_ctx, cursor->pos, out_data, take) != 0) {
 		return hpi_FALSE;
 	}
 	cursor->pos += take;
@@ -58,13 +59,15 @@ static hpi_BOOL read_old(struct hpatchi_listener_t *listener, hpi_pos_t read_fro
 	struct patch_job *job = (struct patch_job *)listener;
 	const struct rzi_fuota_diff_io *io = job->io;
 
-	if ((size_t)read_from_pos > io->old_size || (size_t)data_size > io->old_size - (size_t)read_from_pos) {
+	if ((size_t)read_from_pos > io->old_size ||
+	    (size_t)data_size > io->old_size - (size_t)read_from_pos) {
 		return hpi_FALSE;
 	}
 	return io->read_old(io->old_ctx, (size_t)read_from_pos, out_data, data_size) == 0;
 }
 
-static hpi_BOOL write_new(struct hpatchi_listener_t *listener, const hpi_byte *data, hpi_size_t data_size)
+static hpi_BOOL write_new(struct hpatchi_listener_t *listener, const hpi_byte *data,
+			  hpi_size_t data_size)
 {
 	struct patch_job *job = (struct patch_job *)listener;
 
@@ -78,7 +81,8 @@ static hpi_BOOL write_new(struct hpatchi_listener_t *listener, const hpi_byte *d
 	return hpi_TRUE;
 }
 
-static hpi_BOOL read_decompressed(hpi_TInputStreamHandle handle, hpi_byte *out_data, hpi_size_t *data_size)
+static hpi_BOOL read_decompressed(hpi_TInputStreamHandle handle, hpi_byte *out_data,
+				  hpi_size_t *data_size)
 {
 	tuz_TResult result = tuz_TStream_decompress_partial(handle, out_data, data_size);
 
@@ -113,8 +117,8 @@ static int patch_with_io(const struct rzi_fuota_diff_io *io)
 	if (dict_size == 0U || dict_size > RZI_FUOTA_DIFF_DICT_MAX) {
 		return -RZI_ERR_TOO_LARGE;
 	}
-	if (tuz_TStream_open(&tuz, &cursor, read_patch, tuz_mem, dict_size, RZI_FUOTA_DIFF_DEC_CACHE) !=
-	    tuz_OK) {
+	if (tuz_TStream_open(&tuz, &cursor, read_patch, tuz_mem, dict_size,
+			     RZI_FUOTA_DIFF_DEC_CACHE) != tuz_OK) {
 		return -RZI_ERR_BAD_MESSAGE;
 	}
 
@@ -165,7 +169,8 @@ struct measure_span {
 	size_t limit;
 };
 
-static hpi_BOOL measure_read(hpi_TInputStreamHandle handle, hpi_byte *out_data, hpi_size_t *data_size)
+static hpi_BOOL measure_read(hpi_TInputStreamHandle handle, hpi_byte *out_data,
+			     hpi_size_t *data_size)
 {
 	struct measure_span *span = handle;
 	size_t want = *data_size;
@@ -184,7 +189,8 @@ static hpi_BOOL measure_read(hpi_TInputStreamHandle handle, hpi_byte *out_data, 
 	return hpi_TRUE;
 }
 
-static tuz_BOOL measure_read_tuz(tuz_TInputStreamHandle handle, tuz_byte *out_data, tuz_size_t *data_size)
+static tuz_BOOL measure_read_tuz(tuz_TInputStreamHandle handle, tuz_byte *out_data,
+				 tuz_size_t *data_size)
 {
 	hpi_size_t size = *data_size;
 	hpi_BOOL ok = measure_read(handle, out_data, &size);
@@ -241,9 +247,9 @@ int rzi_fuota_diff_payload_length(int (*read)(void *ctx, size_t offset, void *bu
 			return -RZI_ERR_BAD_MESSAGE;
 		}
 	}
-	cached = tuz._code_cache.cache_end >= tuz._code_cache.cache_begin ?
-			 (size_t)(tuz._code_cache.cache_end - tuz._code_cache.cache_begin) :
-			 0U;
+	cached = tuz._code_cache.cache_end >= tuz._code_cache.cache_begin
+			 ? (size_t)(tuz._code_cache.cache_end - tuz._code_cache.cache_begin)
+			 : 0U;
 	if (span.pos < cached || span.pos - cached == 0U) {
 		return -RZI_ERR_BAD_MESSAGE;
 	}
@@ -265,8 +271,8 @@ int rzi_fuota_diff_patch_io(const struct rzi_fuota_diff_io *io)
 	return patch_with_io(io);
 }
 
-int rzi_fuota_diff_patch(const void *old_image, size_t old_size, const void *patch, size_t patch_size,
-			 void *out, size_t out_cap)
+int rzi_fuota_diff_patch(const void *old_image, size_t old_size, const void *patch,
+			 size_t patch_size, void *out, size_t out_cap)
 {
 	struct memory_span old_span;
 	struct memory_span patch_span;

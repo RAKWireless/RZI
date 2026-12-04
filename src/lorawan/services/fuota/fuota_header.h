@@ -16,9 +16,9 @@
 #include <stdint.h>
 
 /** Wire bytes 40 52 41 4B, ASCII "@RAK", little-endian. */
-#define FUOTA_HDR_MAGIC_V1 0x4B415240U
+#define FUOTA_HDR_MAGIC_V1   0x4B415240U
 #define FUOTA_HDR_VERSION_V1 1U
-#define FUOTA_HDR_LEN_V1 32U
+#define FUOTA_HDR_LEN_V1     32U
 
 /** Result of a header check. Kept stable for reporting. */
 enum fuota_hdr_result {
@@ -88,7 +88,7 @@ uint32_t fuota_crc32_update(uint32_t crc, const void *data, size_t len);
  * Those bytes are read through @p read. The 32-byte header is not included.
  */
 enum fuota_hdr_result fuota_hdr_verify(const uint8_t raw[FUOTA_HDR_LEN_V1],
-				       const struct fuota_hdr_expect *expect,
-				       fuota_hdr_read read, void *ctx);
+				       const struct fuota_hdr_expect *expect, fuota_hdr_read read,
+				       void *ctx);
 
 #endif /* RZI_FUOTA_HEADER_H */

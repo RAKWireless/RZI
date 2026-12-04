@@ -75,16 +75,16 @@ bool smtc_modem_fuota_business_allowed(void)
 
 LOG_MODULE_REGISTER(rzi_fuota, LOG_LEVEL_INF);
 
-#define IMAGE_MAGIC              0x96f3b83dU
-#define IMAGE_TLV_INFO_MAGIC     0x6907U
+#define IMAGE_MAGIC               0x96f3b83dU
+#define IMAGE_TLV_INFO_MAGIC      0x6907U
 #define IMAGE_TLV_PROT_INFO_MAGIC 0x6908U
-#define IMAGE_HDR_SIZE           32U
-#define IMAGE_HEAD_LOG      16U
-#define FUOTA_HDR_LEN 32U
-#define APPLY_CHUNK         256U
-#define FUOTA_FINISH_WAIT_S 30
-#define FUOTA_CONTROL_STATUS BIT(0)
-#define FUOTA_CONTROL_DELETE BIT(1)
+#define IMAGE_HDR_SIZE            32U
+#define IMAGE_HEAD_LOG            16U
+#define FUOTA_HDR_LEN             32U
+#define APPLY_CHUNK               256U
+#define FUOTA_FINISH_WAIT_S       30
+#define FUOTA_CONTROL_STATUS      BIT(0)
+#define FUOTA_CONTROL_DELETE      BIT(1)
 
 static K_MUTEX_DEFINE(lock);
 static atomic_t active;
@@ -134,7 +134,7 @@ static struct fuota_round_state round;
 /* SessionSetupReq bytes 52 41 4B 30, assembled little-endian by USP. */
 #define FUOTA_DESCRIPTOR_DELTA 0x304B4152U
 /* Host MCU firmware has no 32-byte business header. */
-#define FUOTA_DESCRIPTOR_HOST 0x314B4152U
+#define FUOTA_DESCRIPTOR_HOST  0x314B4152U
 
 static const struct flash_area *slot;
 static size_t session_bytes;
@@ -207,8 +207,7 @@ static void set_state_locked(enum rzi_fuota_state next)
 		   next == RZI_FUOTA_STATE_RECEIVING || next == RZI_FUOTA_STATE_INSTALLING);
 #if defined(CONFIG_RZI_POWER)
 	{
-		bool want =
-			next == RZI_FUOTA_STATE_RECEIVING || next == RZI_FUOTA_STATE_INSTALLING;
+		bool want = next == RZI_FUOTA_STATE_RECEIVING || next == RZI_FUOTA_STATE_INSTALLING;
 
 		if (want && !power_flash_held && rzi_power_lock_get(RZI_POWER_LOCK_FLASH) == 0) {
 			power_flash_held = true;
@@ -913,7 +912,8 @@ static int stored_payload_length(const struct flash_area *area, size_t pkg_size,
 	return 0;
 }
 
-static enum fuota_hdr_result verify_stored(const struct flash_area *area, size_t pkg_size, bool upgrade)
+static enum fuota_hdr_result verify_stored(const struct flash_area *area, size_t pkg_size,
+					   bool upgrade)
 {
 	struct fuota_hdr_expect expect;
 	struct hdr_payload_source source;
@@ -1397,7 +1397,8 @@ static void handle_fuota_event(const struct rzi_lorawan_backend_event *event)
 			break;
 		}
 		if (slot_session) {
-			/* Freeze either package across class restoration, verification and install. */
+			/* Freeze either package across class restoration, verification and install.
+			 */
 			round.full_window = FULL_WINDOW_CLOSING;
 			k_mutex_unlock(&lock);
 			finish_window();
@@ -1650,8 +1651,8 @@ static int apply_image(bool claimed)
 		return -RZI_ERR_BUSY;
 	}
 #if FUOTA_DIRECT_SLOT
-	if (!claimed && (round.finish_wait || control_tx_running() ||
-			 (slot != NULL && !target_upgrade))) {
+	if (!claimed &&
+	    (round.finish_wait || control_tx_running() || (slot != NULL && !target_upgrade))) {
 		k_mutex_unlock(&lock);
 		return -RZI_ERR_BUSY;
 	}

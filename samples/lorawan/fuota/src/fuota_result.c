@@ -44,7 +44,6 @@ static uint32_t next_id(void)
 	return journal.sequence;
 }
 
-
 int fuota_result_load(void)
 {
 	uint16_t version;
@@ -54,7 +53,8 @@ int fuota_result_load(void)
 	if (rc) {
 		return rc;
 	}
-	rc = rzi_storage_read_record("fuota", "results", &version, &journal, sizeof(journal), &size);
+	rc = rzi_storage_read_record("fuota", "results", &version, &journal, sizeof(journal),
+				     &size);
 	if (rc && rc != -RZI_ERR_NOT_FOUND) {
 		return rc;
 	}
@@ -62,7 +62,8 @@ int fuota_result_load(void)
 		memset(&journal, 0, sizeof(journal));
 	}
 	if (!rc && (version != 1 || size != sizeof(journal) || journal.count > OUTBOX_SIZE ||
-		    journal.stage > ATTEMPT_TRIAL || !!journal.active != (journal.stage != ATTEMPT_EMPTY))) {
+		    journal.stage > ATTEMPT_TRIAL ||
+		    !!journal.active != (journal.stage != ATTEMPT_EMPTY))) {
 		return -RZI_ERR_BAD_MESSAGE;
 	}
 	return 0;
@@ -131,7 +132,6 @@ int fuota_result_finish(uint8_t code, uint8_t reason, bool close_attempt)
 	LOG_INF("FUOTA result %u: %02x/%02x", result->id, code, reason);
 	return save();
 }
-
 
 int fuota_result_record_failure(uint32_t generation, uint8_t code, uint8_t reason)
 {

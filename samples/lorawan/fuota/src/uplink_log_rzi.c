@@ -34,7 +34,8 @@ static int port_send(void *ctx, const uint8_t *frame, size_t size, bool confirme
 
 	ARG_UNUSED(ctx);
 	rc = rzi_lorawan_send_tracked(UPLINK_LOG_FPORT, frame, size,
-			      confirmed ? RZI_LORAWAN_MSG_CONFIRMED : RZI_LORAWAN_MSG_UNCONFIRMED,
+				      confirmed ? RZI_LORAWAN_MSG_CONFIRMED
+						: RZI_LORAWAN_MSG_UNCONFIRMED,
 				      &expected_tx_id);
 	if (rc == 0) {
 		LOG_INF("Log uplink type 0x%02x, %s", frame[2],

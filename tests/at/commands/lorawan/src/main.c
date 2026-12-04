@@ -228,8 +228,7 @@ ZTEST(rzi_at_lorawan_command, test_z_debug_factory_cleanup)
 
 	send_command_until("AT+DEBUG=1\r", "\r\nOK\r\n");
 	zassert_ok(rzi_at_registry_factory_reset());
-	zassert_equal(rzi_storage_read("rzi", "debug", &value, sizeof(value)),
-		      -RZI_ERR_NOT_FOUND);
+	zassert_equal(rzi_storage_read("rzi", "debug", &value, sizeof(value)), -RZI_ERR_NOT_FOUND);
 }
 
 ZTEST(rzi_at_lorawan_command, test_debug_persistent_boot)
@@ -239,7 +238,8 @@ ZTEST(rzi_at_lorawan_command, test_debug_persistent_boot)
 	bool was_on = rc == 0 && stored == 1U;
 
 	zassert_true(rc == 0 || rc == -RZI_ERR_NOT_FOUND);
-	send_command_until("AT+DEBUG=?\r", was_on ? "AT+DEBUG=1\r\nOK\r\n" : "AT+DEBUG=0\r\nOK\r\n");
+	send_command_until("AT+DEBUG=?\r",
+			   was_on ? "AT+DEBUG=1\r\nOK\r\n" : "AT+DEBUG=0\r\nOK\r\n");
 	TC_PRINT("DEBUG boot=%u stored=%d\n", was_on ? 1U : 0U, rc);
 	send_command_until(was_on ? "AT+DEBUG=0\r" : "AT+DEBUG=1\r", "\r\nOK\r\n");
 	zassert_ok(rzi_storage_read("rzi", "debug", &stored, sizeof(stored)));

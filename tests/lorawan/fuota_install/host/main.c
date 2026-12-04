@@ -9,9 +9,9 @@
 #include "fuota_install.h"
 
 #define HEADER_SIZE 32U
-#define DESC_DELTA RZI_FUOTA_DESC_DELTA_WIRE
-#define DESC_HOST RZI_FUOTA_DESC_HOST_WIRE
-#define DESC_BYTE1 0x00000100U
+#define DESC_DELTA  RZI_FUOTA_DESC_DELTA_WIRE
+#define DESC_HOST   RZI_FUOTA_DESC_HOST_WIRE
+#define DESC_BYTE1  0x00000100U
 
 struct buffer {
 	uint8_t *data;

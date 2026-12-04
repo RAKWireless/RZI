@@ -1,5 +1,9 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file
+ * @brief Diagnostic log output over the AT transport.
+ */
 
 #include <string.h>
 
@@ -18,7 +22,7 @@ static bool stored_value_valid;
 static atomic_t dropped_pending;
 
 /* The deferred logger owns these buffers. A diagnostic line uses one AT write. */
-#define LINE_PREFIX "\r\n#LOG "
+#define LINE_PREFIX      "\r\n#LOG "
 #define LINE_CONTENT_MAX 160U
 static char line[sizeof(LINE_PREFIX) - 1U + LINE_CONTENT_MAX + sizeof("\r\n")] = LINE_PREFIX;
 static size_t content_len;
@@ -74,8 +78,9 @@ static void process(const struct log_backend *const backend, union log_msg_gener
 	if (dropped != 0U) {
 		log_output_dropped_process(&at_log_output, dropped);
 	}
-	log_output_msg_process(&at_log_output, &msg->log, LOG_OUTPUT_FLAG_LEVEL |
-			       LOG_OUTPUT_FLAG_TIMESTAMP | LOG_OUTPUT_FLAG_FORMAT_TIMESTAMP);
+	log_output_msg_process(&at_log_output, &msg->log,
+			       LOG_OUTPUT_FLAG_LEVEL | LOG_OUTPUT_FLAG_TIMESTAMP |
+				       LOG_OUTPUT_FLAG_FORMAT_TIMESTAMP);
 	if (content_len != 0U) {
 		finish_line();
 	}
@@ -129,7 +134,8 @@ static void apply_level(bool enable)
 		const char *name = log_source_name_get(0, i);
 
 		if (name != NULL && selected_source(name)) {
-			log_filter_set(&at_debug_backend, 0, i, enable ? LOG_LEVEL_INF : LOG_LEVEL_NONE);
+			log_filter_set(&at_debug_backend, 0, i,
+				       enable ? LOG_LEVEL_INF : LOG_LEVEL_NONE);
 		}
 	}
 	if (!enable) {
@@ -147,8 +153,9 @@ void rzi_at_debug_log_init(void)
 
 	/* Manual activation avoids a race with deferred logger startup overwriting the filters. */
 	log_backend_enable(&at_debug_backend, NULL, LOG_LEVEL_NONE);
-	stored_value_valid = rzi_storage_read("rzi", RZI_AT_DEBUG_KEY, &value, sizeof(value)) == 0 &&
-			     value <= 1U;
+	stored_value_valid =
+		rzi_storage_read("rzi", RZI_AT_DEBUG_KEY, &value, sizeof(value)) == 0 &&
+		value <= 1U;
 	if (stored_value_valid && value == 1U) {
 		apply_level(true);
 	}

@@ -59,13 +59,15 @@ int main(void)
 	if (restored == NULL || package.size <= FUOTA_HEADER_SIZE) {
 		return 1;
 	}
-	restored_size = rzi_fuota_diff_patch(old.data, old.size, patch, patch_size, restored, expect.size);
+	restored_size =
+		rzi_fuota_diff_patch(old.data, old.size, patch, patch_size, restored, expect.size);
 	written = restored_size;
 	if (written != (int)expect.size || memcmp(restored, expect.data, expect.size) != 0) {
 		fprintf(stderr, "restore mismatch written=%d expect=%zu\n", written, expect.size);
 		return 1;
 	}
-	if (rzi_fuota_diff_patch(NULL, old.size, patch, patch_size, small, sizeof(small)) != -1000) {
+	if (rzi_fuota_diff_patch(NULL, old.size, patch, patch_size, small, sizeof(small)) !=
+	    -1000) {
 		fprintf(stderr, "null input was accepted\n");
 		return 1;
 	}
@@ -79,7 +81,8 @@ int main(void)
 		fprintf(stderr, "truncated patch returned %d\n", written);
 		return 1;
 	}
-	if (rzi_fuota_diff_patch(old.data, old.size, patch, patch_size, small, sizeof(small)) != -1009) {
+	if (rzi_fuota_diff_patch(old.data, old.size, patch, patch_size, small, sizeof(small)) !=
+	    -1009) {
 		fprintf(stderr, "small output buffer was not rejected\n");
 		return 1;
 	}

@@ -10,8 +10,8 @@
 #include <string.h>
 
 #define FUOTA_CRC_CHUNK 256U
-#define FUOTA_CRC_INIT 0xFFFFFFFFU
-#define FUOTA_CRC_POLY 0xEDB88320U
+#define FUOTA_CRC_INIT  0xFFFFFFFFU
+#define FUOTA_CRC_POLY  0xEDB88320U
 
 static uint16_t load_le16(const uint8_t *bytes)
 {
@@ -100,8 +100,8 @@ uint32_t fuota_crc32_update(uint32_t crc, const void *data, size_t len)
 }
 
 enum fuota_hdr_result fuota_hdr_verify(const uint8_t raw[FUOTA_HDR_LEN_V1],
-				       const struct fuota_hdr_expect *expect,
-				       fuota_hdr_read read, void *ctx)
+				       const struct fuota_hdr_expect *expect, fuota_hdr_read read,
+				       void *ctx)
 {
 	struct fuota_hdr hdr;
 	uint8_t chunk[FUOTA_CRC_CHUNK];

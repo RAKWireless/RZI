@@ -145,7 +145,11 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 	}
 }
 
-enum drain_update { DRAIN_UNCHANGED, DRAIN_PAUSE, DRAIN_RESUME };
+enum drain_update {
+	DRAIN_UNCHANGED,
+	DRAIN_PAUSE,
+	DRAIN_RESUME
+};
 
 static void request_drain(enum drain_update update)
 {
@@ -166,8 +170,8 @@ static void fuota_air_event(enum rzi_fuota_reason reason, int last_error, bool w
 {
 	*detail = 0U;
 	/* An incomplete image with a write error is a flash failure, not a short transfer. */
-	if (write_failed && (reason == RZI_FUOTA_REASON_NONE ||
-			     reason == RZI_FUOTA_REASON_FRAG_INCOMPLETE)) {
+	if (write_failed &&
+	    (reason == RZI_FUOTA_REASON_NONE || reason == RZI_FUOTA_REASON_FRAG_INCOMPLETE)) {
 		*code = UPLINK_LOG_EVENT_FUOTA_TRANSFER_FAIL;
 		*detail = UPLINK_LOG_FUOTA_TRANSFER_FLASH;
 		return;
@@ -287,7 +291,6 @@ done:
 	return rc;
 }
 
-
 static int prepare(void)
 {
 	uint8_t source[DIGEST_LEN], target[DIGEST_LEN];
@@ -316,7 +319,11 @@ static int failure(uint32_t generation, uint8_t code, uint8_t reason)
 /* The finish timer can run on Zephyr's small system workqueue stack. Its
  * only caller is that single worker. Perform flash/NVS operations on main
  * and return the durable result before the Service requests TEST. */
-enum request_kind { REQUEST_NONE, REQUEST_PREPARE, REQUEST_FAILURE };
+enum request_kind {
+	REQUEST_NONE,
+	REQUEST_PREPARE,
+	REQUEST_FAILURE
+};
 static atomic_t request;
 static K_SEM_DEFINE(request_done, 0, 1);
 static struct {
@@ -339,16 +346,17 @@ static int defer(enum request_kind kind, uint32_t generation, uint8_t code, uint
 static int fuota_result_before_test(void *unused)
 {
 	ARG_UNUSED(unused);
-	return k_current_get() == k_work_queue_thread_get(&k_sys_work_q) ?
-		defer(REQUEST_PREPARE, 0, 0, 0) : prepare();
+	return k_current_get() == k_work_queue_thread_get(&k_sys_work_q)
+		       ? defer(REQUEST_PREPARE, 0, 0, 0)
+		       : prepare();
 }
 
 static int fuota_result_failure(uint32_t generation, uint8_t code, uint8_t reason)
 {
-	return k_current_get() == k_work_queue_thread_get(&k_sys_work_q) ?
-		defer(REQUEST_FAILURE, generation, code, reason) : failure(generation, code, reason);
+	return k_current_get() == k_work_queue_thread_get(&k_sys_work_q)
+		       ? defer(REQUEST_FAILURE, generation, code, reason)
+		       : failure(generation, code, reason);
 }
-
 
 static int reconcile(void)
 {
@@ -429,7 +437,6 @@ static bool confirm_running_image(void)
 	return fuota_boot;
 }
 
-
 static void fuota_result_removed(uint32_t tag, enum uplink_log_disposition why, void *unused)
 {
 	ARG_UNUSED(unused);
@@ -442,15 +449,15 @@ static void fuota_result_poll(void)
 	enum request_kind kind = atomic_set(&request, REQUEST_NONE);
 
 	if (kind != REQUEST_NONE) {
-		deferred.rc = kind == REQUEST_PREPARE ? prepare() :
-			failure(deferred.generation, deferred.code, deferred.reason);
+		deferred.rc = kind == REQUEST_PREPARE ? prepare()
+						      : failure(deferred.generation, deferred.code,
+								deferred.reason);
 		/* A no-swap reboot must not transmit the result in this boot. */
 		if (!atomic_get(&hold_result_uplink)) {
 			k_sem_give(&request_done);
 			kind = REQUEST_NONE;
 		}
 	}
-
 
 	k_mutex_lock(&result_lock, K_FOREVER);
 	if (!ready) {
@@ -494,7 +501,6 @@ done:
 	}
 }
 
-
 static int queue_fuota_result(const struct rzi_fuota_round *round, bool have_round)
 {
 	struct rzi_fuota_status snapshot = {0};
@@ -502,8 +508,8 @@ static int queue_fuota_result(const struct rzi_fuota_round *round, bool have_rou
 	uint32_t generation = have_round ? round->generation : 0;
 
 	ignore_result(rzi_fuota_get_status(&snapshot));
-	fuota_air_event(snapshot.reason, snapshot.last_error,
-			have_round && round->write_failed, &code, &reason);
+	fuota_air_event(snapshot.reason, snapshot.last_error, have_round && round->write_failed,
+			&code, &reason);
 	int rc = fuota_result_failure(generation, code, reason);
 
 	if (rc) {
@@ -634,7 +640,8 @@ static void submit_boot_report(enum uplink_log_reset_reason reset_reason, uint32
 		.cap_full = true,
 		.cap_delta = IS_ENABLED(CONFIG_RZI_LORAWAN_FUOTA_DIFF) &&
 			     IS_ENABLED(CONFIG_RZI_LORAWAN_BACKEND_USP) &&
-			     PARTITION_EXISTS(slot0_partition) && PARTITION_EXISTS(slot1_partition) &&
+			     PARTITION_EXISTS(slot0_partition) &&
+			     PARTITION_EXISTS(slot1_partition) &&
 			     PARTITION_EXISTS(fuota_delta_partition),
 		.cap_rollback = IS_ENABLED(CONFIG_MCUBOOT_BOOTLOADER_MODE_SWAP_SCRATCH),
 		.join_fail_count = (uint8_t)MIN(join_failures, UINT8_MAX),

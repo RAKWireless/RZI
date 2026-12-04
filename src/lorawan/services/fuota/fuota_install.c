@@ -123,8 +123,8 @@ int rzi_fuota_install(uint32_t descriptor, size_t payload_length,
 	if (k_is_in_isr()) {
 		return -RZI_ERR_ISR;
 	}
-	if (io == NULL || io->read_pkg == NULL || io->write_slot1 == NULL || io->flush_slot1 == NULL ||
-	    io->pkg_size == 0U || io->slot1_cap == 0U) {
+	if (io == NULL || io->read_pkg == NULL || io->write_slot1 == NULL ||
+	    io->flush_slot1 == NULL || io->pkg_size == 0U || io->slot1_cap == 0U) {
 		return -RZI_ERR_INVALID;
 	}
 	if (descriptor != RZI_FUOTA_DESC_FULL_WIRE && descriptor != RZI_FUOTA_DESC_DELTA_WIRE) {

@@ -1060,11 +1060,26 @@ __must_check int rzi_lorawan_leave(void);
 __must_check int rzi_lorawan_send(uint8_t port, const uint8_t *data, size_t size,
 				  enum rzi_lorawan_message_type type);
 
-/** As rzi_lorawan_send(), returning a nonzero ID on acceptance. Match TXDONE.tx.id.
- * Thread context. The output is copied before return and unchanged on failure.
- * Returns -RZI_ERR_NOT_SUPPORTED on backends without tagged completions. */
+/**
+ * @brief Request an application uplink and return its completion ID.
+ *
+ * Match the ID against the TXDONE event's `tx.id` field.
+ *
+ * @param port LoRaWAN application port in the range 1 through 223.
+ * @param data Payload copied by the backend before returning.
+ * @param size Number of payload bytes.
+ * @param type Confirmed or unconfirmed message type.
+ * @param[out] id Nonzero ID stored on acceptance. Unchanged on failure.
+ *
+ * @retval 0 Request accepted.
+ * @retval -RZI_ERR_INVALID The ID pointer, port, payload pointer, or message type is invalid.
+ * @retval -RZI_ERR_NOT_SUPPORTED The backend does not support tagged completions.
+ * @return Other errors as documented for rzi_lorawan_send().
+ *
+ * @note Thread context only.
+ */
 __must_check int rzi_lorawan_send_tracked(uint8_t port, const uint8_t *data, size_t size,
-					 enum rzi_lorawan_message_type type, uint32_t *id);
+					  enum rzi_lorawan_message_type type, uint32_t *id);
 
 /** @} */
 

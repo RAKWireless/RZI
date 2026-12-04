@@ -7,8 +7,16 @@
 
 #define DIGEST_LEN 32
 
-enum fuota_attempt_phase { ATTEMPT_EMPTY, ATTEMPT_PREPARED, ATTEMPT_TRIAL };
-enum fuota_image_match { MATCH_NONE = 0, MATCH_SOURCE = 1, MATCH_TARGET = 2 };
+enum fuota_attempt_phase {
+	ATTEMPT_EMPTY,
+	ATTEMPT_PREPARED,
+	ATTEMPT_TRIAL
+};
+enum fuota_image_match {
+	MATCH_NONE = 0,
+	MATCH_SOURCE = 1,
+	MATCH_TARGET = 2
+};
 
 struct fuota_pending_result {
 	uint32_t id;

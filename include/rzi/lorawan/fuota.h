@@ -162,15 +162,21 @@ __must_check int rzi_fuota_get_status(struct rzi_fuota_status *status);
 /**
  * @brief Report whether a rejected package is about to reboot without swapping.
  *
- * True only while the service is persisting that failure and requesting the
- * reboot. The outcome is sent on the following boot.
+ * The service sends the outcome on the following boot.
+ *
+ * @return True while the service is persisting the failure and requesting
+ *         the reboot, otherwise false.
  */
 bool rzi_fuota_plain_reboot_pending(void);
 
 /**
  * @brief Set the local device code used to validate package headers.
  *
- * Zero disables the model check. Call before the first FUOTA session.
+ * Call before the first FUOTA session.
+ *
+ * @param device_code Expected device code. Zero disables the model check.
+ *
+ * @retval 0 Device code stored.
  */
 int rzi_fuota_set_device_code(uint8_t device_code);
 

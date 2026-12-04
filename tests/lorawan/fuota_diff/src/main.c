@@ -86,8 +86,9 @@ ZTEST(rzi_lorawan_fuota_diff, test_rejected_inputs_do_not_report_success)
 	zassert_equal(rzi_fuota_diff_patch(old.data, 8U, patch, patch_size, out, old.size),
 		      -RZI_ERR_BAD_MESSAGE);
 	zassert_true(rzi_fuota_diff_patch(old.data, old.size, patch, 8U, out, old.size) < 0);
-	zassert_equal(rzi_fuota_diff_patch(old.data, old.size, patch, patch_size, small, sizeof(small)),
-		      -RZI_ERR_TOO_LARGE);
+	zassert_equal(
+		rzi_fuota_diff_patch(old.data, old.size, patch, patch_size, small, sizeof(small)),
+		-RZI_ERR_TOO_LARGE);
 	free(out);
 
 	free_file(&old);
