@@ -1,5 +1,9 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file
+ * @brief Double-reset entry into MCUboot serial recovery.
+ */
 
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/hwinfo.h>
@@ -8,7 +12,7 @@
 #include <zephyr/retention/bootmode.h>
 
 /* Application-private boot mode, distinct from the MCUboot recovery request. */
-#define RESET_ARMED 0xa7U
+#define RESET_ARMED     0xa7U
 #define RESET_WINDOW_MS 500
 
 static void indicate_reset_window(bool active)
