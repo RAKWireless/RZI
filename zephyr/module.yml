@@ -5,6 +5,7 @@ name: rzi
 build:
   cmake: zephyr
   kconfig: zephyr/Kconfig
+  sysbuild-kconfig: zephyr/Kconfig.sysbuild
   settings:
     board_root: .
     dts_root: .

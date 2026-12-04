@@ -1,6 +1,14 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless
 # SPDX-License-Identifier: Apache-2.0
 
+config RZI_MCUBOOT_DOUBLE_RESET
+	bool "Enter MCUboot serial recovery after a double reset"
+	depends on BOARD_RAK3372_F && BOOT_SERIAL_BOOT_MODE
+	select HWINFO
+	help
+	  On RAK3372-F, enter MCUboot serial recovery when RESET is pressed
+	  twice within 500 ms. Requires retained boot-mode memory in SRAM1.
+
 menuconfig RZI
 	bool "RAK RZI SDK"
 	help
