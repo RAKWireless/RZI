@@ -91,7 +91,7 @@ python bootloader\mcuboot\scripts\imgtool.py verify ^
 
 ## 165：全量包
 
-全量包把整份 `zephyr.signed.bin` 原样放进升级包，前面加 32 字节，说明这是哪款设备、要升到哪个版本。魔数是 `@RAK`。头里 `package_kind=0`，`diff_algo=0`，`base_version=0.0.0.0`。CRC32 只覆盖头后面的 `image_length` 字节。整包另有一份 MD5。
+全量包把整份 `zephyr.signed.bin` 原样放进升级包，后面加 32 字节，说明这是哪款设备、要升到哪个版本。魔数是 `@RAK`。头里 `package_kind=0`，`diff_algo=0`，`base_version=0.0.0.0`。CRC32 只覆盖头前面的 `image_length` 字节。整包另有一份 MD5。
 
 ```text
 python tools/builds/pack_image.py pack ^
@@ -103,7 +103,7 @@ python tools/builds/pack_image.py verify out\fuota
 
 | 文件 | 内容 |
 | --- | --- |
-| `firmware.bin` | 32 字节头 + 整份已签名镜像 |
+| `firmware.bin` | 整份已签名镜像 + 32 字节头 |
 | `firmware.md5` | 这个文件的 MD5 |
 | `manifest.json` | 给人看的机型、版本、长度、MD5 |
 

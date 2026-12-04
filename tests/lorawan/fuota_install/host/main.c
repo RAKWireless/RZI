@@ -103,7 +103,7 @@ int main(void)
 	io.flush_slot1 = flush_ok;
 	io.slot1_ctx = &out;
 	io.slot1_cap = sizeof(slot1);
-	if (rzi_fuota_install(0U, HEADER_SIZE, &io) != 0 || out.written != sizeof(payload) ||
+	if (rzi_fuota_install(0U, sizeof(payload), &io) != 0 || out.written != sizeof(payload) ||
 	    memcmp(slot1, payload, sizeof(payload)) != 0) {
 		fprintf(stderr, "full package was not copied\n");
 		return 1;
@@ -141,12 +141,10 @@ int main(void)
 	old = load_file(old_path);
 	diff_pkg = load_file(pkg_path);
 	expect = load_file(new_path);
-	/* Installation checks the magic only. Rewrite a package built with the previous magic. */
 	if (diff_pkg.size < HEADER_SIZE) {
 		fprintf(stderr, "diff package is shorter than the header\n");
 		return 1;
 	}
-	memcpy(diff_pkg.data, "@RAK", 4);
 	restored.data = malloc(expect.size);
 	restored.size = expect.size;
 	restored.written = 0U;
@@ -154,11 +152,9 @@ int main(void)
 	if (restored.data == NULL) {
 		return 1;
 	}
-	struct buffer diff_payload = {.data = diff_pkg.data + HEADER_SIZE, .size = diff_pkg.size};
-
 	memset(&io, 0, sizeof(io));
 	io.read_pkg = read_at;
-	io.pkg_ctx = &diff_payload;
+	io.pkg_ctx = &diff_pkg;
 	io.pkg_size = diff_pkg.size;
 	io.read_slot0 = read_at;
 	io.slot0_ctx = &old;
@@ -167,7 +163,8 @@ int main(void)
 	io.flush_slot1 = flush_ok;
 	io.slot1_ctx = &restored;
 	io.slot1_cap = restored.size;
-	if (rzi_fuota_install(DESC_DELTA, HEADER_SIZE, &io) != 0 || restored.written != expect.size ||
+	if (rzi_fuota_install(DESC_DELTA, diff_pkg.size - HEADER_SIZE, &io) != 0 ||
+	    restored.written != expect.size ||
 	    memcmp(restored.data, expect.data, expect.size) != 0) {
 		fprintf(stderr, "diff restore mismatch written=%zu\n", restored.written);
 		return 1;

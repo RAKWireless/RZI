@@ -47,7 +47,8 @@ enum rzi_fuota_desc rzi_fuota_classify_descriptor(uint32_t descriptor, bool diff
 /**
  * @brief Callbacks for one installation.
  *
- * read_pkg addresses the stored package, including its business header.
+ * read_pkg addresses the stored package. The payload starts at offset 0.
+ * A 32-byte business header, when present, follows the payload.
  * read_slot0 addresses the running signed image. write_slot1 appends bytes
  * that belong in the secondary slot. flush_slot1 commits the last buffered
  * bytes. Every callback returns 0 or a negative RZI_ERR_*.
@@ -80,18 +81,18 @@ struct rzi_fuota_install_io {
  *
  * @param descriptor FragSessionSetup descriptor: 0 for a full image,
  *        0x304B4152 (ASCII "RAK0") for a differential patch.
- * @param header_length Bytes before the payload. The payload starts at
- *        offset 0 in @ref rzi_fuota_install_io.read_pkg. 0x314B4152
+ * @param payload_length Bytes of the signed image or patch at offset 0.
+ *        Bytes after that length are not installed. 0x314B4152
  *        (ASCII "RAK1") is not installed here.
  *
  * @retval 0 The secondary slot contains the signed image.
  * @retval -RZI_ERR_INVALID The descriptor or an I/O pointer is unusable.
  * @retval -RZI_ERR_NOT_SUPPORTED Diff support is not linked into this firmware.
- * @retval -RZI_ERR_BAD_MESSAGE The business header cannot be skipped.
+ * @retval -RZI_ERR_BAD_MESSAGE The payload length is zero or past the package.
  * @retval -RZI_ERR_TOO_LARGE The restored image does not fit in the slot.
  * @retval -RZI_ERR_ISR Called from an ISR.
  */
-__must_check int rzi_fuota_install(uint32_t descriptor, uint16_t header_length,
+__must_check int rzi_fuota_install(uint32_t descriptor, size_t payload_length,
 					const struct rzi_fuota_install_io *io);
 
 #endif /* RZI_FUOTA_INSTALL_H */

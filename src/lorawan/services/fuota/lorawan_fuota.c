@@ -27,6 +27,9 @@
 #include "../../lorawan_service.h"
 #include "fuota_header.h"
 #include "fuota_install.h"
+#if defined(CONFIG_RZI_LORAWAN_FUOTA_DIFF)
+#include "fuota_diff.h"
+#endif
 
 static __maybe_unused void ignore_result(int result)
 {
@@ -72,25 +75,12 @@ bool smtc_modem_fuota_business_allowed(void)
 
 LOG_MODULE_REGISTER(rzi_fuota, LOG_LEVEL_INF);
 
-#define IMAGE_MAGIC         0x96f3b83dU
-#define IMAGE_TLV_MAGIC     0x6907U
-#define IMAGE_HDR_SIZE      32U
+#define IMAGE_MAGIC              0x96f3b83dU
+#define IMAGE_TLV_INFO_MAGIC     0x6907U
+#define IMAGE_TLV_PROT_INFO_MAGIC 0x6908U
+#define IMAGE_HDR_SIZE           32U
 #define IMAGE_HEAD_LOG      16U
 #define FUOTA_HDR_LEN 32U
-
-/* The first 4 KB of image-scratch stages one sector; the second 4 KB holds
- * the 32-byte business header. MCUboot only touches scratch while swapping,
- * and by then the header is no longer needed.
- */
-#if PARTITION_EXISTS(scratch_partition)
-#define FUOTA_HDR_AREA_ID PARTITION_ID(scratch_partition)
-#define FUOTA_HDR_AREA_OFF 4096U
-#define FUOTA_HDR_AREA_SIZE 4096U
-#else
-#define FUOTA_HDR_AREA_ID PARTITION_ID(storage_partition)
-#define FUOTA_HDR_AREA_OFF CONFIG_RZI_LORAWAN_FUOTA_HEADER_OFFSET
-#define FUOTA_HDR_AREA_SIZE 4096U
-#endif
 #define APPLY_CHUNK         256U
 #define FUOTA_FINISH_WAIT_S 30
 #define FUOTA_CONTROL_STATUS BIT(0)
@@ -110,6 +100,8 @@ static size_t image_size;
 static size_t expected_size;
 static int last_error;
 static enum rzi_fuota_reason last_reason;
+/* A rejected business header reboots after the status window, without TEST. */
+static bool plain_reboot;
 static struct rzi_fuota_callbacks callbacks;
 static const struct rzi_lorawan_fuota_ops *ops;
 
@@ -151,7 +143,7 @@ static bool slot_session;
 static bool target_upgrade;
 static bool reconstructed;
 static bool write_failed;
-static bool session_has_header = true;
+static size_t received_payload;
 /* Boards without image-scratch keep the sector image in RAM. */
 #if !PARTITION_EXISTS(scratch_partition)
 static uint8_t page_buf[4096];
@@ -184,57 +176,6 @@ static enum rzi_fuota_reason reason_from_header(enum fuota_hdr_result result)
 	}
 }
 
-static int hdr_area_open(const struct flash_area **area)
-{
-	int rc = flash_area_open(FUOTA_HDR_AREA_ID, area);
-
-	return rc == 0 ? 0 : rzi_err_from_errno(rc);
-}
-
-static int hdr_store(uint32_t offset, const uint8_t *data, size_t size)
-{
-	const struct flash_area *area = NULL;
-	int rc;
-
-	if ((uint64_t)offset + size > FUOTA_HDR_LEN) {
-		return -RZI_ERR_BAD_MESSAGE;
-	}
-	rc = hdr_area_open(&area);
-	if (rc != 0) {
-		return rc;
-	}
-	rc = flash_area_write(area, FUOTA_HDR_AREA_OFF + offset, data, size);
-	flash_area_close(area);
-	return rc == 0 ? 0 : rzi_err_from_errno(rc);
-}
-
-static int hdr_read(uint32_t offset, uint8_t *data, size_t size)
-{
-	const struct flash_area *area = NULL;
-	int rc;
-
-	if ((uint64_t)offset + size > FUOTA_HDR_LEN) {
-		return -RZI_ERR_BAD_MESSAGE;
-	}
-	rc = hdr_area_open(&area);
-	if (rc != 0) {
-		return rc;
-	}
-	rc = flash_area_read(area, FUOTA_HDR_AREA_OFF + offset, data, size);
-	flash_area_close(area);
-	return rc == 0 ? 0 : rzi_err_from_errno(rc);
-}
-
-static void hdr_erase(void)
-{
-	const struct flash_area *area = NULL;
-	uint32_t sector = FUOTA_HDR_AREA_OFF & ~(FUOTA_HDR_AREA_SIZE - 1U);
-
-	if (hdr_area_open(&area) == 0) {
-		ignore_result(flash_area_erase(area, sector, FUOTA_HDR_AREA_SIZE));
-		flash_area_close(area);
-	}
-}
 #endif
 
 #if CONFIG_RZI_LORAWAN_FUOTA_KEEPALIVE_INTERVAL_S > 0
@@ -245,7 +186,8 @@ static K_WORK_DELAYABLE_DEFINE(keepalive_work, keepalive_work_handler);
 static bool callbacks_empty(const struct rzi_fuota_callbacks *table)
 {
 	return table->state_changed == NULL && table->session_started == NULL &&
-	       table->complete == NULL && table->prepare_test == NULL;
+	       table->complete == NULL && table->prepare_test == NULL &&
+	       table->prepare_plain_reboot == NULL;
 }
 
 static const struct rzi_lorawan_fuota_ops *resolve_ops(void)
@@ -436,7 +378,7 @@ static int detect_image_size(size_t reported)
 	if (rc != 0) {
 		return rc;
 	}
-	if (sys_get_le16(&tlv[0]) != IMAGE_TLV_MAGIC) {
+	if (sys_get_le16(&tlv[0]) != IMAGE_TLV_INFO_MAGIC) {
 		image_size = (size_t)hdr_size + payload_size;
 		return 0;
 	}
@@ -480,13 +422,11 @@ static int copy_image_to_slot(void)
 #endif
 
 #if FUOTA_DIRECT_SLOT
-/* First 4 KB of image-scratch stages one NOR sector. The next 4 KB holds the
- * business header and must stay intact until verify_stored() reads it.
- */
+/* First 4 KB of image-scratch stages one NOR sector while a fragment is written. */
 #define SCRATCH_PAGE_SIZE 4096U
 
 #if PARTITION_EXISTS(scratch_partition)
-BUILD_ASSERT(PARTITION_SIZE(scratch_partition) >= SCRATCH_PAGE_SIZE + FUOTA_HDR_AREA_SIZE);
+BUILD_ASSERT(PARTITION_SIZE(scratch_partition) >= SCRATCH_PAGE_SIZE);
 
 static int copy_flash_area(const struct flash_area *src, uint32_t src_off,
 			   const struct flash_area *dst, uint32_t dst_off, size_t len)
@@ -511,9 +451,7 @@ static int copy_flash_area(const struct flash_area *src, uint32_t src_off,
 	return 0;
 }
 
-/* Stage one sector in the first 4 KB of image-scratch, then copy it back.
- * The business header lives at FUOTA_HDR_AREA_OFF; do not erase that far.
- */
+/* Stage one sector in the first 4 KB of image-scratch, then copy it back. */
 static int program_unit_via_scratch(uint32_t unit_off, uint32_t unit, size_t page_index,
 				    const uint8_t *data, size_t count)
 {
@@ -796,6 +734,38 @@ static void finish_try_apply(void)
 	(void)k_work_cancel_delayable(&finish_work);
 	round.finish_wait = false;
 	round.hold_class_c_keepalive = false;
+	if (plain_reboot) {
+		int status = last_error;
+		struct rzi_fuota_callbacks table = callbacks;
+		int rc = 0;
+
+		k_mutex_unlock(&lock);
+		if (table.prepare_plain_reboot != NULL) {
+			rc = table.prepare_plain_reboot(table.user_data);
+		}
+		k_mutex_lock(&lock, K_FOREVER);
+		if (rc != 0) {
+			plain_reboot = false;
+			LOG_ERR("FUOTA rejected result was not stored: %d", rc);
+			set_state_locked(RZI_FUOTA_STATE_FAILED);
+			notify_complete(status);
+			schedule_keepalive();
+			return;
+		}
+		notify_complete(status);
+		k_mutex_unlock(&lock);
+		LOG_INF("FUOTA rebooting without slot swap");
+		rc = (ops != NULL && ops->reboot != NULL) ? ops->reboot() : -RZI_ERR_NOT_SUPPORTED;
+		k_mutex_lock(&lock, K_FOREVER);
+		if (rc != 0) {
+			plain_reboot = false;
+			LOG_ERR("FUOTA reboot without swap failed: %d", rc);
+			set_state_locked(RZI_FUOTA_STATE_FAILED);
+			notify_complete(status);
+			schedule_keepalive();
+		}
+		return;
+	}
 	last_reason = RZI_FUOTA_REASON_NONE;
 	set_state_locked(RZI_FUOTA_STATE_INSTALLING);
 	notify_complete(0);
@@ -870,23 +840,105 @@ static int read_current_version(uint8_t version[4])
 	return 0;
 }
 
+static int delta_area_read(void *ctx, size_t offset, void *buf, size_t len);
+
+static int signed_payload_length(const struct flash_area *area, size_t limit, size_t *out)
+{
+	uint8_t raw[16];
+	uint32_t magic;
+	uint32_t image_size;
+	uint16_t header_size;
+	uint16_t info_magic;
+	uint16_t info_total;
+	size_t offset;
+
+	if (area == NULL || out == NULL || limit < sizeof(raw)) {
+		return -RZI_ERR_INVALID;
+	}
+	if (flash_area_read(area, 0, raw, sizeof(raw)) != 0) {
+		return -RZI_ERR_IO;
+	}
+	magic = sys_get_le32(&raw[0]);
+	header_size = sys_get_le16(&raw[8]);
+	image_size = sys_get_le32(&raw[12]);
+	if (magic != IMAGE_MAGIC || header_size < IMAGE_HDR_SIZE || image_size > limit ||
+	    (size_t)header_size > limit - image_size) {
+		return -RZI_ERR_BAD_MESSAGE;
+	}
+	offset = (size_t)header_size + image_size;
+	if (limit - offset < 4U || flash_area_read(area, (off_t)offset, raw, 4U) != 0) {
+		return -RZI_ERR_IO;
+	}
+	info_magic = sys_get_le16(&raw[0]);
+	info_total = sys_get_le16(&raw[2]);
+	if (info_magic == IMAGE_TLV_PROT_INFO_MAGIC) {
+		if (info_total < 4U || info_total > limit - offset) {
+			return -RZI_ERR_BAD_MESSAGE;
+		}
+		offset += info_total;
+		if (limit - offset < 4U || flash_area_read(area, (off_t)offset, raw, 4U) != 0) {
+			return -RZI_ERR_IO;
+		}
+		info_magic = sys_get_le16(&raw[0]);
+		info_total = sys_get_le16(&raw[2]);
+	}
+	if (info_magic != IMAGE_TLV_INFO_MAGIC || info_total < 4U || info_total > limit - offset) {
+		return -RZI_ERR_BAD_MESSAGE;
+	}
+	*out = offset + info_total;
+	return 0;
+}
+
+static int stored_payload_length(const struct flash_area *area, size_t pkg_size, bool upgrade,
+				 size_t *out)
+{
+	int rc;
+
+	if (upgrade) {
+		rc = signed_payload_length(area, area->fa_size, out);
+	} else {
+#if defined(CONFIG_RZI_LORAWAN_FUOTA_DIFF)
+		rc = rzi_fuota_diff_payload_length(delta_area_read, (void *)area, pkg_size, out);
+#else
+		ARG_UNUSED(pkg_size);
+		return -RZI_ERR_NOT_SUPPORTED;
+#endif
+	}
+	if (rc != 0) {
+		return rc;
+	}
+	if (*out == 0U || *out > pkg_size) {
+		return -RZI_ERR_BAD_MESSAGE;
+	}
+	return 0;
+}
+
 static enum fuota_hdr_result verify_stored(const struct flash_area *area, size_t pkg_size, bool upgrade)
 {
 	struct fuota_hdr_expect expect;
 	struct hdr_payload_source source;
 	struct fuota_hdr header;
 	uint8_t raw[FUOTA_HDR_LEN];
+	size_t payload = 0U;
 	int rc;
 
+	received_payload = 0U;
 	if (area == NULL) {
 		return FUOTA_HDR_IO;
 	}
-	if (pkg_size <= FUOTA_HDR_LEN) {
-		return FUOTA_HDR_SIZE;
-	}
-	rc = hdr_read(0U, raw, sizeof(raw));
+	rc = stored_payload_length(area, pkg_size, upgrade, &payload);
 	if (rc != 0) {
+		return rc == -RZI_ERR_IO ? FUOTA_HDR_IO : FUOTA_HDR_SIZE;
+	}
+	received_payload = payload;
+	if (pkg_size - payload < FUOTA_HDR_LEN) {
+		return FUOTA_HDR_NONE;
+	}
+	if (flash_area_read(area, (off_t)payload, raw, sizeof(raw)) != 0) {
 		return FUOTA_HDR_IO;
+	}
+	if (raw[0] != 0x40U || raw[1] != 0x52U || raw[2] != 0x41U || raw[3] != 0x4BU) {
+		return FUOTA_HDR_NONE;
 	}
 	fuota_hdr_parse(raw, &header);
 	if (header.header_length != FUOTA_HDR_LEN) {
@@ -895,7 +947,7 @@ static enum fuota_hdr_result verify_stored(const struct flash_area *area, size_t
 	memset(&expect, 0, sizeof(expect));
 	expect.device_code = local_device_code;
 	expect.package_kind = upgrade ? 0U : 1U;
-	expect.payload_length = pkg_size - header.header_length;
+	expect.payload_length = payload;
 	source.area = area;
 	if (read_current_version(expect.current_version) == 0) {
 		expect.have_version = true;
@@ -954,7 +1006,7 @@ static int install_delta_pkg(size_t pkg_size)
 	const struct flash_area *slot0 = NULL;
 	int rc;
 
-	if (slot == NULL || pkg_size <= FUOTA_HDR_LEN) {
+	if (slot == NULL || received_payload == 0U || received_payload > pkg_size) {
 		return -RZI_ERR_NO_DATA;
 	}
 	erase_partition(PARTITION_ID(slot1_partition));
@@ -978,7 +1030,7 @@ static int install_delta_pkg(size_t pkg_size)
 	io.flush_slot1 = delta_slot1_flush;
 	io.slot1_ctx = &img;
 	io.slot1_cap = PARTITION_SIZE(slot1_partition);
-	rc = rzi_fuota_install(FUOTA_DESCRIPTOR_DELTA, FUOTA_HDR_LEN, &io);
+	rc = rzi_fuota_install(FUOTA_DESCRIPTOR_DELTA, received_payload, &io);
 	flash_area_close(slot0);
 	if (rc != 0 && img.flash_area != NULL) {
 		flash_area_close(img.flash_area);
@@ -1037,23 +1089,15 @@ static void finish_window(void)
 	log_image_head();
 	set_state_locked(RZI_FUOTA_STATE_VERIFYING);
 	/* bytes is the logical package length, excluding fragmentation padding. */
+	plain_reboot = false;
 	result = verify_stored(slot, bytes, install);
-	if (result != FUOTA_HDR_OK) {
+	if (result != FUOTA_HDR_OK && result != FUOTA_HDR_NONE) {
 		LOG_WRN("FUOTA header rejected: %d", (int)result);
 		last_reason = reason_from_header(result);
 		last_error = -RZI_ERR_BAD_MESSAGE;
 		erase_area(slot);
-		set_state_locked(RZI_FUOTA_STATE_FAILED);
-		notify_complete(-RZI_ERR_BAD_MESSAGE);
-		round.image_committed = false;
-		round.full_window = FULL_WINDOW_CLOSED;
-		slot_session = false;
-		schedule_keepalive();
-		k_mutex_unlock(&lock);
-		return;
-	}
-
-	if (!install) {
+		plain_reboot = true;
+	} else if (!install) {
 		slot_session = false;
 		round.finish_wait = false;
 		k_mutex_unlock(&lock);
@@ -1074,7 +1118,7 @@ static void finish_window(void)
 	}
 
 	round.full_window = FULL_WINDOW_CLOSED;
-	image_ready = true;
+	image_ready = !plain_reboot;
 	round.finish_wait = true;
 	/* Delta reaches this point after SESSION_ENDED, which releases the gate. */
 	round.finish_deadline_ms = k_uptime_get();
@@ -1157,7 +1201,6 @@ static uint8_t fuota_session_setup(uint32_t descriptor, uint16_t frag_nb, uint8_
 	}
 #endif
 	rc = flash_area_erase(area, 0, area->fa_size);
-	hdr_erase();
 	if (rc != 0) {
 		flash_area_close(area);
 		slot_session = false;
@@ -1171,7 +1214,7 @@ static uint8_t fuota_session_setup(uint32_t descriptor, uint16_t frag_nb, uint8_
 	slot = area;
 	session_bytes = bytes;
 	session_span = raw;
-	session_has_header = (descriptor != FUOTA_DESCRIPTOR_HOST);
+	received_payload = 0U;
 	target_upgrade = upgrade;
 	slot_session = true;
 	reconstructed = false;
@@ -1196,6 +1239,7 @@ static uint8_t fuota_session_setup(uint32_t descriptor, uint16_t frag_nb, uint8_
 	round.finish_wait = false;
 	round.hold_class_c_keepalive = false;
 	last_reason = RZI_FUOTA_REASON_NONE;
+	plain_reboot = false;
 	k_mutex_unlock(&lock);
 	name = upgrade ? "slot1" : "fuota_delta";
 	LOG_INF("FUOTA descriptor 0x%08x -> %s, %u bytes", descriptor, name, bytes);
@@ -1205,14 +1249,12 @@ static uint8_t fuota_session_setup(uint32_t descriptor, uint16_t frag_nb, uint8_
 static int fuota_store(uint32_t offset, const uint8_t *data, uint32_t size)
 {
 	int rc;
-	uint32_t shift;
 
 	k_mutex_lock(&lock, K_FOREVER);
 	if (round.full_window != FULL_WINDOW_OPEN) {
 		k_mutex_unlock(&lock);
 		return -1;
 	}
-	shift = session_has_header ? FUOTA_HDR_LEN : 0U;
 	if (!slot_session || slot == NULL || data == NULL ||
 	    (uint64_t)offset + size > session_span) {
 		write_failed = true;
@@ -1223,31 +1265,13 @@ static int fuota_store(uint32_t offset, const uint8_t *data, uint32_t size)
 	if (offset == 0U && state == RZI_FUOTA_STATE_PRECONFIG) {
 		set_state_locked(RZI_FUOTA_STATE_RECEIVING);
 	}
-	if (session_has_header && offset < FUOTA_HDR_LEN) {
-		size_t head = MIN(size, FUOTA_HDR_LEN - offset);
-
-		rc = hdr_store(offset, data, head);
-		if (rc != 0) {
-			write_failed = true;
-			round.write_failed = true;
-			k_mutex_unlock(&lock);
-			return -1;
-		}
-		offset += head;
-		data += head;
-		size -= head;
-	}
-	if (size == 0U) {
-		k_mutex_unlock(&lock);
-		return 0;
-	}
-	if ((uint64_t)(offset - shift) + size > slot->fa_size) {
+	if ((uint64_t)offset + size > slot->fa_size) {
 		write_failed = true;
 		round.write_failed = true;
 		k_mutex_unlock(&lock);
 		return -1;
 	}
-	rc = slot_program(offset - shift, data, size);
+	rc = slot_program(offset, data, size);
 	if (rc != 0) {
 		write_failed = true;
 		round.write_failed = true;
@@ -1283,25 +1307,7 @@ static int fuota_restore(uint32_t offset, uint8_t *data, uint32_t size)
 	if (offset == 0U && state == RZI_FUOTA_STATE_PRECONFIG) {
 		set_state_locked(RZI_FUOTA_STATE_RECEIVING);
 	}
-	if (session_has_header && offset < FUOTA_HDR_LEN) {
-		size_t head = MIN(size, FUOTA_HDR_LEN - offset);
-
-		rc = hdr_read(offset, data, head);
-		if (rc != 0) {
-			k_mutex_unlock(&lock);
-			return -1;
-		}
-		offset += head;
-		data += head;
-		size -= head;
-	}
-	if (size > 0U) {
-		uint32_t shift = session_has_header ? FUOTA_HDR_LEN : 0U;
-
-		rc = flash_area_read(slot, (off_t)(offset - shift), data, size);
-	} else {
-		rc = 0;
-	}
+	rc = flash_area_read(slot, (off_t)offset, data, size);
 	k_mutex_unlock(&lock);
 	return rc == 0 ? 0 : -1;
 }
@@ -1516,6 +1522,11 @@ int rzi_fuota_init(void)
 	k_mutex_unlock(&lock);
 	LOG_INF("FUOTA coordination initialized");
 	return 0;
+}
+
+bool rzi_fuota_plain_reboot_pending(void)
+{
+	return plain_reboot;
 }
 
 int rzi_fuota_get_status(struct rzi_fuota_status *status)

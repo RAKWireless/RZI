@@ -223,6 +223,7 @@ static void fuota_air_event(enum rzi_fuota_reason reason, int last_error, bool w
 }
 
 static K_MUTEX_DEFINE(result_lock);
+static atomic_t hold_result_uplink;
 static bool ready;
 static bool upgrade_boot;
 static uint32_t submitted;
@@ -443,7 +444,11 @@ static void fuota_result_poll(void)
 	if (kind != REQUEST_NONE) {
 		deferred.rc = kind == REQUEST_PREPARE ? prepare() :
 			failure(deferred.generation, deferred.code, deferred.reason);
-		k_sem_give(&request_done);
+		/* A no-swap reboot must not transmit the result in this boot. */
+		if (!atomic_get(&hold_result_uplink)) {
+			k_sem_give(&request_done);
+			kind = REQUEST_NONE;
+		}
 	}
 
 
@@ -472,7 +477,7 @@ static void fuota_result_poll(void)
 			head = fuota_result_head();
 		}
 	}
-	if (head && !submitted) {
+	if (head && !submitted && !atomic_get(&hold_result_uplink)) {
 		const struct uplink_log_event event = {
 			.domain = UPLINK_LOG_EVENT_DOMAIN_FUOTA,
 			.code = head->code,
@@ -484,10 +489,13 @@ static void fuota_result_poll(void)
 	}
 done:
 	k_mutex_unlock(&result_lock);
+	if (kind != REQUEST_NONE) {
+		k_sem_give(&request_done);
+	}
 }
 
 
-static void queue_fuota_result(const struct rzi_fuota_round *round, bool have_round)
+static int queue_fuota_result(const struct rzi_fuota_round *round, bool have_round)
 {
 	struct rzi_fuota_status snapshot = {0};
 	uint8_t code, reason;
@@ -500,8 +508,20 @@ static void queue_fuota_result(const struct rzi_fuota_round *round, bool have_ro
 
 	if (rc) {
 		LOG_ERR("FUOTA result store failed: %d", rc);
+	} else if (!atomic_get(&hold_result_uplink)) {
+		request_drain(DRAIN_RESUME);
 	}
-	request_drain(DRAIN_RESUME);
+	return rc;
+}
+
+static int persist_rejected_result(void *user_data)
+{
+	struct rzi_fuota_round round;
+	bool have_round = rzi_fuota_get_round(&round) == 0;
+
+	ARG_UNUSED(user_data);
+	atomic_set(&hold_result_uplink, true);
+	return queue_fuota_result(have_round ? &round : NULL, have_round);
 }
 
 static void on_fuota_state(enum rzi_fuota_state state, void *user_data)
@@ -513,7 +533,7 @@ static void on_fuota_state(enum rzi_fuota_state state, void *user_data)
 		struct rzi_fuota_round round;
 		bool have_round = rzi_fuota_get_round(&round) == 0;
 
-		queue_fuota_result(have_round ? &round : NULL, have_round);
+		(void)queue_fuota_result(have_round ? &round : NULL, have_round);
 	}
 	fuota_state = state;
 }
@@ -533,7 +553,15 @@ static void on_fuota_complete(int status, void *user_data)
 	ARG_UNUSED(user_data);
 	if (status != 0) {
 		LOG_ERR("FUOTA failed: %s", rzi_err_str(status));
-		queue_fuota_result(have_round ? &round : NULL, have_round);
+		/* Hold the uplink when this reboot will not swap slots.
+		 * prepare_plain_reboot() already stored the same generation. */
+		if (rzi_fuota_plain_reboot_pending()) {
+			atomic_set(&hold_result_uplink, true);
+			(void)queue_fuota_result(have_round ? &round : NULL, have_round);
+			return;
+		}
+		atomic_set(&hold_result_uplink, false);
+		(void)queue_fuota_result(have_round ? &round : NULL, have_round);
 		return;
 	}
 	LOG_INF("FUOTA finished");
@@ -549,6 +577,7 @@ static const struct rzi_fuota_callbacks fuota_callbacks = {
 	.session_started = on_fuota_session_started,
 	.complete = on_fuota_complete,
 	.prepare_test = fuota_result_before_test,
+	.prepare_plain_reboot = persist_rejected_result,
 };
 
 static void handle_fuota_log(void)

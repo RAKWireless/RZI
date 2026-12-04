@@ -158,6 +158,101 @@ static int memory_write(void *ctx, const void *data, size_t len)
 	return 0;
 }
 
+struct measure_span {
+	int (*read)(void *ctx, size_t offset, void *buf, size_t len);
+	void *ctx;
+	size_t pos;
+	size_t limit;
+};
+
+static hpi_BOOL measure_read(hpi_TInputStreamHandle handle, hpi_byte *out_data, hpi_size_t *data_size)
+{
+	struct measure_span *span = handle;
+	size_t want = *data_size;
+	size_t left = span->limit > span->pos ? span->limit - span->pos : 0U;
+	size_t take = want < left ? want : left;
+
+	if (take == 0U) {
+		*data_size = 0U;
+		return hpi_TRUE;
+	}
+	if (span->read(span->ctx, span->pos, out_data, take) != 0) {
+		return hpi_FALSE;
+	}
+	span->pos += take;
+	*data_size = (hpi_size_t)take;
+	return hpi_TRUE;
+}
+
+static tuz_BOOL measure_read_tuz(tuz_TInputStreamHandle handle, tuz_byte *out_data, tuz_size_t *data_size)
+{
+	hpi_size_t size = *data_size;
+	hpi_BOOL ok = measure_read(handle, out_data, &size);
+
+	*data_size = (tuz_size_t)size;
+	return ok ? tuz_TRUE : tuz_FALSE;
+}
+
+int rzi_fuota_diff_payload_length(int (*read)(void *ctx, size_t offset, void *buf, size_t len),
+				  void *ctx, size_t limit, size_t *out)
+{
+	struct measure_span span;
+	tuz_TStream tuz;
+	hpi_compressType compress_type = hpi_compressType_no;
+	hpi_pos_t new_size = 0;
+	hpi_pos_t uncompressed_size = 0;
+	tuz_size_t dict_size;
+	uint8_t tuz_mem[RZI_FUOTA_DIFF_DICT_MAX + RZI_FUOTA_DIFF_DEC_CACHE];
+	uint8_t discard[64];
+	size_t cached;
+
+	if (k_is_in_isr()) {
+		return -RZI_ERR_ISR;
+	}
+	if (read == NULL || out == NULL || limit == 0U) {
+		return -RZI_ERR_INVALID;
+	}
+	span.read = read;
+	span.ctx = ctx;
+	span.pos = 0U;
+	span.limit = limit;
+	if (!hpatch_lite_open(&span, measure_read, &compress_type, &new_size, &uncompressed_size)) {
+		return -RZI_ERR_BAD_MESSAGE;
+	}
+	if (compress_type != hpi_compressType_tuz) {
+		return -RZI_ERR_NOT_SUPPORTED;
+	}
+	dict_size = tuz_TStream_read_dict_size(&span, measure_read_tuz);
+	if (dict_size == 0U || dict_size > RZI_FUOTA_DIFF_DICT_MAX) {
+		return -RZI_ERR_TOO_LARGE;
+	}
+	if (tuz_TStream_open(&tuz, &span, measure_read_tuz, tuz_mem, dict_size,
+			     RZI_FUOTA_DIFF_DEC_CACHE) != tuz_OK) {
+		return -RZI_ERR_BAD_MESSAGE;
+	}
+	for (;;) {
+		tuz_size_t chunk = sizeof(discard);
+		tuz_TResult result = tuz_TStream_decompress_partial(&tuz, discard, &chunk);
+
+		if (result == tuz_STREAM_END) {
+			break;
+		}
+		if (result != tuz_OK || chunk == 0U) {
+			return -RZI_ERR_BAD_MESSAGE;
+		}
+	}
+	cached = tuz._code_cache.cache_end >= tuz._code_cache.cache_begin ?
+			 (size_t)(tuz._code_cache.cache_end - tuz._code_cache.cache_begin) :
+			 0U;
+	if (span.pos < cached || span.pos - cached == 0U) {
+		return -RZI_ERR_BAD_MESSAGE;
+	}
+	*out = span.pos - cached;
+	(void)new_size;
+	(void)uncompressed_size;
+	return 0;
+}
+
 int rzi_fuota_diff_patch_io(const struct rzi_fuota_diff_io *io)
 {
 	if (k_is_in_isr()) {

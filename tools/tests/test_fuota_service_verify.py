@@ -16,22 +16,32 @@ HARNESS = r'''
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/types.h>
 #include "fuota_header.h"
 #define FUOTA_HDR_LEN FUOTA_HDR_LEN_V1
+#define RZI_ERR_IO 1012
 struct flash_area { int unused; };
 struct hdr_payload_source { const struct flash_area *area; };
 static unsigned char raw_header[32], payload[4] = {1,2,3,4};
 static unsigned char local_device_code = 3;
+static size_t received_payload;
 static int version_error;
-static int hdr_read(unsigned off, unsigned char *out, size_t n) {
-    memcpy(out, raw_header + off, n); return 0;
-}
 static int read_current_version(unsigned char out[4]) {
     memset(out, 0, 4); out[0] = 2; return version_error;
 }
 static int hdr_payload_read(void *ctx, size_t off, void *out, size_t n) {
     (void)ctx; if(off < 32 || off + n > 36) return -1;
     memcpy(out, payload + off - 32, n); return 0;
+}
+static int stored_payload_length(const struct flash_area *area, size_t pkg_size, bool upgrade,
+                                 size_t *out) {
+    (void)area; (void)pkg_size; (void)upgrade; *out = 4; return 0;
+}
+static int flash_area_read(const struct flash_area *area, long off, void *dst, size_t len) {
+    (void)area;
+    if (off != 4 || len != 32) return -1;
+    memcpy(dst, raw_header, len);
+    return 0;
 }
 '''
 CASES = r'''
@@ -59,6 +69,7 @@ int main(void) {
         valid(delta); raw_header[20]=!delta; assert(verify_stored(&area,36,!delta)==FUOTA_HDR_KIND);
     }
     valid(1); version_error=-1; assert(verify_stored(&area,36,0)==FUOTA_HDR_IO);
+    valid(0); raw_header[0]=0; assert(verify_stored(&area,36,1)==FUOTA_HDR_NONE);
     puts("Service verifier: full/delta positive and negative cases passed");
 }
 '''
@@ -67,6 +78,9 @@ def test_service_verifier():
     # Pin the destructive-operation gate and freeze before dropping the lock.
     finish = service[service.index('static void finish_window('):service.index('static uint8_t fuota_area_for_descriptor(')]
     assert finish.index('verify_stored(slot, bytes, install)') < finish.index('if (!install)') < finish.index('install_delta_pkg(bytes)')
+    rejected = finish[finish.index('FUOTA header rejected'):finish.index('else if (!install)')]
+    assert 'plain_reboot = true' in rejected
+    assert 'notify_complete' not in rejected
     event = service[service.index('case RZI_LORAWAN_BACKEND_FUOTA_SESSION_ENDED:'):]
     freeze = event[:event.index('finish_window();')]
     assert 'if (target_upgrade)' not in freeze

@@ -43,10 +43,17 @@ static int read_payload(void *ctx, size_t offset, void *buf, size_t len)
 {
 	struct blob *blob = ctx;
 
-	if (offset < FUOTA_HDR_LEN_V1 || offset + len > blob->size) {
+	size_t payload = blob->size - FUOTA_HDR_LEN_V1;
+	size_t at;
+
+	if (blob->size < FUOTA_HDR_LEN_V1 || offset < FUOTA_HDR_LEN_V1) {
 		return -1;
 	}
-	memcpy(buf, blob->data + offset, len);
+	at = offset - FUOTA_HDR_LEN_V1;
+	if (at + len > payload) {
+		return -1;
+	}
+	memcpy(buf, blob->data + at, len);
 	return 0;
 }
 
@@ -60,7 +67,8 @@ static enum fuota_hdr_result verify(struct blob *blob, const uint8_t current[4])
 	memcpy(expect.current_version, current, 4U);
 	expect.package_kind = 0U;
 	expect.payload_length = blob->size - FUOTA_HDR_LEN_V1;
-	return fuota_hdr_verify(blob->data, &expect, read_payload, blob);
+	return fuota_hdr_verify(blob->data + blob->size - FUOTA_HDR_LEN_V1, &expect, read_payload,
+				 blob);
 }
 
 int main(int argc, char **argv)

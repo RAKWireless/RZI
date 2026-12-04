@@ -13,7 +13,7 @@ Applies to fuota@2663070 plus local uncommitted fixes. The new design allows equ
 
 - Both package types enter FULL_WINDOW_CLOSING under the lock on session end, freezing the round against new Setup, late writes and duplicate completion.
 - finish_window() verifies successful reconstruction/storage, then calls verify_stored(slot, bytes, install) before branching. bytes excludes fragment padding; expected kinds are 0 for full and 1 for delta.
-- Validation failures record a reason and clear the receive area: slot1 for full, the patch area for delta. Rejected deltas do not erase/write slot1. Failure to read the running version rejects a delta with an IO error.
+- Validation failures record a reason and clear the receive area: slot1 for full, the patch area for delta. Rejected deltas do not erase/write slot1. Failure to read the running version rejects a delta with an IO error. The failure is stored in the same durable result record as a successful upgrade, then the device waits for the same status window and reboots without requesting a slot swap. FPort 101 is sent as a confirmed uplink after the next boot.
 - Valid deltas restore, write and flush slot1. Failure clears slot1 and records DELTA_APPLY_FAIL. image_ready is set only after the image is in place.
 - Both types use finish_try_apply() → apply_image(true) → MCUboot TEST → reboot hook. Delta has an immediate deadline because its session ended, but waits for control transmissions to become idle. Full retains the status-answer or 30-second deadline policy.
 
@@ -65,7 +65,7 @@ Delta validation/restoration still starts at session end; an earlier status answ
 
 ### Why
 
-The device and the Server agree on exactly one package: **32-byte business header + payload**. The payload is either a complete signed image or a patch. The signature proves authenticity, the CRC proves the content is intact, and the MD5 is used by the Server for whole-package verification; the three never overlap.
+The device and the Server agree on exactly one package: **payload + 32-byte business header**. The payload is either a complete signed image or a patch. The signature proves authenticity, the CRC proves the content is intact, and the MD5 is used by the Server for whole-package verification; the three never overlap.
 
 ### Interface and data flow
 
@@ -142,7 +142,7 @@ Fragments arrive as a stream, so they must be stored while receiving. But "is th
 
 - `verify_stored()`: reads 32 B from the header cache, fills `expect`, calls `fuota_hdr_verify()`.
 - The payload read callback maps logical offset `-32` to the target area.
-- Failure: erase target -> `FAILED` -> `last_reason` -> `notify_complete(-1013)`.
+- Failure: erase target -> record `last_reason` -> the same status wait as success -> persist the result -> reboot without `boot_request_upgrade`. If the record cannot be stored or the reboot call fails, the device stays in `FAILED` and sends the confirmed uplink immediately.
 
 ### Pitfalls and trade-offs
 
@@ -151,7 +151,7 @@ Fragments arrive as a stream, so they must be stored while receiving. But "is th
 | Same version | The new design explicitly allows it; the old AC says "reject same version" and needs a PM wording update |
 | Header location | The design says `storage.header_slot`; the implementation uses the second scratch sector because storage is occupied by NVS |
 | Check timing | The design wants Class C kept during VERIFYING; the current code restores Class A before checking (upstream structure) |
-| Non-RAK | A `RAK1` Host package has no 32-byte header; `session_has_header` was added, but RAK1 is not enabled yet |
+| Non-RAK | `RAK1` still has no partition. A received image with no `@RAK` trailer skips the business-header checks |
 
 ---
 
@@ -201,7 +201,7 @@ A bad package must never boot, and a failure must leave a trace. The rule: **era
 
 | Scenario | Action | Internal reason |
 |---|---|---|
-| header check failure | erase `fuota_delta`/slot1 -> `FAILED` | 0x11-0x16 |
+| header check failure | erase the receive area, persist the reason, wait, then reboot without a swap | 0x11-0x16 |
 | delta install failure | erase slot1 (delta is left for the next Setup) -> `FAILED` | 0x05 |
 | erase/write failure | record | 0x07 |
 | reception incomplete | report | 0x08 |
@@ -215,8 +215,8 @@ A bad package must never boot, and a failure must leave a trace. The rule: **era
 
 | Item | Note |
 |---|---|
-| Not done | no result persistence, no reboot, no pending (the design wants "fail then reboot and report", which belongs to tickets 160/17) |
-| State | a failure stops in `FAILED`; there is no `REPORTING` |
+| Header rejection | reboot without a slot swap. The FPort 101 event is stored first and sent after the next boot, on the same confirmed-uplink path as a successful upgrade |
+| Other failures | a delta apply failure or an incomplete transfer stays up, stores the result, and sends it immediately |
 
 ---
 
@@ -231,9 +231,9 @@ Separating configuration, reception, verification and installation makes the pro
 ```text
 IDLE --joined--> PRECONFIG --first fragment--> RECEIVING --complete--> VERIFYING
                                                                         |
-                                    reject --> FAILED (erase + reason)
+                                    reject --> erase --> INSTALLING --> reboot (no swap)
                                                                         |
-                                    accept --> INSTALLING --> reboot
+                                    accept --> INSTALLING --> TEST reboot
 ```
 
 Eight values: `IDLE/PRECONFIG/RECEIVING/VERIFYING/INSTALLING/RUNNING_NEW/REPORTING/FAILED`.
@@ -256,7 +256,7 @@ Eight values: `IDLE/PRECONFIG/RECEIVING/VERIFYING/INSTALLING/RUNNING_NEW/REPORTI
 | Partition | Address/size | Purpose |
 |---|---|---|
 | slot1 | external `0x00000` / 208 KB | full image, delta output |
-| scratch | `0x34000` / 8 KB | first sector for fragment staging; **second sector `0x1000` holds the 32-byte header** |
+| scratch | `0x34000` / 8 KB | first sector stages one NOR sector while fragments are written |
 | `fuota_delta` | `0x36000` / 32 KB | delta payload |
 | storage | `0x3e000` / 8 KB | NVS (AT configuration) |
 | `lora_context` | `0x40000` / 8 KB | LBM context |
@@ -264,8 +264,8 @@ Eight values: `IDLE/PRECONFIG/RECEIVING/VERIFYING/INSTALLING/RUNNING_NEW/REPORTI
 Logical mapping:
 
 ```text
-[0,32)      -> scratch[0x1000 + off]
-[32, ...)   -> slot1 / fuota_delta[off - 32]
+full bytes  -> slot1[off]
+diff bytes  -> fuota_delta[off]
 ```
 
 Pitfall: the header should go to storage, but storage is occupied by NVS; using the second scratch sector is a board-level deviation that must be noted in the design.

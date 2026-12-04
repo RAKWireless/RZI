@@ -50,7 +50,7 @@ int main(void)
 	struct loaded_file package = load_file(pkg_path);
 	struct loaded_file expect = load_file(new_path);
 	uint8_t *restored = malloc(expect.size);
-	const uint8_t *patch = package.data + FUOTA_HEADER_SIZE;
+	const uint8_t *patch = package.data;
 	size_t patch_size = package.size - FUOTA_HEADER_SIZE;
 	uint8_t small[16];
 	int written;

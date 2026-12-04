@@ -100,7 +100,8 @@ struct rzi_fuota_callbacks {
 	void (*session_started)(void *user_data);
 	/** Zero denotes a successful transfer. A subsequent installation failure is
 	 * reported once as a negative RZI_ERR_* after the transition to FAILED.
-	 * A pending MCUboot TEST is resolved by a subsequent boot. */
+	 * A pending MCUboot TEST is resolved by a subsequent boot. A rejected
+	 * business header is persisted and reported by the next boot as well. */
 	void (*complete)(int status, void *user_data);
 	/** Opaque pointer passed to every callback. */
 	void *user_data;
@@ -108,6 +109,10 @@ struct rzi_fuota_callbacks {
 	 * MCUboot TEST. Return zero to proceed or a negative RZI error to abort apply.
 	 * Called without the service mutex. Do not start another apply from this hook. */
 	int (*prepare_test)(void *user_data);
+	/** Optional hook before a reboot that does not request a slot swap.
+	 * Persist the current failure and return zero to reboot, or a negative
+	 * RZI error to stay up. Called without the service mutex. */
+	int (*prepare_plain_reboot)(void *user_data);
 };
 
 /**
@@ -153,6 +158,14 @@ __must_check int rzi_fuota_init(void);
  * @note Thread context only.
  */
 __must_check int rzi_fuota_get_status(struct rzi_fuota_status *status);
+
+/**
+ * @brief Report whether a rejected package is about to reboot without swapping.
+ *
+ * True only while the service is persisting that failure and requesting the
+ * reboot. The outcome is sent on the following boot.
+ */
+bool rzi_fuota_plain_reboot_pending(void);
 
 /**
  * @brief Set the local device code used to validate package headers.

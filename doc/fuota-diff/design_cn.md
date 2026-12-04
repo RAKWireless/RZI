@@ -13,7 +13,7 @@
 
 - 会话结束时，两种包均在锁内进入 FULL_WINDOW_CLOSING，固定本轮数据，阻止新 Setup、迟到写入和重复收尾。
 - finish_window() 确认重组与写入成功后，调用 verify_stored(slot, bytes, install)，再按全量/差分分流。bytes 排除分片 padding；全量期望包型 0，差分期望包型 1。
-- 校验失败记录原因并清理接收区。全量清理 slot1，差分清理补丁区；被拒绝的差分不会进入 slot1 擦写。差分读不到当前版本时返回 IO 错误。
+- 校验失败记录原因并清理接收区。全量清理 slot1，差分清理补丁区；被拒绝的差分不会进入 slot1 擦写。差分读不到当前版本时返回 IO 错误。失败结果先写入与成功升级相同的持久记录，再按同一套状态等待重启，重启不请求换槽；FPort 101 在下次启动后以确认上行发出。
 - 差分校验通过后才还原并写入、flush slot1；失败清理 slot1 并记录 DELTA_APPLY_FAIL。完整镜像就位后才设置 image_ready。
 - 两种包共用 finish_try_apply() → apply_image(true) → MCUboot TEST → reboot hook。差分此时会话已经结束，期限设为当前时刻，仍等待控制应答发送空闲。全量保留状态应答或 30 秒期限策略。
 
@@ -65,7 +65,7 @@
 
 ### 为什么
 
-设备和 Server 之间只认一种包：**32 字节业务头 + 载荷**。载荷要么是完整签名镜像，要么是补丁。签名保证真实性，CRC 保证内容没坏，MD5 用于 Server 侧整包校验——三者职责不重叠。
+设备和 Server 之间只认一种包：**载荷 + 32 字节业务头**。载荷要么是完整签名镜像，要么是补丁。签名保证真实性，CRC 保证内容没坏，MD5 用于 Server 侧整包校验——三者职责不重叠。
 
 ### 接口与数据流
 
@@ -142,7 +142,7 @@ zephyr.bin --167 sign--> zephyr.signed.bin
 
 - `verify_stored()`：从头缓存读 32 B，组 `expect`，调 `fuota_hdr_verify()`。
 - 载荷读取回调把逻辑偏移 `-32` 映射到目标区。
-- 失败：擦目标区 → `FAILED` → `last_reason` → `notify_complete(-1013)`。
+- 失败：擦目标区 → 记下 `last_reason` → 与成功路径相同的状态等待 → 持久化结果 → 重启且不调用 `boot_request_upgrade`。重启失败或结果没写进记录时停在 `FAILED`，并立刻走原来的确认上行。
 
 ### 坑与取舍
 
@@ -151,7 +151,7 @@ zephyr.bin --167 sign--> zephyr.signed.bin
 | 同版本 | 新设计明确允许；旧 AC 写"拒绝同版本"，需要 PM 改文案 |
 | 头位置 | 设计写 `storage.header_slot`；实际放 scratch 第二扇区（storage 被 NVS 占） |
 | 校验时机 | 设计希望 VERIFYING 期间保持 Class C；当前先恢复 Class A 再校验（上游结构） |
-| 非 RAK | `RAK1` Host 包无 32 B 头；已加 `session_has_header`，但 RAK1 尚未启用 |
+| 非 RAK | `RAK1` 仍没有分区。收到的镜像尾部不是 `@RAK` 时，跳过业务头校验 |
 
 ---
 
@@ -195,13 +195,13 @@ int rzi_fuota_install(uint32_t descriptor, uint16_t header_length,
 
 ### 为什么
 
-坏包不能被启动，失败必须留痕。设计原则：**擦目标区、不置 pending、记录原因、交给上报**。
+坏包不能被启动，失败必须留痕。设计原则：**擦目标区、记录原因、按成功升级的同一条记录在重启后上报**。头校验失败会重启，但不请求换槽。
 
 ### 接口与数据流
 
 | 场景 | 动作 | 内部原因码 |
 |---|---|---|
-| 头校验失败 | 擦 `fuota_delta`/slot1 → `FAILED` | 0x11–0x16 |
+| 头校验失败 | 擦接收区 → 持久化原因 → 状态等待后重启，不换槽 | 0x11–0x16 |
 | 差分安装失败 | 擦 slot1（delta 留到下次 Setup）→ `FAILED` | 0x05 |
 | 擦写失败 | 记录 | 0x07 |
 | 未收齐 | 上报 | 0x08 |
@@ -215,8 +215,9 @@ int rzi_fuota_install(uint32_t descriptor, uint16_t header_length,
 
 | 点 | 说明 |
 |---|---|
-| 不做的事 | 不持久化结果、不重启、不置 pending（设计要"失败也重启上报"，属票 160/17） |
-| 状态 | 失败停在 `FAILED`，没有 `REPORTING` |
+| 头校验失败 | 重启前不发 FPort 101。结果进同一条 outbox，下次启动后确认上行，收到 ACK 才删除 |
+| 其它失败 | 差分还原失败、未收齐仍停在本轮，立刻入 outbox 并发送，不重启 |
+| 状态 | 头校验失败在等待和重启前处于 `INSTALLING`。结果写失败或重启调用失败才进入 `FAILED` |
 
 ---
 
@@ -231,9 +232,9 @@ int rzi_fuota_install(uint32_t descriptor, uint16_t header_length,
 ```text
 IDLE --入网--> PRECONFIG --首片--> RECEIVING --收齐--> VERIFYING
                                                         |
-                                    失败 --> FAILED（擦 + reason）
+                                    失败 --> 擦除 --> INSTALLING --> 重启（不换槽）
                                                         |
-                                    通过 --> INSTALLING --> 重启
+                                    通过 --> INSTALLING --> TEST 重启
 ```
 
 8 个枚举：`IDLE/PRECONFIG/RECEIVING/VERIFYING/INSTALLING/RUNNING_NEW/REPORTING/FAILED`。
@@ -256,7 +257,7 @@ IDLE --入网--> PRECONFIG --首片--> RECEIVING --收齐--> VERIFYING
 | 分区 | 地址/大小 | 用途 |
 |---|---|---|
 | slot1 | 外部 `0x00000` / 208 KB | 全量镜像、差分输出 |
-| scratch | `0x34000` / 8 KB | 第一扇区分片暂存；**第二扇区 `0x1000` 放 32 B 头** |
+| scratch | `0x34000` / 8 KB | 第一扇区在写分片时暂存一个 NOR 扇区 |
 | `fuota_delta` | `0x36000` / 32 KB | 差分包载荷 |
 | storage | `0x3e000` / 8 KB | NVS（AT 配置） |
 | `lora_context` | `0x40000` / 8 KB | LBM 上下文 |
@@ -264,8 +265,8 @@ IDLE --入网--> PRECONFIG --首片--> RECEIVING --收齐--> VERIFYING
 逻辑映射：
 
 ```text
-[0,32)      -> scratch[0x1000 + off]
-[32, ...)   -> slot1 / fuota_delta[off - 32]
+全量字节 -> slot1[off]
+差分字节 -> fuota_delta[off]
 ```
 
 坑：头本来应该进 storage，但 storage 已被 NVS 占用；改用 scratch 第二扇区属于板级偏差，需在设计中注明。

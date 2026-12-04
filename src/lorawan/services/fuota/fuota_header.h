@@ -36,6 +36,8 @@ enum fuota_hdr_result {
 	FUOTA_HDR_SIZE,
 	FUOTA_HDR_CRC,
 	FUOTA_HDR_IO,
+	/** The bytes after the image are not an @RAK header. Callers skip validation. */
+	FUOTA_HDR_NONE,
 };
 
 /** Decoded header fields. Versions keep their four wire bytes. */

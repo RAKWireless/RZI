@@ -117,7 +117,7 @@ static int restore_patch(const struct rzi_fuota_install_io *io, size_t offset, s
 }
 #endif
 
-int rzi_fuota_install(uint32_t descriptor, uint16_t header_length,
+int rzi_fuota_install(uint32_t descriptor, size_t payload_length,
 		      const struct rzi_fuota_install_io *io)
 {
 	if (k_is_in_isr()) {
@@ -130,15 +130,15 @@ int rzi_fuota_install(uint32_t descriptor, uint16_t header_length,
 	if (descriptor != RZI_FUOTA_DESC_FULL_WIRE && descriptor != RZI_FUOTA_DESC_DELTA_WIRE) {
 		return -RZI_ERR_INVALID;
 	}
-	if (header_length == 0U || header_length >= io->pkg_size) {
+	if (payload_length == 0U || payload_length > io->pkg_size) {
 		return -RZI_ERR_BAD_MESSAGE;
 	}
 
 	if (descriptor == RZI_FUOTA_DESC_FULL_WIRE) {
-		return copy_payload(io, 0U, io->pkg_size - header_length);
+		return copy_payload(io, 0U, payload_length);
 	}
 #ifdef FUOTA_INSTALL_DIFF
-	return restore_patch(io, 0U, io->pkg_size - header_length);
+	return restore_patch(io, 0U, payload_length);
 #else
 	return -RZI_ERR_NOT_SUPPORTED;
 #endif

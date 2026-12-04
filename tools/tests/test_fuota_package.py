@@ -65,21 +65,22 @@ class PackageTests(unittest.TestCase):
         image = mcuboot_image()
         version = PKG.parse_version("1.2.3+4")
         blob = PKG.build_firmware(image, 7, version)
-        self.assertEqual(blob[:4], b"@RAK")
-        self.assertEqual(blob[4:8], b"\x01\x00\x20\x00")
-        self.assertEqual(blob[8], 7)
-        self.assertEqual(blob[9:12], b"\x00\x00\x00")
-        self.assertEqual(blob[12:16], bytes((1, 2, 3, 4)))
-        self.assertEqual(blob[16:20], b"\x00\x00\x00\x00")
-        self.assertEqual(blob[20:22], b"\x00\x00")
-        self.assertEqual(struct.unpack_from("<I", blob, 24)[0], len(image))
+        header = blob[-PKG.HEADER_SIZE :]
+        self.assertEqual(blob[:-PKG.HEADER_SIZE], image)
+        self.assertEqual(header[:4], b"@RAK")
+        self.assertEqual(header[4:8], b"\x01\x00\x20\x00")
+        self.assertEqual(header[8], 7)
+        self.assertEqual(header[9:12], b"\x00\x00\x00")
+        self.assertEqual(header[12:16], bytes((1, 2, 3, 4)))
+        self.assertEqual(header[16:20], b"\x00\x00\x00\x00")
+        self.assertEqual(header[20:22], b"\x00\x00")
+        self.assertEqual(struct.unpack_from("<I", header, 24)[0], len(image))
         expect = zlib.crc32(image) & 0xFFFFFFFF
-        self.assertEqual(struct.unpack_from("<I", blob, 28)[0], expect)
-        self.assertNotEqual(struct.unpack_from("<I", blob, 28)[0], zlib.crc32(blob[:28] + image) & 0xFFFFFFFF)
-        self.assertEqual(struct.unpack_from("<I", blob, 0)[0], 0x4B415240)
+        self.assertEqual(struct.unpack_from("<I", header, 28)[0], expect)
+        self.assertEqual(struct.unpack_from("<I", header, 0)[0], 0x4B415240)
         self.assertEqual(PKG.header_errors(blob), [])
         mutated = bytearray(blob)
-        mutated[12] ^= 0x5A
+        mutated[-PKG.HEADER_SIZE + 12] ^= 0x5A
         self.assertEqual(PKG.header_errors(bytes(mutated)), [])
 
     def test_pack_writes_md5_and_verify_rejects_a_changed_byte(self) -> None:
@@ -182,11 +183,11 @@ class PackageTests(unittest.TestCase):
             crc = (out / "vectors" / "header_crc.bin").read_bytes()
             same = (out / "vectors" / "same_version.bin").read_bytes()
             base = (out / "vectors" / "base_mismatch.bin").read_bytes()
-            self.assertEqual(device[8], 5)
+            self.assertEqual(device[-PKG.HEADER_SIZE + 8], 5)
             self.assertEqual(PKG.header_errors(device), [])
             self.assertTrue(any("crc32" in item for item in PKG.header_errors(crc)))
             self.assertEqual(same, legal)
-            self.assertEqual(base[16:20], bytes((9, 9, 9, 9)))
+            self.assertEqual(base[-PKG.HEADER_SIZE + 16 : -PKG.HEADER_SIZE + 20], bytes((9, 9, 9, 9)))
             self.assertTrue(any("base_version" in item for item in PKG.header_errors(base)))
             self.assertTrue((out / "expected.json").is_file())
 
@@ -206,8 +207,8 @@ class DiffPackageTests(unittest.TestCase):
             package_kind=PKG.PACKAGE_DIFF,
             diff_algo=PKG.ALGO_HPATCH,
         )
-        self.assertEqual(blob[20:22], bytes((PKG.PACKAGE_DIFF, PKG.ALGO_HPATCH)))
-        self.assertEqual(blob[16:20], bytes((1, 0, 0, 0)))
+        self.assertEqual(blob[-PKG.HEADER_SIZE + 20 : -PKG.HEADER_SIZE + 22], bytes((PKG.PACKAGE_DIFF, PKG.ALGO_HPATCH)))
+        self.assertEqual(blob[-PKG.HEADER_SIZE + 16 : -PKG.HEADER_SIZE + 20], bytes((1, 0, 0, 0)))
         self.assertEqual(PKG.package_errors(blob), [])
         wrong_algo = PKG.build_firmware(
             b"patch-bytes",

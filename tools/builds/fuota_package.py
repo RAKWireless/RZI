@@ -4,9 +4,10 @@
 
 Header layout follows the FUOTA detailed design, section 2.3. Multi-byte
 integers are little-endian. target_version and base_version are four bytes in
-major, minor, patch, build order. The magic is ASCII ``@RAK``. CRC-32/IEEE
-covers only the payload (``image_length`` bytes after the 32-byte header).
-The CRC field itself is written after the calculation.
+major, minor, patch, build order. The magic is ASCII ``@RAK``. The 32-byte
+header is appended after the payload. CRC-32/IEEE covers only the payload
+(``image_length`` bytes before the header). The CRC field itself is written
+after the calculation.
 """
 
 from __future__ import annotations
@@ -119,26 +120,27 @@ def build_firmware(
     struct.pack_into("<H", header, 22, 0)
     struct.pack_into("<I", header, 24, len(payload))
     struct.pack_into("<I", header, 28, crc32(payload))
-    return bytes(header) + payload
+    return payload + bytes(header)
 
 
 def parse_header(blob: bytes) -> dict:
     if len(blob) < HEADER_SIZE:
         raise PackageError("file is shorter than the 32-byte header")
-    header_version, header_length = struct.unpack_from("<HH", blob, 4)
-    flags = struct.unpack_from("<H", blob, 22)[0]
-    image_length = struct.unpack_from("<I", blob, 24)[0]
-    stored_crc = struct.unpack_from("<I", blob, 28)[0]
+    header = blob[-HEADER_SIZE:]
+    header_version, header_length = struct.unpack_from("<HH", header, 4)
+    flags = struct.unpack_from("<H", header, 22)[0]
+    image_length = struct.unpack_from("<I", header, 24)[0]
+    stored_crc = struct.unpack_from("<I", header, 28)[0]
     return {
-        "magic": blob[0:4],
+        "magic": header[0:4],
         "header_version": header_version,
         "header_length": header_length,
-        "device_code": blob[8],
-        "product_reserved": blob[9:12],
-        "target": Version(*blob[12:16]),
-        "base": Version(*blob[16:20]),
-        "package_kind": blob[20],
-        "diff_algo": blob[21],
+        "device_code": header[8],
+        "product_reserved": header[9:12],
+        "target": Version(*header[12:16]),
+        "base": Version(*header[16:20]),
+        "package_kind": header[20],
+        "diff_algo": header[21],
         "flags": flags,
         "image_length": image_length,
         "crc32": stored_crc,
@@ -161,7 +163,7 @@ def header_errors(blob: bytes, *, full_only: bool = True) -> list[str]:
         errors.append("product_id bytes 1-3 are not 0")
     if info["flags"] != 0:
         errors.append("flags is not 0")
-    payload = blob[HEADER_SIZE:]
+    payload = blob[:-HEADER_SIZE]
     if info["image_length"] != len(payload):
         errors.append("image_length does not match the bytes after the header")
     if info["image_length"] <= 0:
@@ -284,8 +286,8 @@ def load_image(path: Path, *, allow_unsigned: bool) -> bytes:
 
 
 def _recrc(blob: bytearray) -> bytes:
-    payload = bytes(blob[HEADER_SIZE:])
-    struct.pack_into("<I", blob, 28, crc32(payload))
+    payload = bytes(blob[:-HEADER_SIZE])
+    struct.pack_into("<I", blob, len(blob) - 4, crc32(payload))
     return bytes(blob)
 
 
@@ -295,7 +297,7 @@ def write_vectors(out_dir: Path, legal: bytes, device_code: int, target: Version
     vector_dir.mkdir(parents=True, exist_ok=True)
 
     wrong_device = bytearray(legal)
-    wrong_device[8] = (device_code + 1) & 0xFF
+    wrong_device[-HEADER_SIZE + 8] = (device_code + 1) & 0xFF
     (vector_dir / "device_mismatch.bin").write_bytes(_recrc(wrong_device))
 
     bad_crc = bytearray(legal)
@@ -305,7 +307,7 @@ def write_vectors(out_dir: Path, legal: bytes, device_code: int, target: Version
     (vector_dir / "same_version.bin").write_bytes(legal)
 
     wrong_base = bytearray(legal)
-    wrong_base[16:20] = Version(9, 9, 9, 9).bytes()
+    wrong_base[-HEADER_SIZE + 16 : -HEADER_SIZE + 20] = Version(9, 9, 9, 9).bytes()
     (vector_dir / "base_mismatch.bin").write_bytes(_recrc(wrong_base))
 
     sheet = {

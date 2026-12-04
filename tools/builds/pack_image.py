@@ -115,7 +115,7 @@ def _diff(args: argparse.Namespace) -> None:
                 package_kind=pkg.PACKAGE_DIFF,
                 diff_algo=pkg.ALGO_HPATCH,
             )
-            packed_patch.write_bytes(blob[pkg.HEADER_SIZE:])
+            packed_patch.write_bytes(blob[:-pkg.HEADER_SIZE])
             _run_tool([hpatchi, "-s-256", str(old_path), str(packed_patch), str(restored)])
             if restored.read_bytes() != new_bytes:
                 raise pkg.PackageError("restored image does not match the new signed image")

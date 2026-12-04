@@ -60,7 +60,7 @@ ZTEST(rzi_lorawan_fuota_diff, test_patch_matches_the_new_signed_image)
 	zassert_true(package.size > FUOTA_HEADER_SIZE);
 	restored = malloc(expect.size);
 	zassert_not_null(restored);
-	written = rzi_fuota_diff_patch(old.data, old.size, package.data + FUOTA_HEADER_SIZE,
+	written = rzi_fuota_diff_patch(old.data, old.size, package.data,
 				       package.size - FUOTA_HEADER_SIZE, restored, expect.size);
 	zassert_equal(written, (int)expect.size);
 	zassert_mem_equal(restored, expect.data, expect.size);
@@ -77,7 +77,7 @@ ZTEST(rzi_lorawan_fuota_diff, test_rejected_inputs_do_not_report_success)
 	struct loaded_file package = load_file(RZI_FUOTA_DIFF_PKG);
 	uint8_t small[16];
 	uint8_t *out = malloc(old.size);
-	const uint8_t *patch = package.data + FUOTA_HEADER_SIZE;
+	const uint8_t *patch = package.data;
 	size_t patch_size = package.size - FUOTA_HEADER_SIZE;
 
 	zassert_not_null(out);
