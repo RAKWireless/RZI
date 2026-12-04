@@ -121,6 +121,16 @@ value as ``AT+VER``:
 For RAK3372, use ``-b rak3172/stm32wle5xx/rzi``. The AT port is lpuart1
 (PA2/PA3). This sample turns the console off.
 
+For RAK3372-F, enable MCUboot serial DFU with:
+
+.. code-block:: console
+
+   west build -p always -b rak3372_f/stm32wle5xx --sysbuild rzi/samples/at -- -DSB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=y
+
+Close the AT terminal and press RESET twice within 500 ms. When LED2 stays
+on, connect an SMP client to the board's USB-to-UART port at 115200 baud.
+The AT application starts after MCUboot leaves recovery.
+
 Example session
 ***************
 

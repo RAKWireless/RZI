@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless
+# SPDX-License-Identifier: Apache-2.0
+
+source "$(ZEPHYR_BASE)/share/sysbuild/Kconfig"
+
+config RZI_FUOTA_SERIAL_DFU
+	bool "MCUboot serial DFU recovery on RAK3372-F"
+	default y
+	depends on BOOTLOADER_MCUBOOT && BOARD_RAK3372_F
+	help
+	  Set the default for the common MCUboot serial recovery option when
+	  building the FUOTA sample.
+
+configdefault RZI_MCUBOOT_SERIAL_DFU
+	default RZI_FUOTA_SERIAL_DFU if BOARD_RAK3372_F

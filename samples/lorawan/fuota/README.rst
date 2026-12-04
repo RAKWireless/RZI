@@ -61,6 +61,81 @@ FUOTA needs the secondary image slot. This sample builds for
 ``rak4631/nrf52840/rzi`` and ``rak3372_f`` (slot1 on the MX25L400).
 ``rak3172/stm32wle5xx/rzi`` is single-slot.
 
+MCUboot SMP serial recovery on RAK3372-F
+****************************************
+
+``SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU`` enables MCUboot serial
+recovery on RAK3372-F. The FUOTA sample enables it by default through
+``SB_CONFIG_RZI_FUOTA_SERIAL_DFU``. Set either option to ``n`` to omit serial
+SMP, double-reset entry, and its LED2 indicator while keeping MCUboot and
+LoRaWAN FUOTA. An explicit setting of the common option takes precedence over
+the sample default.
+
+.. code-block:: console
+
+   west build -p always -b rak3372_f/stm32wle5xx --sysbuild rzi/samples/lorawan/fuota -- -DSB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=n
+
+With recovery enabled, LPUART1 is exposed by the board's USB-to-UART bridge at
+115200 baud. Press and release the physical RESET button twice within 500 ms
+to enter recovery, then open the port with an
+SMP client. LED2 (PA1) lights during the double-reset window. After a single
+RESET press, it turns off and MCUboot starts the FUOTA application when the
+window expires. LED2 stays on in recovery. Close the AT terminal before
+opening the SMP connection. After 30 idle seconds in recovery, MCUboot resets.
+With no bootable image it stays in recovery.
+
+Upload and verify on Windows
+============================
+
+With Go installed, use this command to install ``mcumgr``.
+
+.. code-block:: powershell
+
+   go install github.com/apache/mynewt-mcumgr-cli/mcumgr@latest
+
+Use the application binary ``fuota/zephyr/zephyr.signed.bin`` from the sysbuild
+output directory. It must be signed with a key accepted by the installed
+MCUboot. The merged HEX file contains both images and is for a debugger such as
+J-Link.
+
+Set the port and image path before entering recovery. The example uses
+``COM17`` and the default ``build`` directory. Close the AT terminal, double-tap
+RESET and wait for LED2 to stay on. Run the first ``image list`` to check the
+current slot contents before uploading.
+
+.. code-block:: powershell
+
+   $serial = 'dev=COM17,baud=115200,mtu=512'
+   $image = 'build\fuota\zephyr\zephyr.signed.bin'
+   mcumgr --conntype serial --connstring $serial image list
+   mcumgr --conntype serial --connstring $serial image upload -n 2 $image
+   mcumgr --conntype serial --connstring $serial image list
+
+Use ``-n 2`` to write slot1 and preserve the running application in slot0. The
+default upload target is slot0. An upload to slot1 replaces its existing data,
+so finish any pending LoRaWAN FUOTA update before using the shared slot. Check
+that the upload reaches 100% and that the final ``image list`` shows the expected
+version and hash for ``slot=1``. If LED2 goes out between commands, double-tap
+RESET again to re-enter recovery.
+
+Trial boot a new image
+======================
+
+For a trial boot, use a new image whose hash differs from slot0. Copy the hash
+shown for slot1 in the final image list and use it in ``image test``.
+
+.. code-block:: powershell
+
+   $slot1Hash = 'replace-with-slot1-hash'
+   mcumgr --conntype serial --connstring $serial image test $slot1Hash
+   mcumgr --conntype serial --connstring $serial reset
+
+MCUboot swaps in the staged image for a trial boot. The FUOTA application
+confirms it after successfully joining LoRaWAN. If it resets before
+confirmation, MCUboot reverts to the previous image on the next boot. To
+finish an upload-only check and boot the current application, run ``reset``
+without ``image test``.
+
 Expected output
 ***************
 
@@ -79,8 +154,8 @@ lock. Each line has a 160-byte content limit, with ``...`` marking
 truncation. The next diagnostic record after a logger drop notification
 includes the number of dropped messages. The selected sources are ``rzi_fuota_sample``, ``rzi_fuota``
 and ``uplink_log_rzi``, up to INFO. AT responses, asynchronous events
-and FPort 101 reports operate in both settings. MCUboot has its own
-console. The following examples omit the diagnostic prefix and timestamp:
+and FPort 101 reports operate in both settings. The following examples omit
+the diagnostic prefix and timestamp:
 
 .. code-block:: console
 
