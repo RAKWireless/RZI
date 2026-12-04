@@ -4,3 +4,6 @@
 choice MCUBOOT_MODE
 	default MCUBOOT_MODE_SWAP_SCRATCH
 endchoice
+
+configdefault RZI_MCUBOOT_SERIAL_DFU_SUPPORTED
+	default y

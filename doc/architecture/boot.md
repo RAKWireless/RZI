@@ -160,6 +160,9 @@ There is no slot1, so FUOTA is not available.
 
 ## RAK3372-F (external secondary slot)
 
+The AT sample can also use [MCUboot serial DFU](../../samples/at/README.rst#rak3372-f-mcuboot-serial-dfu)
+to upload a signed image to the external secondary slot over LPUART1.
+
 ```bash
 west build -p always --sysbuild \
   -b rak3372_f/stm32wle5xx \

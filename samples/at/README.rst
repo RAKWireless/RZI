@@ -121,6 +121,71 @@ value as ``AT+VER``:
 For RAK3372, use ``-b rak3172/stm32wle5xx/rzi``. The AT port is lpuart1
 (PA2/PA3). This sample turns the console off.
 
+RAK3372-F MCUboot serial DFU
+============================
+
+Serial DFU is disabled by default in the AT sample. To enable it, build
+from the workspace root:
+
+.. code-block:: console
+
+   west build -p always -b rak3372_f/stm32wle5xx --sysbuild rzi/samples/at -- -DSB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=y
+
+To install a DFU-enabled bootloader, program
+``build/merged_rak3372_f_stm32wle5xx.hex`` over SWD (for example, with J-Link).
+For subsequent serial updates, use the signed application
+``build/at/zephyr/zephyr.signed.bin``. Build the update with DFU enabled and
+sign it with a key accepted by the installed MCUboot.
+
+Enter recovery and upload
+-------------------------
+
+Prepare the signed image and an SMP client before entering recovery. With Go
+installed, you can install the ``mcumgr`` CLI with:
+
+.. code-block:: console
+
+   go install github.com/apache/mynewt-mcumgr-cli/mcumgr@latest
+
+Close the AT terminal to free the USB-to-UART port (LPUART1, PA2/PA3). Press
+and release the physical RESET button twice within 500 ms. LED2 stays on
+while recovery is active. If recovery is idle for 30 seconds and a bootable
+application is available, MCUboot resets. If LED2 goes out between commands,
+double-tap RESET again.
+
+In PowerShell, replace ``COM17`` with the board's port:
+
+.. code-block:: powershell
+
+   $serial = 'dev=COM17,baud=115200,mtu=512'
+   $image = 'build/at/zephyr/zephyr.signed.bin'
+   mcumgr --conntype serial --connstring $serial image list
+   mcumgr --conntype serial --connstring $serial image upload -n 2 $image
+   mcumgr --conntype serial --connstring $serial image list
+
+Check the first list for an existing update before writing. The ``-n 2``
+upload replaces any image in slot1 and preserves the application in slot0.
+Verify that the upload reaches 100% and that the final list shows the
+expected version and hash for ``slot=1``.
+
+Trial boot and verify
+---------------------
+
+Use a signed update with a different hash from slot0. Copy its slot1 hash
+from the final image list:
+
+.. code-block:: powershell
+
+   $slot1Hash = 'replace-with-slot1-hash'
+   mcumgr --conntype serial --connstring $serial image test $slot1Hash
+   mcumgr --conntype serial --connstring $serial reset
+
+After MCUboot swaps the images, reopen the AT terminal and check that
+``AT`` returns ``OK`` and ``AT+VER=?`` reports the expected firmware.
+The AT sample does not confirm a trial image automatically. MCUboot reverts
+an unconfirmed trial image on the next reset. To verify only the upload,
+run ``reset`` without marking the image for test.
+
 Example session
 ***************
 
