@@ -57,7 +57,6 @@ LOG_MODULE_REGISTER(rzi_fuota_sample, LOG_LEVEL_INF);
 static const struct device *const at_uart = DEVICE_DT_GET(AT_UART_NODE);
 static K_SEM_DEFINE(stack_ready, 0, 1);
 static K_SEM_DEFINE(join_done, 0, 1);
-static atomic_t drain_request;
 static volatile bool joined;
 static enum rzi_fuota_state fuota_state;
 
@@ -143,18 +142,6 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 	default:
 		break;
 	}
-}
-
-enum drain_update {
-	DRAIN_UNCHANGED,
-	DRAIN_PAUSE,
-	DRAIN_RESUME
-};
-
-static void request_drain(enum drain_update update)
-{
-	atomic_set(&drain_request, update);
-	uplink_log_rzi_wakeup();
 }
 
 static bool fuota_flash_error(int err)
@@ -514,8 +501,6 @@ static int queue_fuota_result(const struct rzi_fuota_round *round, bool have_rou
 
 	if (rc) {
 		LOG_ERR("FUOTA result store failed: %d", rc);
-	} else if (!atomic_get(&hold_result_uplink)) {
-		request_drain(DRAIN_RESUME);
 	}
 	return rc;
 }
@@ -534,6 +519,12 @@ static void on_fuota_state(enum rzi_fuota_state state, void *user_data)
 {
 	ARG_UNUSED(user_data);
 	LOG_INF("FUOTA %s", fuota_state_str(state));
+	if (state == RZI_FUOTA_STATE_RECEIVING) {
+		uplink_log_rzi_set_paused(true);
+	} else if (state == RZI_FUOTA_STATE_FAILED || state == RZI_FUOTA_STATE_IDLE ||
+		   state == RZI_FUOTA_STATE_PRECONFIG) {
+		uplink_log_rzi_set_paused(false);
+	}
 	/* The session ended before reconstruction reported a result. */
 	if (fuota_state == RZI_FUOTA_STATE_RECEIVING && state == RZI_FUOTA_STATE_PRECONFIG) {
 		struct rzi_fuota_round round;
@@ -548,30 +539,29 @@ static void on_fuota_session_started(void *user_data)
 {
 	ARG_UNUSED(user_data);
 	LOG_INF("FUOTA transfer started");
-	request_drain(DRAIN_PAUSE);
 }
 
 static void on_fuota_complete(int status, void *user_data)
 {
+	ARG_UNUSED(user_data);
+	if (status == 0) {
+		/* The installer still owns this boot, including the interval before TEST. */
+		LOG_INF("FUOTA finished");
+		return;
+	}
 	struct rzi_fuota_round round;
 	bool have_round = rzi_fuota_get_round(&round) == 0;
 
+	LOG_ERR("FUOTA failed: %s", rzi_err_str(status));
+	/* A no-swap reboot reports the persisted failure on the next boot. */
+	atomic_set(&hold_result_uplink, rzi_fuota_plain_reboot_pending());
+	(void)queue_fuota_result(have_round ? &round : NULL, have_round);
+}
+
+static void on_fuota_process_needed(void *user_data)
+{
 	ARG_UNUSED(user_data);
-	if (status != 0) {
-		LOG_ERR("FUOTA failed: %s", rzi_err_str(status));
-		/* Hold the uplink when this reboot will not swap slots.
-		 * prepare_plain_reboot() already stored the same generation. */
-		if (rzi_fuota_plain_reboot_pending()) {
-			atomic_set(&hold_result_uplink, true);
-			(void)queue_fuota_result(have_round ? &round : NULL, have_round);
-			return;
-		}
-		atomic_set(&hold_result_uplink, false);
-		(void)queue_fuota_result(have_round ? &round : NULL, have_round);
-		return;
-	}
-	LOG_INF("FUOTA finished");
-	request_drain(DRAIN_RESUME);
+	uplink_log_rzi_wakeup();
 }
 
 static const struct rzi_lorawan_callbacks callbacks = {
@@ -584,21 +574,8 @@ static const struct rzi_fuota_callbacks fuota_callbacks = {
 	.complete = on_fuota_complete,
 	.prepare_test = fuota_result_before_test,
 	.prepare_plain_reboot = persist_rejected_result,
+	.process_needed = on_fuota_process_needed,
 };
-
-static void handle_fuota_log(void)
-{
-	switch (atomic_set(&drain_request, DRAIN_UNCHANGED)) {
-	case DRAIN_PAUSE:
-		ignore_result(uplink_log_pause_drain());
-		break;
-	case DRAIN_RESUME:
-		ignore_result(uplink_log_resume_drain());
-		break;
-	default:
-		break;
-	}
-}
 
 static bool periodic_snapshot(void *user_data, struct uplink_log_periodic *out)
 {
@@ -781,9 +758,18 @@ int main(void)
 
 	next_uplink = k_uptime_get();
 	for (;;) {
+		bool poll = false;
+		uint32_t wait_ms = UINT32_MAX;
+
+		ignore_result(rzi_fuota_process(&poll));
 		int64_t now = k_uptime_get();
 
-		if (now >= next_uplink) {
+		if (poll) {
+			rc = rzi_lorawan_send_empty(false, 0, RZI_LORAWAN_MSG_UNCONFIRMED);
+			if (rc != 0 && rc != -RZI_ERR_BUSY) {
+				LOG_WRN("FUOTA status poll rejected: %s", rzi_err_str(rc));
+			}
+		} else if (!uplink_log_rzi_paused() && now >= next_uplink) {
 			if (rzi_fuota_uplink_allowed()) {
 				rc = rzi_lorawan_send(1, payload, sizeof(payload) - 1,
 						      RZI_LORAWAN_MSG_UNCONFIRMED);
@@ -793,8 +779,10 @@ int main(void)
 			}
 			next_uplink = now + UPLINK_INTERVAL_MS;
 		}
-		handle_fuota_log();
 		fuota_result_poll();
-		uplink_log_rzi_poll((uint32_t)MAX(next_uplink - k_uptime_get(), 0));
+		if (!uplink_log_rzi_paused()) {
+			wait_ms = (uint32_t)MAX(next_uplink - k_uptime_get(), 0);
+		}
+		uplink_log_rzi_poll(wait_ms);
 	}
 }

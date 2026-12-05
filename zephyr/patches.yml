@@ -75,7 +75,7 @@ patches:
       files get LicenseRef identifiers for the texts kept in LICENSES.txt.
 
   - path: usp/0005-fuota-session-hooks.patch
-    sha256sum: 17580fd4ebe68b43ec87b27f2cfc546c96a3a81e3faf41e8f2a8d29c0f2adf57
+    sha256sum: db18074a55d1ec26d0850b496cf5ce143b3ee61f06f69f66d794ae565a1d1e73
     module: usp
     author: rzi
     email: patches@rzi.local

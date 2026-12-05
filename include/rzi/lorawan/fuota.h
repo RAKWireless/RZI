@@ -23,13 +23,11 @@ extern "C" {
  *
  *  LoRaWAN Clock Synchronization, Remote Multicast Setup and Fragmentation
  *  remain inside the selected backend. On USP the fragmentation descriptor
- *  selects the store. Descriptor 0 writes the MCUboot secondary slot. After
- *  the multicast window the service restores the class that was active when
- *  the window was accepted, then waits for a local StatusAns transmission or
- *  30 seconds before the test upgrade and reboot. Descriptor 0x304B4152
- *  (bytes 52 41 4B 30, ASCII RAK0) writes the fuota_delta partition and leaves
- *  the device running. Any other descriptor is rejected. The image is not
- *  checked here.
+ *  selects the store. Descriptor 0 writes the MCUboot secondary slot. RAK0
+ *  (0x304B4152) writes fuota_delta for patch restoration into the secondary
+ *  slot. With process_needed registered, validated candidates enter Class A
+ *  standby until the single multicast window expires. The service then
+ *  coordinates the fragmentation status exchange before installation.
  *
  *  @since 0.1.0
  *  @version 0.1.0
@@ -44,9 +42,9 @@ enum rzi_fuota_state {
 	RZI_FUOTA_STATE_PRECONFIG,
 	/** Class C fragment reception is in progress. */
 	RZI_FUOTA_STATE_RECEIVING,
-	/** Business header check and, for a delta, patch restore. */
+	/** Package verification, including optional Class A standby and status exchange. */
 	RZI_FUOTA_STATE_VERIFYING,
-	/** Image pending, waiting for the reboot hook. */
+	/** Installing the candidate, including delta restoration and preparation for TEST. */
 	RZI_FUOTA_STATE_INSTALLING,
 	/** New image is running and waiting for confirmation. */
 	RZI_FUOTA_STATE_RUNNING_NEW,
@@ -113,7 +111,24 @@ struct rzi_fuota_callbacks {
 	 * Persist the current failure and return zero to reboot, or a negative
 	 * RZI error to stay up. Called without the service mutex. */
 	int (*prepare_plain_reboot)(void *user_data);
+	/** Opt in to the Class A post-multicast status exchange. Wake the application
+	 * thread to call rzi_fuota_process(). This callback can run on the system
+	 * workqueue and must not block or access the modem. Register before reception.
+	 */
+	void (*process_needed)(void *user_data);
 };
+
+/**
+ * @brief Process a pending status exchange or installation from the application thread.
+ *
+ * Call after a process_needed wake. The service owns the deadline and busy retries.
+ * With a verified full or delta package, a natural session end starts the exchange.
+ * @param[out] poll True when the application should attempt one unconfirmed empty
+ * uplink immediately. False when idle, busy, installing or awaiting another wake.
+ * @return Zero on success or a negative RZI error. Single application thread only;
+ * do not call from a callback, an ISR or the system workqueue.
+ */
+__must_check int rzi_fuota_process(bool *poll);
 
 /**
  * @brief Register optional FUOTA callbacks.
@@ -125,6 +140,7 @@ struct rzi_fuota_callbacks {
  *
  * @retval 0 Callbacks stored.
  * @retval -RZI_ERR_INVALID callbacks is NULL or empty.
+ * @retval -RZI_ERR_BUSY The active round is entering standby, exchanging status or closing.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
  * @note Thread context only.
@@ -260,9 +276,9 @@ __must_check int rzi_fuota_read_image(size_t offset, void *buffer, size_t size);
  * @brief Request a MCUboot test upgrade and reboot.
  *
  * On USP a descriptor 0 image is already in the secondary slot. This writes
- * the upgrade trailer and reboots. The service calls it after the multicast
- * window, once StatusAns has been sent or 30 seconds have elapsed. A delta
- * session does not call this; calling it then returns -RZI_ERR_NOT_SUPPORTED.
+ * the upgrade trailer and reboots. In the opt-in flow the service opens the
+ * installation gate after local StatusAns transmission or the exchange deadline,
+ * once the radio and control answers are idle. A delta first restores slot1.
  * A new request is rejected while installation is already active or while
  * the direct-slot finish gate or a control answer is pending. Rejection does
  * not consume or change the stored candidate; automatic installation remains

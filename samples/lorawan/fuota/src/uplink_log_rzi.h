@@ -18,6 +18,11 @@
 /** Register the RZI port with the library. Call once from the main thread. */
 int uplink_log_rzi_init(const struct uplink_log_options *options);
 
+/** Pause sample-originated business and log uplinks. Safe from service callbacks. */
+void uplink_log_rzi_set_paused(bool pause);
+/** True while the sample's radio traffic is paused for FUOTA. */
+bool uplink_log_rzi_paused(void);
+
 /**
  * Forward every LoRaWAN event. Runs in the RZI dispatcher thread; it only
  * records state and wakes the thread blocked in uplink_log_rzi_poll().

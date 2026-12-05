@@ -15,6 +15,18 @@ LOG_MODULE_REGISTER(uplink_log_rzi, LOG_LEVEL_INF);
 
 static K_MUTEX_DEFINE(lib_lock);
 static K_SEM_DEFINE(wake, 0, 1);
+static atomic_t business_paused;
+
+void uplink_log_rzi_set_paused(bool pause)
+{
+	atomic_set(&business_paused, pause);
+	k_sem_give(&wake);
+}
+
+bool uplink_log_rzi_paused(void)
+{
+	return atomic_get(&business_paused) != 0;
+}
 
 /* Accessed under lib_lock, including asynchronous TXDONE delivery. */
 static uint32_t expected_tx_id;
@@ -33,6 +45,9 @@ static int port_send(void *ctx, const uint8_t *frame, size_t size, bool confirme
 	int rc;
 
 	ARG_UNUSED(ctx);
+	if (uplink_log_rzi_paused()) {
+		return -RZI_ERR_BUSY;
+	}
 	rc = rzi_lorawan_send_tracked(UPLINK_LOG_FPORT, frame, size,
 				      confirmed ? RZI_LORAWAN_MSG_CONFIRMED
 						: RZI_LORAWAN_MSG_UNCONFIRMED,
@@ -138,14 +153,23 @@ void uplink_log_rzi_on_lorawan_event(const struct rzi_lorawan_event *event)
 
 void uplink_log_rzi_poll(uint32_t max_wait_ms)
 {
+	static bool drain_paused;
+	bool pause = uplink_log_rzi_paused();
 	uint64_t wait_ms = max_wait_ms;
 	uint32_t next;
 
+	if (pause != drain_paused) {
+		int rc = pause ? uplink_log_pause_drain() : uplink_log_resume_drain();
+
+		if (rc == UPLINK_LOG_OK) {
+			drain_paused = pause;
+		}
+	}
 	next = uplink_log_process();
 	if (next != UPLINK_LOG_NO_DEADLINE) {
 		wait_ms = MIN(wait_ms, (uint64_t)next * MSEC_PER_SEC);
 	}
-	(void)k_sem_take(&wake, K_MSEC(wait_ms));
+	(void)k_sem_take(&wake, wait_ms == UINT32_MAX ? K_FOREVER : K_MSEC(wait_ms));
 }
 
 void uplink_log_rzi_wakeup(void)

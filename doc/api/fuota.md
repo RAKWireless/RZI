@@ -31,11 +31,21 @@ rzi_lorawan_init() -> automatic rzi_fuota_init()
   -> 0x00000000 erases slot1; 0x304B4152 (bytes 52 41 4B 30, ASCII RAK0)
      erases fuota_delta; any other value is rejected
   -> Class C multicast writes reconstructed bytes into the selected partition
-  -> the application skips uplinks while rzi_fuota_uplink_allowed() is false
-  -> multicast window ends, the service restores the original Class A or C
-  -> slot1: wait for local StatusAns or 30 seconds, then MCUboot test upgrade and reboot
-  -> fuota_delta: file stays in the 32 KiB partition, device stays up
+  -> sample pauses business and log uplinks throughout reception and installation
+  -> after reconstruction, verify the optional 32-byte @RAK trailer in place
+  -> accepted package: stop multicast reception, switch to Class A and wait
+  -> natural multicast timeout (SESSION_ENDED) wakes the sample main thread
+  -> send one unconfirmed empty uplink with no FPort, then retry every 5 seconds
+  -> local FragStatusAns transmission or exchange deadline, then wait for radio idle
+  -> full: request MCUboot TEST; delta: restore slot1, then request MCUboot TEST
+  -> reboot; normal application and log uplinks resume on the new boot
 ```
+
+This flow uses the optional `process_needed` callback. Sample main calls
+`rzi_fuota_process()` when woken. While waiting for the window to end, the
+sample may sleep according to board PM policy. Its periodic business
+interval does not drive the exchange. A successful transfer callback can
+precede TEST and leaves business and log transmission paused.
 
 Provision AppKey with `rzi_lorawan_set_app_key()` and the separate
 ChirpStack Gen App Key with `rzi_lorawan_set_gen_app_key()`. On USP,
@@ -54,6 +64,11 @@ private backend join configurations.
 3. Fill the device OTAA keys: AppKey and Gen App Key.
 4. Create a FUOTA deployment:
    - Multicast group type: **Class C**
+   - Use one active window per DUT and let it expire naturally. Configure the
+     server to request fragmentation status after the multicast session timeout
+     (`AFTER_SESSION_TIMEOUT`). The sample starts polling at the natural end.
+     Allow 30 seconds for the request plus one 5-second scheduling interval.
+     A busy radio or pending control answer defers installation until idle.
    - Let ChirpStack compute fragment size and multicast timeout. EU868
      DR2, DR3 and DR4 yield 48, 112 and 219 byte fragments
    - Keep redundant fragments at or below 200. That is about 20% at DR4,
@@ -91,13 +106,10 @@ server sends FPort 203.
 
 USP writes the reassembled bytes into the partition selected by the
 fragmentation descriptor. Descriptor 0 uses the MCUboot secondary slot
-(`slot1` / `image-1`). After the multicast window the service restores the
-class captured when that window was accepted, then requests a test upgrade
-and reboots once StatusAns has been transmitted locally or 30 seconds have
-elapsed. Descriptor `0x304B4152` is the little-endian value of
+(`slot1` / `image-1`). Descriptor `0x304B4152` is the little-endian value of
 the bytes `52 41 4B 30` (ASCII `RAK0`); it uses `fuota_delta` (32 KiB at
-`0x36000` on RAK3372-F). That file is left in place and the device does not
-reboot. Any other descriptor is rejected and nothing is erased. A file
+`0x36000` on RAK3372-F). With delta support enabled, the installer applies
+the stored patch to the running image and writes the signed result to slot1. A file
 whose fragment span exceeds the selected partition is rejected. The context
 partition is no longer the firmware image store.
 
@@ -108,10 +120,11 @@ fragments. On EU868 that accepts one 208 KiB image at DR2 (48-byte
 fragments), DR3 (112) and DR4 (219). The 200-fragment redundancy cap is
 about 20% of a DR4 session, 10% of DR3 and 4.5% of DR2; a 20% cap at DR2
 does not fit in 64 KB RAM. A slot1 upload must be a signed MCUboot image.
-After that multicast window the service requests a test upgrade and reboots
-without checking the image, once StatusAns has been sent or 30 seconds have
-elapsed. The application does not call `rzi_fuota_apply()`. A `RAK0` upload
-can be any file that fits in 32 KiB and does not reboot.
+The service derives the logical image or patch length from its format, reads
+the optional trailer there, and validates it when present. It initiates the
+test upgrade automatically. Applications providing `process_needed` keep
+calling the service from their application thread. Applications without the
+callback retain the existing end-of-window installation policy.
 
 Without `CONFIG_IMG_MANAGER`, installation returns `-RZI_ERR_NOT_SUPPORTED`.
 `rzi_fuota_read_image()` can still read the stored bytes from the partition
@@ -131,6 +144,7 @@ See the [RAK3372-F flash layout](../architecture/boot.md#rak3372-f-flash-layout)
 See `include/rzi/lorawan/fuota.h`:
 
 - `rzi_fuota_register_callbacks()`
+- `rzi_fuota_process()` (application thread, after a `process_needed` wake)
 - `rzi_fuota_init()`
 - `rzi_fuota_get_status()`
 - `rzi_fuota_set_expected_size()` (optional override; the backend reports
