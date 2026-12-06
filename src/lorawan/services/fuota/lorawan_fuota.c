@@ -124,6 +124,7 @@ struct fuota_round_state {
 	enum rzi_lorawan_class original_class;
 	uint8_t multicast_group;
 	bool group_valid;
+	bool wrong_model;
 	bool status_done;
 	bool delete_done;
 	bool finish_wait;
@@ -737,6 +738,39 @@ static K_WORK_DELAYABLE_DEFINE(finish_work, finish_work_handler);
 
 static int apply_image(bool claimed);
 
+static void reboot_rejected_locked(void)
+{
+	int status = last_error;
+	struct rzi_fuota_callbacks table = callbacks;
+	int rc = 0;
+
+	k_mutex_unlock(&lock);
+	if (table.prepare_plain_reboot != NULL) {
+		rc = table.prepare_plain_reboot(table.user_data);
+	}
+	k_mutex_lock(&lock, K_FOREVER);
+	if (rc != 0) {
+		plain_reboot = false;
+		LOG_ERR("FUOTA rejected result was not stored: %d", rc);
+		set_state_locked(RZI_FUOTA_STATE_FAILED);
+		notify_complete(status);
+		schedule_keepalive();
+		return;
+	}
+	notify_complete(status);
+	k_mutex_unlock(&lock);
+	LOG_INF("FUOTA rebooting without slot swap");
+	rc = (ops != NULL && ops->reboot != NULL) ? ops->reboot() : -RZI_ERR_NOT_SUPPORTED;
+	k_mutex_lock(&lock, K_FOREVER);
+	if (rc != 0) {
+		plain_reboot = false;
+		LOG_ERR("FUOTA reboot without swap failed: %d", rc);
+		set_state_locked(RZI_FUOTA_STATE_FAILED);
+		notify_complete(status);
+		schedule_keepalive();
+	}
+}
+
 static void finish_try_apply(void)
 {
 	if (!round.finish_wait || !round.image_committed) {
@@ -753,35 +787,7 @@ static void finish_try_apply(void)
 	round.finish_wait = false;
 	round.hold_class_c_keepalive = false;
 	if (plain_reboot) {
-		int status = last_error;
-		struct rzi_fuota_callbacks table = callbacks;
-		int rc = 0;
-
-		k_mutex_unlock(&lock);
-		if (table.prepare_plain_reboot != NULL) {
-			rc = table.prepare_plain_reboot(table.user_data);
-		}
-		k_mutex_lock(&lock, K_FOREVER);
-		if (rc != 0) {
-			plain_reboot = false;
-			LOG_ERR("FUOTA rejected result was not stored: %d", rc);
-			set_state_locked(RZI_FUOTA_STATE_FAILED);
-			notify_complete(status);
-			schedule_keepalive();
-			return;
-		}
-		notify_complete(status);
-		k_mutex_unlock(&lock);
-		LOG_INF("FUOTA rebooting without slot swap");
-		rc = (ops != NULL && ops->reboot != NULL) ? ops->reboot() : -RZI_ERR_NOT_SUPPORTED;
-		k_mutex_lock(&lock, K_FOREVER);
-		if (rc != 0) {
-			plain_reboot = false;
-			LOG_ERR("FUOTA reboot without swap failed: %d", rc);
-			set_state_locked(RZI_FUOTA_STATE_FAILED);
-			notify_complete(status);
-			schedule_keepalive();
-		}
+		reboot_rejected_locked();
 		return;
 	}
 	last_reason = RZI_FUOTA_REASON_NONE;
@@ -1089,7 +1095,7 @@ static int stage_delta_locked(size_t bytes, bool restore_class_on_error)
 }
 
 /* Freeze completed bytes, but leave the TS005 stop task and TS004 session intact. */
-static void standby_if_verified(void)
+static void enter_status_standby(void)
 {
 	enum fuota_hdr_result result;
 	int rc;
@@ -1098,8 +1104,10 @@ static void standby_if_verified(void)
 		return;
 	}
 	result = verify_stored(slot, session_bytes, target_upgrade);
-	if (result != FUOTA_HDR_OK && result != FUOTA_HDR_NONE) {
-		/* The existing end-of-window handler persists and reboots rejected packages. */
+	bool wrong_model = result == FUOTA_HDR_PRODUCT && target_upgrade && round.class_valid &&
+			   round.original_class == RZI_LORAWAN_CLASS_A;
+
+	if (result != FUOTA_HDR_OK && result != FUOTA_HDR_NONE && !wrong_model) {
 		return;
 	}
 	round.full_window = FULL_WINDOW_CLOSING;
@@ -1118,10 +1126,15 @@ static void standby_if_verified(void)
 		round.full_window = FULL_WINDOW_OPEN;
 		return;
 	}
+	round.wrong_model = wrong_model;
 	round.full_window = FULL_WINDOW_STANDBY;
 	image_size = session_bytes;
 	set_state_locked(RZI_FUOTA_STATE_VERIFYING);
-	LOG_INF("FUOTA verified, Class A standby until multicast timeout");
+	if (wrong_model) {
+		LOG_WRN("FUOTA wrong model, Class A standby until multicast timeout");
+	} else {
+		LOG_INF("FUOTA verified, Class A standby until multicast timeout");
+	}
 }
 
 static void finish_window(void)
@@ -1310,6 +1323,7 @@ static uint8_t fuota_session_setup(uint32_t descriptor, uint16_t frag_nb, uint8_
 	round.storage_errno = 0;
 	round.class_valid = false;
 	round.group_valid = false;
+	round.wrong_model = false;
 	round.status_done = false;
 	round.delete_done = false;
 	round.finish_wait = false;
@@ -1475,6 +1489,10 @@ static void handle_fuota_event(const struct rzi_lorawan_backend_event *event)
 	case RZI_LORAWAN_BACKEND_FUOTA_SESSION_ENDED:
 #if FUOTA_DIRECT_SLOT
 		if (round.full_window == FULL_WINDOW_STANDBY) {
+			if (round.wrong_model) {
+				last_reason = RZI_FUOTA_REASON_HDR_DEVICE;
+				last_error = -RZI_ERR_BAD_MESSAGE;
+			}
 			round.full_window = FULL_WINDOW_EXCHANGE;
 			round.status_done = false;
 			round.finish_deadline_ms = k_uptime_get() +
@@ -1511,7 +1529,7 @@ static void handle_fuota_event(const struct rzi_lorawan_backend_event *event)
 			round.write_failed = write_failed;
 			round.image_committed = reconstructed && !write_failed;
 			LOG_INF("FUOTA reconstruction %s", reconstructed ? "complete" : "failed");
-			standby_if_verified();
+			enter_status_standby();
 			break;
 		}
 #endif
@@ -1713,7 +1731,12 @@ int rzi_fuota_process(bool *poll)
 		round.full_window = FULL_WINDOW_CLOSING;
 		slot_session = false;
 		set_state_locked(RZI_FUOTA_STATE_INSTALLING);
-		if (target_upgrade || stage_delta_locked(session_bytes, true) == 0) {
+		if (round.wrong_model) {
+			erase_area(slot);
+			plain_reboot = true;
+			reboot_rejected_locked();
+			round.full_window = FULL_WINDOW_CLOSED;
+		} else if (target_upgrade || stage_delta_locked(session_bytes, true) == 0) {
 			image_ready = true;
 			last_error = 0;
 			last_reason = RZI_FUOTA_REASON_NONE;

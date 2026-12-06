@@ -33,11 +33,13 @@ rzi_lorawan_init() -> automatic rzi_fuota_init()
   -> Class C multicast writes reconstructed bytes into the selected partition
   -> sample pauses business and log uplinks throughout reception and installation
   -> after reconstruction, verify the optional 32-byte @RAK trailer in place
-  -> accepted package: stop multicast reception, switch to Class A and wait
+  -> accepted package or wrong-model full image on a Class A device:
+     stop multicast reception, switch to Class A and wait
   -> natural multicast timeout (SESSION_ENDED) wakes the sample main thread
   -> send one unconfirmed empty uplink with no FPort, then retry every 5 seconds
   -> local FragStatusAns transmission or exchange deadline, then wait for radio idle
-  -> full: request MCUboot TEST; delta: restore slot1, then request MCUboot TEST
+  -> wrong-model full image: erase the candidate, persist the refusal and reboot on the current image
+  -> accepted full image: request MCUboot TEST; delta: restore slot1, then request MCUboot TEST
   -> reboot; normal application and log uplinks resume on the new boot
 ```
 
@@ -46,6 +48,13 @@ This flow uses the optional `process_needed` callback. Sample main calls
 sample may sleep according to board PM policy. Its periodic business
 interval does not drive the exchange. A successful transfer callback can
 precede TEST and leaves business and log transmission paused.
+
+For a wrong-model full image on a Class A device, reconstruction latches the
+model mismatch. At the natural window end the Service records reason `0x12`
+and opens the same status exchange as for an accepted image. TS004 reports
+fragment reception. The subsequent plain reboot preserves the running image
+and the sample reports the refusal after reboot. An exchange deadline still
+allows the refusal to finish if the server never requests status.
 
 Provision AppKey with `rzi_lorawan_set_app_key()` and the separate
 ChirpStack Gen App Key with `rzi_lorawan_set_gen_app_key()`. On USP,
