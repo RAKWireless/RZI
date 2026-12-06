@@ -14,8 +14,9 @@
 ### Changed
 
 - LinkCheck, PingSlotInfo and DeviceTime callbacks report their answer status
-  through `event->mac_request.status`. LinkCheck answer data is available at
-  `event->mac_request.link_check`.
+  through `event->link_check.status`, `event->class_b_ping_slot_info.status`
+  and `event->lorawan_mac_time.status` respectively, matching LBM's event
+  members. LinkCheck also carries its answer data in `event->link_check`.
 - `rzi_lorawan_get_state()` reports NOT_READY (0) for the former STOPPED and
   STARTING states, and NOT_JOINED (2) for the former READY and JOINING states.
   Applications that need to track a pending request can use the return from `join()` and

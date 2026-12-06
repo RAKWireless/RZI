@@ -97,22 +97,22 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 		}
 		break;
 	case RZI_LORAWAN_EVENT_LINK_CHECK:
-		if (event->mac_request.status == RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED) {
+		if (event->link_check.status == RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED) {
 			LOG_INF("LINK_CHECK: margin %u dB, %u gateways",
-				event->mac_request.link_check.demod_margin,
-				event->mac_request.link_check.gateway_count);
+				event->link_check.demod_margin, event->link_check.gateway_count);
 		} else {
 			LOG_INF("LINK_CHECK: no answer");
 		}
 		break;
-	case RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO:
-		LOG_INF("PING_SLOT_INFO: %s",
-			event->mac_request.status == RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED
-				? "answered"
-				: "no answer");
+	case RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO: {
+		const bool answered = event->class_b_ping_slot_info.status ==
+				      RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED;
+
+		LOG_INF("PING_SLOT_INFO: %s", answered ? "answered" : "no answer");
 		break;
+	}
 	case RZI_LORAWAN_EVENT_LORAWAN_MAC_TIME:
-		if (event->mac_request.status != RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED) {
+		if (event->lorawan_mac_time.status != RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED) {
 			LOG_WRN("LORAWAN_MAC_TIME: no answer");
 		} else {
 			LOG_INF("LORAWAN_MAC_TIME");

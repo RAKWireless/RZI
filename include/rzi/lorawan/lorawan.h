@@ -155,8 +155,10 @@ struct rzi_lorawan_beacon_gateway {
 	uint32_t gateway_id;
 };
 
-/** Data associated with a LinkCheckAns. */
+/** Result of a LinkCheckReq. */
 struct rzi_lorawan_link_check_result {
+	/** Whether the network answered. Answer data is valid only when answered. */
+	enum rzi_lorawan_event_mac_request_status status;
 	/** Demodulation margin in dB. */
 	uint8_t demod_margin;
 	/** Number of gateways that heard the request. */
@@ -167,12 +169,10 @@ struct rzi_lorawan_link_check_result {
 	int8_t snr_quarter_db;
 };
 
-/** Result of a LinkCheck, PingSlotInfo or DeviceTime MAC request. */
+/** Result of a status-only MAC request event. */
 struct rzi_lorawan_mac_request_result {
 	/** Whether the network answered the request. */
 	enum rzi_lorawan_event_mac_request_status status;
-	/** Valid only for an answered RZI_LORAWAN_EVENT_LINK_CHECK. */
-	struct rzi_lorawan_link_check_result link_check;
 };
 
 /** LinkCheckReq scheduling policy. */
@@ -332,9 +332,9 @@ enum rzi_lorawan_event_type {
 	RZI_LORAWAN_EVENT_DOWNDATA,
 	/** A network join attempt failed. The backend handles retries. Active member is error. */
 	RZI_LORAWAN_EVENT_JOINFAIL,
-	/** LinkCheck request result. Active member is mac_request. */
+	/** LinkCheck request result. Active member is link_check. */
 	RZI_LORAWAN_EVENT_LINK_CHECK,
-	/** PingSlotInfo request result. Active member is mac_request. */
+	/** PingSlotInfo request result. Active member is class_b_ping_slot_info. */
 	RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO,
 	/**
 	 * Class B state changed. Active member is class_b.
@@ -345,7 +345,7 @@ enum rzi_lorawan_event_type {
 	 * also reports IDLE.
 	 */
 	RZI_LORAWAN_EVENT_CLASS_B_STATUS,
-	/** DeviceTime request result. Active member is mac_request. */
+	/** DeviceTime request result. Active member is lorawan_mac_time. */
 	RZI_LORAWAN_EVENT_LORAWAN_MAC_TIME,
 	/** USP radio test-mode status. Active member is test_mode_status. */
 	RZI_LORAWAN_EVENT_TEST_MODE,
@@ -387,8 +387,12 @@ struct rzi_lorawan_event {
 		struct rzi_lorawan_tx_result tx;
 		/** Downlink metadata for RZI_LORAWAN_EVENT_DOWNDATA. */
 		struct rzi_lorawan_downlink downlink;
-		/** Result for LINK_CHECK, CLASS_B_PING_SLOT_INFO and LORAWAN_MAC_TIME. */
-		struct rzi_lorawan_mac_request_result mac_request;
+		/** Result for RZI_LORAWAN_EVENT_LINK_CHECK. */
+		struct rzi_lorawan_link_check_result link_check;
+		/** Result for RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO. */
+		struct rzi_lorawan_mac_request_result class_b_ping_slot_info;
+		/** Result for RZI_LORAWAN_EVENT_LORAWAN_MAC_TIME. */
+		struct rzi_lorawan_mac_request_result lorawan_mac_time;
 		/** Class B state for RZI_LORAWAN_EVENT_CLASS_B_STATUS. */
 		enum rzi_lorawan_class_b_state class_b;
 		/** True while the regional duty cycle delays uplinks. */
@@ -1092,9 +1096,9 @@ __must_check int rzi_lorawan_get_link_check_mode(enum rzi_lorawan_link_check_mod
  * @brief Request LinkCheckReq according to mode.
  *
  * The result is reported as RZI_LORAWAN_EVENT_LINK_CHECK. Read
- * mac_request.status to check whether the network answered and
- * mac_request.link_check for the answer data. A USP answer whose data
- * cannot be read is reported as RZI_LORAWAN_EVENT_ERROR.
+ * link_check.status to check whether the network answered. The other
+ * link_check fields are valid for an answered result. A USP answer whose
+ * data cannot be read is reported as RZI_LORAWAN_EVENT_ERROR.
  * ONCE and EVERY_UPLINK trigger a request immediately. On successful
  * submission, ONCE returns to DISABLED. EVERY_UPLINK also schedules a
  * request for each subsequent uplink accepted by the backend.
@@ -1116,8 +1120,8 @@ __must_check int rzi_lorawan_request_link_check(enum rzi_lorawan_link_check_mode
  *
  * The modem reports the network result through on_event() as
  * RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO, with the answer status in
- * mac_request.status. The request leaves the configured periodicity and
- * the current device class unchanged.
+ * class_b_ping_slot_info.status. The request leaves the configured
+ * periodicity and the current device class unchanged.
  *
  * @retval 0 Request accepted by the backend.
  * @retval -RZI_ERR_NOT_READY The service or backend is not ready.
@@ -1150,7 +1154,7 @@ __must_check int rzi_lorawan_get_device_time_enabled(bool *enabled);
  *
  * Enabling also requests the time immediately.
  * Completion is reported through on_event() as RZI_LORAWAN_EVENT_LORAWAN_MAC_TIME.
- * Read mac_request.status to check whether the network answered.
+ * Read lorawan_mac_time.status to check whether the network answered.
  *
  * @param enabled True to request network time.
  *

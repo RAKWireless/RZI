@@ -400,10 +400,10 @@ static void handle_event(const smtc_modem_event_t *source, int error)
 		event.type = RZI_LORAWAN_BACKEND_LORAWAN_MAC_TIME;
 		switch (source->event_data.lorawan_mac_time.status) {
 		case SMTC_MODEM_EVENT_MAC_REQUEST_ANSWERED:
-			event.mac_request.status = RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED;
+			event.lorawan_mac_time.status = RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED;
 			break;
 		case SMTC_MODEM_EVENT_MAC_REQUEST_NOT_ANSWERED:
-			event.mac_request.status = RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED;
+			event.lorawan_mac_time.status = RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED;
 			break;
 		default:
 			publish_error(-RZI_ERR_BAD_MESSAGE);
@@ -411,7 +411,7 @@ static void handle_event(const smtc_modem_event_t *source, int error)
 		}
 		rzi_lorawan_usp_publish(&event);
 #ifdef CONFIG_RZI_LORAWAN_FUOTA
-		if (event.mac_request.status == RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED) {
+		if (event.lorawan_mac_time.status == RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED) {
 			event.type = RZI_LORAWAN_BACKEND_FUOTA;
 			event.fuota.kind = RZI_LORAWAN_BACKEND_FUOTA_MAC_TIME_SYNCED;
 			event.fuota.successful = true;
