@@ -30,6 +30,8 @@ void rzi_lorawan_usp_uplink_accepted(void);
 enum rzi_lorawan_class_b_state rzi_lorawan_usp_class_b_state(void);
 
 int usp_get_class(enum rzi_lorawan_class *device_class);
+uint16_t rzi_usp_region_rate_mask(void);
+
 int usp_set_class(enum rzi_lorawan_class device_class);
 int usp_is_busy(bool *busy);
 

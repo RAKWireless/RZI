@@ -81,6 +81,9 @@ int rzi_lorawan_get_adr(bool *enabled)
 
 int rzi_lorawan_set_adr(bool enabled)
 {
+	if (rzi_lorawan_backend.prejoin_region_rates && NETWORK_OP(set_adr)) {
+		return rzi_lorawan_prejoin_set(RZI_LORAWAN_PREJOIN_ADR, enabled, NULL);
+	}
 	CALL_NETWORK_OP(set_adr, enabled);
 }
 
@@ -101,6 +104,12 @@ int rzi_lorawan_set_data_rate(enum rzi_lorawan_data_rate data_rate)
 	}
 	if (NETWORK_OP(set_data_rate) == NULL) {
 		return -RZI_ERR_NOT_SUPPORTED;
+	}
+	if (rzi_lorawan_backend.prejoin_region_rates) {
+		if ((unsigned int)data_rate > RZI_LORAWAN_DR_15) {
+			return -RZI_ERR_INVALID;
+		}
+		return rzi_lorawan_prejoin_set(RZI_LORAWAN_PREJOIN_DATA_RATE, data_rate, NULL);
 	}
 	rc = check_uplink_data_rate(data_rate);
 	if (rc != 0) {
@@ -275,6 +284,10 @@ int rzi_lorawan_set_adr_profile(enum rzi_lorawan_adr_profile profile, const uint
 	    (profile == RZI_LORAWAN_ADR_CUSTOM && !distribution_valid(distribution))) {
 		return -RZI_ERR_INVALID;
 	}
+	if (rzi_lorawan_backend.prejoin_region_rates && NETWORK_OP(set_adr_profile)) {
+		return rzi_lorawan_prejoin_set(RZI_LORAWAN_PREJOIN_ADR_PROFILE, profile,
+					       distribution);
+	}
 	CALL_NETWORK_OP(set_adr_profile, profile, distribution);
 }
 
@@ -290,6 +303,9 @@ int rzi_lorawan_set_nb_trans(uint8_t nb_trans)
 {
 	if (nb_trans == 0U || nb_trans > 15U) {
 		return -RZI_ERR_INVALID;
+	}
+	if (rzi_lorawan_backend.prejoin_region_rates && NETWORK_OP(set_nb_trans)) {
+		return rzi_lorawan_prejoin_set(RZI_LORAWAN_PREJOIN_NB_TRANS, nb_trans, NULL);
 	}
 	CALL_NETWORK_OP(set_nb_trans, nb_trans);
 }

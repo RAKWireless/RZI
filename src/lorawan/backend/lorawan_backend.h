@@ -221,6 +221,10 @@ struct rzi_lorawan_base_ops {
  * certification tables have no capability bit.
  */
 struct rzi_lorawan_backend_api {
+	/** Opt in to pre-join settings and return intrinsic regional uplink rates.
+	 * Rate-setting backends must also provide network->get_enabled_data_rates.
+	 */
+	int (*prejoin_region_rates)(uint16_t *mask);
 	/** Bitwise OR of enum rzi_lorawan_capability values. */
 	uint32_t capabilities;
 	/** Base operations; get_class and get_protocol_version may be NULL. */

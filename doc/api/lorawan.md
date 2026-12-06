@@ -59,6 +59,32 @@ downlink are already asynchronous events, so RZI delivers one `on_event()`
 call per queued public event. That avoids long blocks on the caller thread
 and does not invent a synchronous result.
 
+### Pre-join session settings
+
+After initialization and before requesting activation, USP's `set_adr`, `set_adr_profile`, `set_data_rate`, `set_nb_trans`,
+`set_class` and `set_ping_slot_periodicity` accept settings for the next
+successful OTAA or ABP session. The last accepted uplink policy wins.
+An invalid replacement leaves the previous value intact. A join in progress
+returns `-RZI_ERR_BUSY`. Once joined, setters apply immediately.
+
+The service applies the policy before NbTrans, and an explicitly supplied ping
+period before Class B. Selecting B alone uses the modem's current period.
+Check Class B readiness separately. Applications that need per-setting diagnostics
+can call `rzi_lorawan_get_prejoin_result()` in the JOINED callback. For each bit in `requested`, read its
+`errors` entry. Bits in `attempted` identify backend setter calls. A failed
+dependency gives `-RZI_ERR_INVALID_STATE`. Independent settings still run.
+
+A failed or canceled join preserves the batch. Completing the application
+attempt consumes it, including any failures. Stop or reboot clears queued
+settings. Leaving a session invalidates its result. A session with no
+batch returns `-RZI_ERR_NO_DATA`. The Zephyr backend shares this lifecycle
+and result query for ADR, fixed uplink DR and Class A/C. The fixed DR applies
+after activation so that it does not change the Join-Request rate.
+ADR profiles, NbTrans, Class B and ping-slot periodicity are unsupported on Zephyr.
+Session getters report actual values. Sending, issuing MAC requests and
+starting multicast still require their respective active sessions. Both
+uplink APIs return BUSY while an established session awaits its batch.
+
 ## Shared configuration and persistence
 
 The public LoRaWAN service owns shared configuration. AT commands call the
@@ -169,7 +195,8 @@ NOT_READY -> NOT_JOINED -> JOINED
 startup, after stop, or if modem reconfiguration fails after a reset.
 Once the backend is ready, it reports `NOT_JOINED` both before activation and while
 a join request is in flight. A successful `join()` return means the request was
-accepted. During activation another join request returns `-RZI_ERR_BUSY`. The query is available from any context. The state is
+accepted. During activation another join request and changes to supported prejoin
+settings return `-RZI_ERR_BUSY`. The query is available from any context. The state is
 updated before the callback for the operation that caused it. Transitions are
 not delivered as callback events.
 
@@ -307,7 +334,9 @@ rules and completes with `RZI_LORAWAN_EVENT_TXDONE`. `rzi_lorawan_is_busy()`
 reports the stack's own view of whether an uplink is still in progress.
 
 `enum rzi_lorawan_data_rate` names the 4-bit MAC index (0-15). The core does
-not keep regional tables. Multicast data rates are checked
+not keep regional tables. `rzi_lorawan_set_data_rate()` checks the intrinsic regional uplink
+rates when staging a USP preset. At application time it also checks the active
+channel and dwell-time mask (`smtc_modem_get_enabled_datarates()`). Multicast data rates are checked
 against 0-15 and validated by the stack.
 
 `RZI_LORAWAN_EVENT_DOWNDATA` carries the reception metadata LoRa Basics Modem
@@ -382,7 +411,7 @@ without the control returns `-RZI_ERR_NOT_SUPPORTED`.
   `RZI_LORAWAN_DR_DISTRIBUTION_LENGTH` (16) slots. Each slot holds a data
   rate; the stack picks uniformly among slots, so the share of a data rate is
   the number of slots holding it. Slots with data rates the region does not
-  allow are ignored.
+  allow are ignored. USP stages this setting before joining.
   `rzi_lorawan_set_adr(false)` and `rzi_lorawan_set_data_rate()` are shortcuts
   that fill every slot with one data rate;
 - `rzi_lorawan_set_nb_trans()`: 1 through 15 transmissions per uplink; only

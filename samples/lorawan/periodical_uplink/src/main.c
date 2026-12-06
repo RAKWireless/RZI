@@ -40,40 +40,6 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 		break;
 	case RZI_LORAWAN_EVENT_JOINED:
 		LOG_INF("Joined");
-		if (LORAWAN_ADR) {
-			rc = rzi_lorawan_set_adr(true);
-			if (rc != 0) {
-				LOG_ERR("rzi_lorawan_set_adr failed: %s", rzi_err_str(rc));
-				break;
-			}
-		} else {
-			rc = rzi_lorawan_set_data_rate(LORAWAN_DATA_RATE);
-			if (rc != 0) {
-				LOG_ERR("rzi_lorawan_set_data_rate failed: %s", rzi_err_str(rc));
-				break;
-			}
-		}
-#if DT_NODE_HAS_PROP(USER_NODE, user_lorawan_nb_trans)
-		rc = rzi_lorawan_set_nb_trans(DT_PROP(USER_NODE, user_lorawan_nb_trans));
-		if (rc != 0) {
-			LOG_ERR("rzi_lorawan_set_nb_trans failed: %s", rzi_err_str(rc));
-			break;
-		}
-#endif
-#if DT_NODE_HAS_PROP(USER_NODE, user_lorawan_ping_slot)
-		rc = rzi_lorawan_set_ping_slot_periodicity(
-			DT_PROP(USER_NODE, user_lorawan_ping_slot));
-		if (rc != 0) {
-			LOG_ERR("rzi_lorawan_set_ping_slot_periodicity failed: %s",
-				rzi_err_str(rc));
-			break;
-		}
-#endif
-		rc = rzi_lorawan_set_class(LORAWAN_CLASS);
-		if (rc != 0) {
-			LOG_ERR("rzi_lorawan_set_class failed: %s", rzi_err_str(rc));
-			break;
-		}
 		rc = rzi_lorawan_request_link_check(RZI_LORAWAN_LINK_CHECK_ONCE);
 		if (rc == 0) {
 			LOG_INF("LinkCheck request accepted");
@@ -295,6 +261,38 @@ int main(void)
 		return rc;
 	}
 
+	if (LORAWAN_ADR) {
+		rc = rzi_lorawan_set_adr(true);
+		if (rc != 0) {
+			LOG_ERR("rzi_lorawan_set_adr failed: %s", rzi_err_str(rc));
+			return rc;
+		}
+	} else {
+		rc = rzi_lorawan_set_data_rate(LORAWAN_DATA_RATE);
+		if (rc != 0) {
+			LOG_ERR("rzi_lorawan_set_data_rate failed: %s", rzi_err_str(rc));
+			return rc;
+		}
+	}
+#if DT_NODE_HAS_PROP(USER_NODE, user_lorawan_nb_trans)
+	rc = rzi_lorawan_set_nb_trans(DT_PROP(USER_NODE, user_lorawan_nb_trans));
+	if (rc != 0) {
+		LOG_ERR("rzi_lorawan_set_nb_trans failed: %s", rzi_err_str(rc));
+		return rc;
+	}
+#endif
+#if DT_NODE_HAS_PROP(USER_NODE, user_lorawan_ping_slot)
+	rc = rzi_lorawan_set_ping_slot_periodicity(DT_PROP(USER_NODE, user_lorawan_ping_slot));
+	if (rc != 0) {
+		LOG_ERR("rzi_lorawan_set_ping_slot_periodicity failed: %s", rzi_err_str(rc));
+		return rc;
+	}
+#endif
+	rc = rzi_lorawan_set_class(LORAWAN_CLASS);
+	if (rc != 0) {
+		LOG_ERR("rzi_lorawan_set_class failed: %s", rzi_err_str(rc));
+		return rc;
+	}
 #ifdef CONFIG_SAMPLE_LORAWAN_RF_TEST
 	if (LORAWAN_REGION == RZI_LORAWAN_REGION_EU_868 ||
 	    LORAWAN_REGION == RZI_LORAWAN_REGION_RU_864) {

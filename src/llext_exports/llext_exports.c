@@ -63,6 +63,7 @@ EXPORT_SYMBOL(rzi_lorawan_get_device_time_enabled);
 EXPORT_SYMBOL(rzi_lorawan_request_device_time);
 EXPORT_SYMBOL(rzi_lorawan_get_network_time);
 EXPORT_SYMBOL(rzi_lorawan_set_class);
+EXPORT_SYMBOL(rzi_lorawan_get_prejoin_result);
 EXPORT_SYMBOL(rzi_lorawan_is_joined);
 EXPORT_SYMBOL(rzi_lorawan_get_capabilities);
 EXPORT_SYMBOL(rzi_lorawan_get_region);

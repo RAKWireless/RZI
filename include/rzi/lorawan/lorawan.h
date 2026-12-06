@@ -1182,14 +1182,16 @@ __must_check int rzi_lorawan_get_network_time(struct rzi_lorawan_network_time *t
  *
  * @param device_class Requested Class A, B, or C operation.
  *
- * @retval 0 Class selected.
+ * @retval 0 Accepted for the next session before join, or applied to the active session.
  * @retval -RZI_ERR_INVALID The class value is invalid.
  * @retval -RZI_ERR_NOT_READY The service or backend is not ready.
  * @retval -RZI_ERR_IO The backend operation failed.
  * @retval -RZI_ERR_NOT_SUPPORTED The selected backend does not support the class.
+ * @retval -RZI_ERR_BUSY A join is in progress for a supported setting.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
- * @note Thread context only. Class A is passed to the backend directly.
+ * @see rzi_lorawan_get_prejoin_result() for one-shot application at JOINED.
+ * @note Thread context only.
  *       Class B and Class C require the matching capability bit.
  */
 __must_check int rzi_lorawan_set_class(enum rzi_lorawan_class device_class);
@@ -1269,11 +1271,13 @@ __must_check int rzi_lorawan_get_adr(bool *enabled);
  *
  * @param enabled True to enable network-controlled ADR.
  *
- * @retval 0 Setting applied.
+ * @retval 0 Accepted for the next session before join, or applied to the active session.
  * @retval -RZI_ERR_NOT_READY The service is not active.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not support network management.
+ * @retval -RZI_ERR_BUSY A join is in progress for a supported setting.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
+ * @see rzi_lorawan_get_prejoin_result() for one-shot application at JOINED.
  * @note Thread context only.
  */
 __must_check int rzi_lorawan_set_adr(bool enabled);
@@ -1298,12 +1302,14 @@ __must_check int rzi_lorawan_get_data_rate(enum rzi_lorawan_data_rate *data_rate
  *
  * @param data_rate Uplink data-rate index legal for the current region.
  *
- * @retval 0 Setting applied.
+ * @retval 0 Accepted for the next session before join, or applied to the active session.
  * @retval -RZI_ERR_INVALID The data-rate value is invalid.
  * @retval -RZI_ERR_NOT_READY The service is not active.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not support this setting.
+ * @retval -RZI_ERR_BUSY A join is in progress for a supported setting.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
+ * @see rzi_lorawan_get_prejoin_result() for one-shot application at JOINED.
  * @note Thread context only.
  */
 __must_check int rzi_lorawan_set_data_rate(enum rzi_lorawan_data_rate data_rate);
@@ -1726,6 +1732,36 @@ __must_check int rzi_lorawan_set_lbt_scan_time(uint32_t time_ms);
  */
 #define RZI_LORAWAN_DR_DISTRIBUTION_LENGTH 16U
 
+/** Bit positions used by the pre-join settings result. */
+enum rzi_lorawan_prejoin_setting {
+	RZI_LORAWAN_PREJOIN_ADR,                   /**< ADR switch. */
+	RZI_LORAWAN_PREJOIN_ADR_PROFILE,           /**< ADR profile. */
+	RZI_LORAWAN_PREJOIN_DATA_RATE,             /**< Fixed uplink data rate. */
+	RZI_LORAWAN_PREJOIN_NB_TRANS,              /**< Unconfirmed transmissions. */
+	RZI_LORAWAN_PREJOIN_CLASS,                 /**< Device class. */
+	RZI_LORAWAN_PREJOIN_PING_SLOT_PERIODICITY, /**< Class B ping period. */
+	RZI_LORAWAN_PREJOIN_SETTING_COUNT,         /**< Number of settings. */
+};
+
+/** Results of applying the one-shot settings to the current session. */
+struct rzi_lorawan_prejoin_result {
+	uint32_t requested; /**< Settings selected before joining. */
+	uint32_t attempted; /**< Settings whose backend setter was called. */
+	int errors[RZI_LORAWAN_PREJOIN_SETTING_COUNT]; /**< Per requested bit: zero or RZI error. */
+};
+
+/**
+ * @brief Copy the result of applying the current session's pre-join settings.
+ * @param result Output copy, preserved on error. May be read in the JOINED callback.
+ * @return Zero on success, or a negative RZI error.
+ * @retval -RZI_ERR_NO_DATA No batch was consumed for this session.
+ * @retval -RZI_ERR_NOT_SUPPORTED Backend does not stage pre-join settings.
+ * @retval -RZI_ERR_NOT_READY Service is not ready.
+ * @retval -RZI_ERR_ISR Called from interrupt context.
+ * @retval -RZI_ERR_INVALID Output is NULL.
+ */
+__must_check int rzi_lorawan_get_prejoin_result(struct rzi_lorawan_prejoin_result *result);
+
 /** Uplink data-rate strategy. */
 enum rzi_lorawan_adr_profile {
 	/** The network controls data rate and NbTrans through ADR. */
@@ -1771,14 +1807,15 @@ __must_check int rzi_lorawan_get_adr_profile(enum rzi_lorawan_adr_profile *profi
  *        data-rate slots as described there. Ignored for the other profiles
  *        and may be NULL.
  *
- * @retval 0 Setting applied.
+ * @retval 0 Accepted for the next session before join, or applied to the active session.
  * @retval -RZI_ERR_INVALID The profile is unknown, or CUSTOM has a NULL
  *         distribution or no slot legal for the region.
- * @retval -RZI_ERR_NOT_JOINED No network session is active.
  * @retval -RZI_ERR_NOT_READY The service is not active.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not support ADR profiles.
+ * @retval -RZI_ERR_BUSY A join is in progress for a supported setting.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
+ * @see rzi_lorawan_get_prejoin_result() for one-shot application at JOINED.
  * @note Thread context only. rzi_lorawan_set_adr() and
  *       rzi_lorawan_set_data_rate() select the network profile and a custom
  *       profile pinned to one data rate respectively.
@@ -1806,14 +1843,15 @@ __must_check int rzi_lorawan_get_nb_trans(uint8_t *nb_trans);
  *
  * @param nb_trans NbTrans, 1 through 15.
  *
- * @retval 0 Setting applied.
+ * @retval 0 Accepted for the next session before join, or applied to the active session.
  * @retval -RZI_ERR_INVALID nb_trans is out of range or the ADR profile is
  *         network-controlled, where the network owns NbTrans.
- * @retval -RZI_ERR_NOT_JOINED No network session is active.
  * @retval -RZI_ERR_NOT_READY The service is not active.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not support this setting.
+ * @retval -RZI_ERR_BUSY A join is in progress for a supported setting.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
+ * @see rzi_lorawan_get_prejoin_result() for one-shot application at JOINED.
  * @note Thread context only.
  */
 __must_check int rzi_lorawan_set_nb_trans(uint8_t nb_trans);
@@ -2308,12 +2346,14 @@ __must_check int rzi_lorawan_get_ping_slot_periodicity(uint8_t *periodicity);
  *
  * @param periodicity Periodicity in the range 0 through 7.
  *
- * @retval 0 Setting applied.
+ * @retval 0 Accepted for the next session before join, or applied to the active session.
  * @retval -RZI_ERR_INVALID periodicity is greater than 7.
  * @retval -RZI_ERR_NOT_READY The service is not active.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not support Class B.
+ * @retval -RZI_ERR_BUSY A join is in progress for a supported setting.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
+ * @see rzi_lorawan_get_prejoin_result() for one-shot application at JOINED.
  * @note Thread context only.
  */
 __must_check int rzi_lorawan_set_ping_slot_periodicity(uint8_t periodicity);

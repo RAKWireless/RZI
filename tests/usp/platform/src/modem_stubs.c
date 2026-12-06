@@ -7,6 +7,12 @@
 #include "backend/usp/lorawan_backend_usp_priv.h"
 #include "backend/usp/lorawan_backend_usp_lbm.h"
 
+uint16_t rzi_usp_region_rate_mask(void)
+{
+	/* The simulated modem supports DR0 through DR5. */
+	return BIT_MASK(6);
+}
+
 const struct rzi_lorawan_network_ops usp_network_ops;
 const struct rzi_lorawan_session_ops usp_session_ops;
 

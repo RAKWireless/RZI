@@ -49,13 +49,18 @@ The event sequence follows the LBM lifecycle:
    * - ``RESET``
      - Log the modem reset count.
    * - Before requesting activation
-     - Configure the join and request activation.
+     - Set the session parameters and request activation.
    * - ``JOINED``
-     - Set the session parameters and start periodic uplinks.
+     - Start periodic uplinks.
    * - ``TXDONE``
      - Log ``SENT``, ``CONFIRMED``, or ``NOT_SENT``.
    * - ``JOINFAIL``
      - Log this attempt and the current backoff while LBM continues joining.
+
+``main()`` uses the same setters before activation with either backend.
+RZI applies supported settings before delivering ``JOINED``. A fixed
+uplink data rate applies to the session and leaves the Join-Request rate
+unchanged.
 
 The reference sources in this workspace are
 ``modules/lib/usp/examples/main_examples/periodical_uplink_example/main_periodical_uplink.c``

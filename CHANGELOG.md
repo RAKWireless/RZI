@@ -6,6 +6,11 @@
 
 ### Added
 
+- USP and Zephyr accept one-shot ADR, fixed uplink DR and supported Class
+  settings before OTAA or ABP. USP also supports ADR profiles, NbTrans and
+  Class B ping-slot periodicity in capable builds. The JOINED callback can
+  read per-setting results with `rzi_lorawan_get_prejoin_result()`.
+
 ### Changed
 
 - `rzi_lorawan_get_state()` reports NOT_READY (0) for the former STOPPED and

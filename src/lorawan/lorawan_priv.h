@@ -13,6 +13,8 @@
 #include <rzi/lorawan/lorawan.h>
 
 /* Call after checking the setter's input and backend capability. */
+int rzi_lorawan_prejoin_set(enum rzi_lorawan_prejoin_setting setting, uint8_t value,
+			    const uint8_t *distribution);
 
 /** OTAA credentials copied into the backend before join returns. */
 struct rzi_lorawan_join_otaa {

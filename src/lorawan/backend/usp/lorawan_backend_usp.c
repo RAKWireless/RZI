@@ -887,7 +887,19 @@ static int usp_deinit(void)
 	return rc;
 }
 
+static int usp_region_rates(uint16_t *mask)
+{
+	int rc = rzi_lorawan_usp_enter();
+
+	if (rc != 0) {
+		return rc;
+	}
+	*mask = rzi_usp_region_rate_mask();
+	return rzi_lorawan_usp_finish(0);
+}
+
 const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
+	.prejoin_region_rates = usp_region_rates,
 	.capabilities = USP_CAPABILITIES,
 	.base.init = usp_init,
 	.base.stop = usp_stop,

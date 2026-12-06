@@ -128,8 +128,10 @@ ZTEST(rzi_lorawan_backend_zephyr, test_async_contract_over_blocking_api)
 	bool joined = false;
 	enum rzi_lorawan_state state;
 	uint32_t caps;
+	struct rzi_lorawan_prejoin_result snapshot = {.requested = UINT32_MAX};
 	enum rzi_lorawan_data_rate rate;
 	enum rzi_lorawan_class device_class;
+	bool adr;
 
 	lorawan_emul_register_uplink_callback(on_emul_uplink);
 	zassert_ok(rzi_lorawan_register_callbacks(&callbacks));
@@ -147,6 +149,19 @@ ZTEST(rzi_lorawan_backend_zephyr, test_async_contract_over_blocking_api)
 		zassert_equal(remaining_s, 123U);
 	}
 	zassert_ok(rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868));
+	{
+		zassert_equal(rzi_lorawan_get_prejoin_result(&snapshot), -RZI_ERR_NO_DATA);
+		zassert_equal(snapshot.requested, UINT32_MAX);
+		zassert_ok(rzi_lorawan_set_adr(true));
+		zassert_ok(rzi_lorawan_set_data_rate(RZI_LORAWAN_DR_5));
+		zassert_equal(rzi_lorawan_set_data_rate(RZI_LORAWAN_DR_15), -RZI_ERR_INVALID);
+		zassert_ok(rzi_lorawan_set_class(RZI_LORAWAN_CLASS_C));
+		zassert_equal(rzi_lorawan_set_class(RZI_LORAWAN_CLASS_B), -RZI_ERR_NOT_SUPPORTED);
+		zassert_equal(rzi_lorawan_set_nb_trans(2), -RZI_ERR_NOT_SUPPORTED);
+		zassert_equal(rzi_lorawan_set_adr_profile(RZI_LORAWAN_ADR_NETWORK, NULL),
+			      -RZI_ERR_NOT_SUPPORTED);
+		zassert_equal(rzi_lorawan_set_ping_slot_periodicity(0), -RZI_ERR_NOT_SUPPORTED);
+	}
 	zassert_ok(rzi_lorawan_get_state(&state));
 	zassert_equal(state, RZI_LORAWAN_STATE_NOT_JOINED);
 	{
@@ -196,6 +211,7 @@ ZTEST(rzi_lorawan_backend_zephyr, test_async_contract_over_blocking_api)
 	zassert_equal(rate, RZI_LORAWAN_DR_0);
 	zassert_ok(rzi_lorawan_get_class(&device_class));
 	zassert_equal(device_class, RZI_LORAWAN_CLASS_A);
+	zassert_equal(rzi_lorawan_set_adr(true), -RZI_ERR_BUSY);
 	zassert_equal(rzi_lorawan_cancel_join(), -RZI_ERR_BUSY);
 	zassert_equal(rzi_lorawan_leave(), -RZI_ERR_BUSY);
 	zassert_ok(rzi_lorawan_get_state(&state));
@@ -203,6 +219,18 @@ ZTEST(rzi_lorawan_backend_zephyr, test_async_contract_over_blocking_api)
 	k_sem_give(&join_release);
 	wait_for_callbacks(1);
 	zassert_equal(atomic_get(&stats.joined), 1);
+	zassert_ok(rzi_lorawan_get_prejoin_result(&snapshot));
+	zassert_equal(snapshot.requested,
+		      BIT(RZI_LORAWAN_PREJOIN_DATA_RATE) | BIT(RZI_LORAWAN_PREJOIN_CLASS));
+	zassert_equal(snapshot.attempted, snapshot.requested);
+	zassert_ok(snapshot.errors[RZI_LORAWAN_PREJOIN_DATA_RATE]);
+	zassert_ok(snapshot.errors[RZI_LORAWAN_PREJOIN_CLASS]);
+	zassert_ok(rzi_lorawan_get_data_rate(&rate));
+	zassert_equal(rate, RZI_LORAWAN_DR_5);
+	zassert_ok(rzi_lorawan_get_adr(&adr));
+	zassert_false(adr);
+	zassert_ok(rzi_lorawan_get_class(&device_class));
+	zassert_equal(device_class, RZI_LORAWAN_CLASS_C);
 	zassert_equal(atomic_get(&stats.join_status), 0);
 	zassert_ok(rzi_lorawan_is_joined(&joined));
 	zassert_true(joined);
@@ -227,6 +255,10 @@ ZTEST(rzi_lorawan_backend_zephyr, test_async_contract_over_blocking_api)
 	zassert_equal(last_uplink_port, 10);
 	zassert_equal(last_uplink_len, sizeof(payload));
 	zassert_mem_equal(last_uplink, payload, sizeof(payload));
+	zassert_ok(rzi_lorawan_set_adr(true));
+	zassert_ok(rzi_lorawan_set_data_rate(RZI_LORAWAN_DR_3));
+	zassert_ok(rzi_lorawan_get_adr(&adr));
+	zassert_false(adr);
 
 	lorawan_emul_send_downlink(3, false, -80, 6, sizeof(downlink), downlink);
 	wait_for_callbacks(1);

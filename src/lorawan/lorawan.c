@@ -55,6 +55,15 @@ static atomic_t join_generation;
 /* Protected by join_lock. A modem reset invalidates the active generation. */
 static uint32_t active_join_generation;
 
+/* join_lock protects the batch and its published result. Zero is a valid setting value. */
+static struct {
+	uint32_t requested;
+	uint8_t values[RZI_LORAWAN_PREJOIN_SETTING_COUNT];
+	uint8_t distribution[RZI_LORAWAN_DR_DISTRIBUTION_LENGTH];
+} prejoin;
+static struct rzi_lorawan_prejoin_result prejoin_result;
+static uint32_t result_generation;
+
 struct deferred_lifecycle_events {
 	bool joined;
 	uint32_t joined_generation;
@@ -253,6 +262,181 @@ static bool event_from_backend(const struct rzi_lorawan_backend_event *event,
 	}
 }
 
+#define UPLINK_POLICY                                                                              \
+	(BIT(RZI_LORAWAN_PREJOIN_ADR) | BIT(RZI_LORAWAN_PREJOIN_ADR_PROFILE) |                     \
+	 BIT(RZI_LORAWAN_PREJOIN_DATA_RATE))
+
+static int validate_prejoin_rate(enum rzi_lorawan_prejoin_setting setting, uint8_t value,
+				 const uint8_t *distribution, bool staging)
+{
+	uint16_t mask;
+	int rc;
+
+	if (setting != RZI_LORAWAN_PREJOIN_DATA_RATE &&
+	    !(setting == RZI_LORAWAN_PREJOIN_ADR_PROFILE && value == RZI_LORAWAN_ADR_CUSTOM)) {
+		return 0;
+	}
+	rc = staging ? rzi_lorawan_backend.prejoin_region_rates(&mask)
+		     : rzi_lorawan_backend.network->get_enabled_data_rates(&mask);
+	if (rc != 0) {
+		return rc;
+	}
+	if (setting == RZI_LORAWAN_PREJOIN_DATA_RATE) {
+		return (mask & BIT(value)) ? 0 : -RZI_ERR_INVALID;
+	}
+	for (size_t i = 0; i < RZI_LORAWAN_DR_DISTRIBUTION_LENGTH; ++i) {
+		if (mask & BIT(distribution[i])) {
+			return 0;
+		}
+	}
+	return -RZI_ERR_INVALID;
+}
+
+static int apply_setting(enum rzi_lorawan_prejoin_setting setting, uint8_t value,
+			 const uint8_t *distribution)
+{
+	const struct rzi_lorawan_network_ops *net = rzi_lorawan_backend.network;
+	int rc;
+
+	switch (setting) {
+	case RZI_LORAWAN_PREJOIN_ADR:
+		return net->set_adr(value);
+	case RZI_LORAWAN_PREJOIN_ADR_PROFILE:
+		return net->set_adr_profile(value, distribution);
+	case RZI_LORAWAN_PREJOIN_DATA_RATE:
+		return net->set_data_rate(value);
+	case RZI_LORAWAN_PREJOIN_NB_TRANS:
+		return net->set_nb_trans(value);
+	case RZI_LORAWAN_PREJOIN_PING_SLOT_PERIODICITY:
+		return rzi_lorawan_backend.class_b->set_ping_slot_periodicity(value);
+	case RZI_LORAWAN_PREJOIN_CLASS:
+		rc = rzi_lorawan_backend.base.set_class(value);
+		if (rc == 0) {
+			rzi_lorawan_note_class(value);
+		}
+		return rc;
+	default:
+		return -RZI_ERR_INVALID;
+	}
+}
+
+int rzi_lorawan_prejoin_set(enum rzi_lorawan_prejoin_setting setting, uint8_t value,
+			    const uint8_t *distribution)
+{
+	bool staging;
+	int rc = rzi_lorawan_check_thread();
+
+	if (rc != 0) {
+		return rc;
+	}
+	k_mutex_lock(&join_lock, K_FOREVER);
+	rc = rzi_lorawan_check_ready();
+	if (rc != 0) {
+		goto out;
+	}
+	if (get_service_state() == RZI_LORAWAN_PHASE_JOINING) {
+		rc = -RZI_ERR_BUSY;
+		goto out;
+	}
+	staging = get_service_state() == RZI_LORAWAN_PHASE_READY;
+	if (staging || setting == RZI_LORAWAN_PREJOIN_DATA_RATE) {
+		rc = validate_prejoin_rate(setting, value, distribution, staging);
+		if (rc != 0) {
+			goto out;
+		}
+	}
+	if (!staging) {
+		rc = apply_setting(setting, value, distribution);
+		goto out;
+	}
+	if (BIT(setting) & UPLINK_POLICY) {
+		prejoin.requested &= ~UPLINK_POLICY;
+	}
+	prejoin.requested |= BIT(setting);
+	prejoin.values[setting] = value;
+	if (setting == RZI_LORAWAN_PREJOIN_ADR_PROFILE && value == RZI_LORAWAN_ADR_CUSTOM) {
+		memcpy(prejoin.distribution, distribution, sizeof(prejoin.distribution));
+	}
+out:
+	k_mutex_unlock(&join_lock);
+	return rc;
+}
+
+/* Called under join_lock, before the JOINED state or any callback becomes visible. */
+static void finish_prejoin(uint32_t generation)
+{
+	static const enum rzi_lorawan_prejoin_setting order[] = {
+		RZI_LORAWAN_PREJOIN_ADR,
+		RZI_LORAWAN_PREJOIN_ADR_PROFILE,
+		RZI_LORAWAN_PREJOIN_DATA_RATE,
+		RZI_LORAWAN_PREJOIN_NB_TRANS,
+		RZI_LORAWAN_PREJOIN_PING_SLOT_PERIODICITY,
+		RZI_LORAWAN_PREJOIN_CLASS,
+	};
+	struct rzi_lorawan_prejoin_result result = {.requested = prejoin.requested};
+	bool policy_failed = false;
+
+	if (!result.requested || generation != (uint32_t)atomic_get(&join_generation)) {
+		return;
+	}
+	for (size_t i = 0; i < ARRAY_SIZE(order); ++i) {
+		enum rzi_lorawan_prejoin_setting setting = order[i];
+		uint8_t value = prejoin.values[setting];
+		int rc;
+
+		if (!(result.requested & BIT(setting))) {
+			continue;
+		}
+		if (generation != (uint32_t)atomic_get(&join_generation)) {
+			break;
+		}
+		if ((setting == RZI_LORAWAN_PREJOIN_NB_TRANS && policy_failed) ||
+		    (setting == RZI_LORAWAN_PREJOIN_CLASS && value == RZI_LORAWAN_CLASS_B &&
+		     result.errors[RZI_LORAWAN_PREJOIN_PING_SLOT_PERIODICITY] != 0)) {
+			result.errors[setting] = -RZI_ERR_INVALID_STATE;
+			continue;
+		}
+		rc = validate_prejoin_rate(setting, value, prejoin.distribution, false);
+		if (rc == 0 && generation == (uint32_t)atomic_get(&join_generation)) {
+			result.attempted |= BIT(setting);
+			rc = apply_setting(setting, value, prejoin.distribution);
+		}
+		result.errors[setting] = rc;
+		if (BIT(setting) & UPLINK_POLICY) {
+			policy_failed = rc != 0;
+		}
+	}
+	prejoin.requested = 0;
+	if (generation == (uint32_t)atomic_get(&join_generation)) {
+		prejoin_result = result;
+		result_generation = generation;
+	}
+}
+
+int rzi_lorawan_get_prejoin_result(struct rzi_lorawan_prejoin_result *result)
+{
+	int rc = rzi_lorawan_check_thread();
+
+	if (rc != 0 || result == NULL) {
+		return rc != 0 ? rc : -RZI_ERR_INVALID;
+	}
+	k_mutex_lock(&join_lock, K_FOREVER);
+	rc = rzi_lorawan_check_ready();
+	if (rc == 0) {
+		if (!rzi_lorawan_backend.prejoin_region_rates) {
+			rc = -RZI_ERR_NOT_SUPPORTED;
+		} else if (!prejoin_result.requested ||
+			   get_service_state() != RZI_LORAWAN_PHASE_JOINED ||
+			   result_generation != (uint32_t)atomic_get(&join_generation)) {
+			rc = -RZI_ERR_NO_DATA;
+		} else {
+			*result = prejoin_result;
+		}
+	}
+	k_mutex_unlock(&join_lock);
+	return rc;
+}
+
 static bool update_state_from_backend(const struct rzi_lorawan_backend_event *event)
 {
 	switch (event->type) {
@@ -274,6 +458,9 @@ static bool update_state_from_backend(const struct rzi_lorawan_backend_event *ev
 				rzi_lorawan_note_class(RZI_LORAWAN_CLASS_A);
 				transition_state(RZI_LORAWAN_PHASE_STARTING);
 			} else if (rzi_lorawan_backend.base.is_joined(&joined) == 0 && joined) {
+				if (get_service_state() == RZI_LORAWAN_PHASE_JOINING) {
+					finish_prejoin(generation);
+				}
 				if (generation == (uint32_t)atomic_get(&join_generation)) {
 					transition_state(RZI_LORAWAN_PHASE_JOINED);
 				}
@@ -293,6 +480,14 @@ static bool update_state_from_backend(const struct rzi_lorawan_backend_event *ev
 		current = get_service_state() != RZI_LORAWAN_PHASE_STARTING &&
 			  (rzi_lorawan_backend.base.is_joined(&joined) != 0 || joined) &&
 			  event->join_generation == (uint32_t)atomic_get(&join_generation);
+		if (current && prejoin.requested) {
+			current = get_service_state() == RZI_LORAWAN_PHASE_JOINING &&
+				  active_join_generation == event->join_generation;
+		}
+		if (current && prejoin.requested) {
+			finish_prejoin(event->join_generation);
+			current = event->join_generation == (uint32_t)atomic_get(&join_generation);
+		}
 		if (current) {
 			rzi_lorawan_credentials_set_join_active(false);
 			transition_state(RZI_LORAWAN_PHASE_JOINED);
@@ -766,6 +961,8 @@ static int stop_locked(void)
 		if (rc == 0) {
 			atomic_clear(&backend_active);
 			atomic_inc(&join_generation);
+			prejoin.requested = 0;
+			prejoin_result.requested = 0;
 		}
 		k_mutex_unlock(&join_lock);
 		if (rc != 0) {
@@ -990,7 +1187,7 @@ static int check_joined(void)
 	if (!joined) {
 		return -RZI_ERR_NOT_JOINED;
 	}
-	return 0;
+	return prejoin.requested ? -RZI_ERR_BUSY : 0;
 }
 
 int rzi_lorawan_send(uint8_t port, const uint8_t *data, size_t size,
@@ -1061,6 +1258,9 @@ int rzi_lorawan_set_class(enum rzi_lorawan_class device_class)
 	    (device_class == RZI_LORAWAN_CLASS_C &&
 	     (rzi_lorawan_backend.capabilities & RZI_LORAWAN_CAP_CLASS_C) == 0U)) {
 		return -RZI_ERR_NOT_SUPPORTED;
+	}
+	if (rzi_lorawan_backend.prejoin_region_rates) {
+		return rzi_lorawan_prejoin_set(RZI_LORAWAN_PREJOIN_CLASS, device_class, NULL);
 	}
 	rc = rzi_lorawan_backend.base.set_class(device_class);
 	if (rc == 0) {

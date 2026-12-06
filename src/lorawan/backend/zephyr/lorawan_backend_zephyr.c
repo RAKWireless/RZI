@@ -700,6 +700,7 @@ static int zephyr_is_joined(bool *is_joined)
 
 const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 	.capabilities = ZEPHYR_CAPABILITIES,
+	.prejoin_region_rates = zephyr_region_rates,
 	.base.init = zephyr_init,
 	.base.join = zephyr_join,
 	.base.leave = zephyr_leave,
