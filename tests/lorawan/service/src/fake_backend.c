@@ -614,9 +614,9 @@ static int fake_link_check_request(void)
 {
 	struct rzi_lorawan_backend_event event = {
 		.type = RZI_LORAWAN_BACKEND_LINK_CHECK,
-		.link_check.status = RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED,
-		.link_check.demod_margin = 10,
-		.link_check.gateway_count = 2,
+		.mac_request.status = RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED,
+		.mac_request.link_check.demod_margin = 10,
+		.mac_request.link_check.gateway_count = 2,
 	};
 
 	fake_sink(&event);
@@ -627,7 +627,7 @@ static int fake_ping_slot_info_request(void)
 {
 	const struct rzi_lorawan_backend_event event = {
 		.type = RZI_LORAWAN_BACKEND_CLASS_B_PING_SLOT_INFO,
-		.mac_request_status = RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED,
+		.mac_request.status = RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED,
 	};
 
 	fake_sink(&event);
@@ -638,7 +638,7 @@ static int fake_device_time_request(void)
 {
 	struct rzi_lorawan_backend_event event = {
 		.type = RZI_LORAWAN_BACKEND_LORAWAN_MAC_TIME,
-		.mac_request_status = RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED,
+		.mac_request.status = RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED,
 	};
 
 	network_time.gps_seconds = 1000;

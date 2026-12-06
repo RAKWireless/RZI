@@ -194,7 +194,7 @@ static void on_downlink(uint8_t port, uint8_t flags, int16_t rssi, int8_t snr, u
 	if ((flags & LORAWAN_TIME_UPDATED) != 0U) {
 		struct rzi_lorawan_backend_event time_event = {
 			.type = RZI_LORAWAN_BACKEND_LORAWAN_MAC_TIME,
-			.mac_request_status = RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED,
+			.mac_request.status = RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED,
 		};
 
 		publish(&time_event);
@@ -218,9 +218,9 @@ static void on_link_check(uint8_t demod_margin, uint8_t nb_gateways)
 {
 	struct rzi_lorawan_backend_event event = {
 		.type = RZI_LORAWAN_BACKEND_LINK_CHECK,
-		.link_check.status = RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED,
-		.link_check.demod_margin = demod_margin,
-		.link_check.gateway_count = nb_gateways,
+		.mac_request.status = RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED,
+		.mac_request.link_check.demod_margin = demod_margin,
+		.mac_request.link_check.gateway_count = nb_gateways,
 	};
 
 	publish(&event);

@@ -162,22 +162,24 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 		k_sem_give(&callback_sem);
 		break;
 	case RZI_LORAWAN_EVENT_LINK_CHECK:
-		if (event->link_check.status == RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED) {
-			zassert_equal(event->link_check.demod_margin, 10);
-			zassert_equal(event->link_check.gateway_count, 2);
+		if (event->mac_request.status == RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED) {
+			zassert_equal(event->mac_request.link_check.demod_margin, 10);
+			zassert_equal(event->mac_request.link_check.gateway_count, 2);
 			atomic_inc(&stats->link_checks);
 		} else {
+			zassert_equal(event->mac_request.status,
+				      RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED);
 			atomic_inc(&stats->link_check_unanswered);
 		}
 		k_sem_give(&callback_sem);
 		break;
 	case RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO:
-		atomic_set(&stats->last_ping_slot_answered, event->mac_request_status);
+		atomic_set(&stats->last_ping_slot_answered, event->mac_request.status);
 		atomic_inc(&stats->ping_slot_results);
 		k_sem_give(&callback_sem);
 		break;
 	case RZI_LORAWAN_EVENT_LORAWAN_MAC_TIME:
-		atomic_set(&stats->last_mac_time_status, event->mac_request_status);
+		atomic_set(&stats->last_mac_time_status, event->mac_request.status);
 		atomic_inc(&stats->times);
 		k_sem_give(&callback_sem);
 		break;
@@ -497,7 +499,7 @@ ZTEST(rzi_lorawan_service, test_lifecycle_and_multiple_subscribers)
 	{
 		const struct rzi_lorawan_backend_event time_failed = {
 			.type = RZI_LORAWAN_BACKEND_LORAWAN_MAC_TIME,
-			.mac_request_status = RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED,
+			.mac_request.status = RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED,
 		};
 
 		fake_sink(&time_failed);
@@ -509,11 +511,11 @@ ZTEST(rzi_lorawan_service, test_lifecycle_and_multiple_subscribers)
 	{
 		const struct rzi_lorawan_backend_event unanswered_link_check = {
 			.type = RZI_LORAWAN_BACKEND_LINK_CHECK,
-			.link_check.status = RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED,
+			.mac_request.status = RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED,
 		};
 		const struct rzi_lorawan_backend_event unanswered_ping_slot = {
 			.type = RZI_LORAWAN_BACKEND_CLASS_B_PING_SLOT_INFO,
-			.mac_request_status = RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED,
+			.mac_request.status = RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED,
 		};
 		atomic_val_t class_b_events = atomic_get(&second.class_b);
 

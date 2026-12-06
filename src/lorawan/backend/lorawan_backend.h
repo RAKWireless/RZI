@@ -137,16 +137,14 @@ struct rzi_lorawan_backend_event {
 			/** Reconstructed image size in bytes, or zero if unknown. */
 			uint32_t image_size;
 		} fuota;
-		/** Link-check result for RZI_LORAWAN_BACKEND_LINK_CHECK. */
-		struct rzi_lorawan_link_check_result link_check;
+		/** Result for LINK_CHECK, CLASS_B_PING_SLOT_INFO and LORAWAN_MAC_TIME. */
+		struct rzi_lorawan_mac_request_result mac_request;
 		/** Class B state for RZI_LORAWAN_BACKEND_CLASS_B_STATUS. */
 		enum rzi_lorawan_class_b_state class_b;
 		/** True while the duty cycle delays uplinks, for DUTY_CYCLE. */
 		bool duty_cycle_limited;
 		/** RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_* reasons for NO_DOWNLINK_THRESHOLD. */
 		enum rzi_lorawan_event_no_rx_threshold_status no_downlink;
-		/** Answer status for PING_SLOT_INFO and LORAWAN_MAC_TIME. */
-		enum rzi_lorawan_event_mac_request_status mac_request_status;
 	};
 };
 

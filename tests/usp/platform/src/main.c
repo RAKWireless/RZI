@@ -433,9 +433,9 @@ ZTEST(rzi_usp_platform, test_link_check_results)
 	rzi_lorawan_usp_handle_mac_result(&event);
 	zassert_equal(mac_events, 1);
 	zassert_equal(last_mac_event.type, RZI_LORAWAN_BACKEND_LINK_CHECK);
-	zassert_equal(last_mac_event.link_check.status, RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED);
-	zassert_equal(last_mac_event.link_check.demod_margin, 7);
-	zassert_equal(last_mac_event.link_check.gateway_count, 2);
+	zassert_equal(last_mac_event.mac_request.status, RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED);
+	zassert_equal(last_mac_event.mac_request.link_check.demod_margin, 7);
+	zassert_equal(last_mac_event.mac_request.link_check.gateway_count, 2);
 
 	link_read_result = SMTC_MODEM_RC_FAIL;
 	rzi_lorawan_usp_handle_mac_result(&event);
@@ -448,7 +448,8 @@ ZTEST(rzi_usp_platform, test_link_check_results)
 	zassert_equal(mac_events, 3);
 	zassert_equal(link_reads, 2);
 	zassert_equal(last_mac_event.type, RZI_LORAWAN_BACKEND_LINK_CHECK);
-	zassert_equal(last_mac_event.link_check.status, RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED);
+	zassert_equal(last_mac_event.mac_request.status,
+		      RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED);
 	stop_backend();
 }
 
@@ -464,13 +465,13 @@ ZTEST(rzi_usp_platform, test_ping_slot_info_results)
 	rzi_lorawan_usp_handle_mac_result(&event);
 	zassert_equal(mac_events, 1);
 	zassert_equal(last_mac_event.type, RZI_LORAWAN_BACKEND_CLASS_B_PING_SLOT_INFO);
-	zassert_equal(last_mac_event.mac_request_status, RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED);
+	zassert_equal(last_mac_event.mac_request.status, RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED);
 
 	event.event_data.class_b_ping_slot_info.status = SMTC_MODEM_EVENT_MAC_REQUEST_NOT_ANSWERED;
 	rzi_lorawan_usp_handle_mac_result(&event);
 	zassert_equal(mac_events, 2);
 	zassert_equal(last_mac_event.type, RZI_LORAWAN_BACKEND_CLASS_B_PING_SLOT_INFO);
-	zassert_equal(last_mac_event.mac_request_status,
+	zassert_equal(last_mac_event.mac_request.status,
 		      RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED);
 	stop_backend();
 }
@@ -605,7 +606,7 @@ ZTEST(rzi_usp_platform, test_unknown_txdone_and_device_time_status)
 	time.event_data.lorawan_mac_time.status = SMTC_MODEM_EVENT_MAC_REQUEST_NOT_ANSWERED;
 	inject_modem_event(time);
 	zassert_equal(last_mac_event.type, RZI_LORAWAN_BACKEND_LORAWAN_MAC_TIME);
-	zassert_equal(last_mac_event.mac_request_status,
+	zassert_equal(last_mac_event.mac_request.status,
 		      RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED);
 
 	zassert_ok(rzi_lorawan_backend.base.send(1, payload, sizeof(payload),

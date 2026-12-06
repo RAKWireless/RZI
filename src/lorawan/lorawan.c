@@ -234,15 +234,15 @@ static bool event_from_backend(const struct rzi_lorawan_backend_event *event,
 		return true;
 	case RZI_LORAWAN_BACKEND_LINK_CHECK:
 		out->type = RZI_LORAWAN_EVENT_LINK_CHECK;
-		out->link_check = event->link_check;
+		out->mac_request = event->mac_request;
 		return true;
 	case RZI_LORAWAN_BACKEND_CLASS_B_PING_SLOT_INFO:
 		out->type = RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO;
-		out->mac_request_status = event->mac_request_status;
+		out->mac_request = event->mac_request;
 		return true;
 	case RZI_LORAWAN_BACKEND_LORAWAN_MAC_TIME:
 		out->type = RZI_LORAWAN_EVENT_LORAWAN_MAC_TIME;
-		out->mac_request_status = event->mac_request_status;
+		out->mac_request = event->mac_request;
 		return true;
 	case RZI_LORAWAN_BACKEND_CLASS_B_STATUS:
 		out->type = RZI_LORAWAN_EVENT_CLASS_B_STATUS;

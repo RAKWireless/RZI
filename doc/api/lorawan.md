@@ -358,26 +358,29 @@ Two stack status events report conditions LoRa Basics Modem detects on its own:
   `RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_USER_THRESHOLD` after too many uplinks without a
   downlink (see `rzi_lorawan_set_no_downlink_threshold()`).
 
-### LinkCheck and PingSlotInfo results
+### MAC request results
+
+LinkCheck, PingSlotInfo and DeviceTime results use `event->mac_request.status`
+with `RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED` or
+`RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED`.
 
 - `RZI_LORAWAN_EVENT_LINK_CHECK` follows LBM's single `LINK_CHECK` event.
-  `event->link_check.status` (`RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED` or
-  `..._NOT_ANSWERED`, as in LBM) tells whether the network answered; the other
-  fields are valid only then. If USP/LBM reports an answer whose data cannot
-  be read, RZI reports `RZI_LORAWAN_EVENT_ERROR` instead. The Zephyr backend
-  reports answered results only.
+  Read `event->mac_request.link_check` only when the network answered. If
+  USP/LBM reports an answer whose data cannot be read, RZI reports
+  `RZI_LORAWAN_EVENT_ERROR`. The Zephyr backend reports answered results only.
 - After joining, `rzi_lorawan_request_ping_slot_info()` submits a one-shot
   PingSlotInfo request on USP builds with Class B enabled. A zero return
   means the modem accepted the request. An active backend without this
   feature returns `-RZI_ERR_NOT_SUPPORTED`.
 - The USP/LBM network result arrives as
-  `RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO`. The field
-  `event->mac_request_status` indicates whether the network answered.
+  `RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO`.
   Read `RZI_LORAWAN_EVENT_CLASS_B_STATUS` separately for Class B readiness. Setting
   the periodicity only changes the setting. Automatic Class B management
   follows LBM's own event behavior.
+- The DeviceTime result arrives as `RZI_LORAWAN_EVENT_LORAWAN_MAC_TIME`.
+  Use `rzi_lorawan_get_network_time()` to read the stored GPS time after an answer.
 
-Both additions use the existing `on_event()` subscription and dispatcher.
+All three results use the `on_event()` subscription and dispatcher.
 Backend or queue event loss continues to use the existing overflow event.
 
 ### LBM to RZI event mapping
@@ -392,8 +395,8 @@ The RZI names in the middle column omit the RZI_LORAWAN_EVENT_ prefix.
 | SMTC_MODEM_EVENT_JOINFAIL | JOINFAIL | USP reports each failed attempt with `error = 0` because LBM supplies no reason. LBM controls the retries. |
 | SMTC_MODEM_EVENT_TXDONE | TXDONE | The USP result maps to SENT, CONFIRMED, or NOT_SENT. The alternate backend maps its own send result to the same RZI status contract. |
 | SMTC_MODEM_EVENT_DOWNDATA | DOWNDATA | USP drains available frames. The Zephyr backend supplies the metadata available from its downlink hook. |
-| SMTC_MODEM_EVENT_LINK_CHECK | LINK_CHECK | `link_check.status` carries LBM's answered or not answered status. Unreadable answer data is reported as ERROR. The Zephyr backend only reports answered results where it supports LinkCheck. |
-| SMTC_MODEM_EVENT_LORAWAN_MAC_TIME | LORAWAN_MAC_TIME | `mac_request_status` carries LBM's answered or not answered status. Zephyr can signal a successful DeviceTime update from its downlink flags. |
+| SMTC_MODEM_EVENT_LINK_CHECK | LINK_CHECK | `mac_request.link_check` carries the answer data. Unreadable answer data is reported as ERROR. The Zephyr backend only reports answered results where it supports LinkCheck. |
+| SMTC_MODEM_EVENT_LORAWAN_MAC_TIME | LORAWAN_MAC_TIME | Zephyr can signal a successful DeviceTime update from its downlink flags. |
 | SMTC_MODEM_EVENT_CLASS_B_PING_SLOT_INFO | CLASS_B_PING_SLOT_INFO | Separate USP result. The alternate Zephyr backend does not provide this event. |
 | SMTC_MODEM_EVENT_CLASS_B_STATUS | CLASS_B_STATUS | USP maps LBM READY to ACTIVE and NOT_READY to IDLE and reports only changes. Selecting Class B does not emit a progress event; the queried state remains IDLE until ready. Switching from ready Class B to A or C, including via `stop_class_b()`, reports IDLE. The intermediate enum values are retained for compatibility but USP does not emit them. Zephyr does not support Class B. |
 | SMTC_MODEM_EVENT_REGIONAL_DUTY_CYCLE / SMTC_MODEM_EVENT_NO_DOWNLINK_THRESHOLD | REGIONAL_DUTY_CYCLE / NO_DOWNLINK_THRESHOLD | USP reports the modem status or threshold reasons. |
