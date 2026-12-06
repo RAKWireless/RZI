@@ -44,10 +44,11 @@ void rzi_usp_lock(void);
 void rzi_usp_unlock(void);
 
 /**
- * Install the LBM event consumer. If LBM already reported RESET, the handler
- * receives a RESET event before this returns. Call with the lock held.
+ * Install the LBM event consumer with the USP lock held.
+ * An actual RESET received without a handler is delivered once, with its payload.
+ * Returns true if the modem already reset and there is no pending RESET to deliver.
  */
-void rzi_usp_set_event_handler(rzi_usp_event_handler_t handler);
+bool rzi_usp_set_event_handler(rzi_usp_event_handler_t handler);
 
 /** Map an LBM return code to 0 or a negative RZI_ERR_* value. */
 int rzi_usp_result(smtc_modem_return_code_t rc);

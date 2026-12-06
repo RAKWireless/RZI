@@ -12,7 +12,6 @@
 
 LOG_MODULE_REGISTER(rzi_rf_certification, LOG_LEVEL_INF);
 
-#define READY_TIMEOUT    K_SECONDS(10)
 #define TX_TIMEOUT_MS    20000
 #define POLL_INTERVAL_MS 5
 #define PROGRESS_LOG_MS  10000
@@ -119,26 +118,11 @@ static const struct cert_step steps[] = {
 BUILD_ASSERT(CONFIG_APP_RF_CERT_ONLY_STEP <= ARRAY_SIZE(steps),
 	     "CONFIG_APP_RF_CERT_ONLY_STEP is past the last step of this region");
 
-static K_SEM_DEFINE(stack_ready, 0, 1);
 static K_SEM_DEFINE(tx_done, 0, 1);
 
 static int tx_error;
 static uint8_t payload[FULL_PAYLOAD];
 static uint8_t hop_order[FCC_FHSS_CHANNELS];
-
-static void on_event(const struct rzi_lorawan_event *event, void *user_data)
-{
-	ARG_UNUSED(user_data);
-	if (event->type == RZI_LORAWAN_EVENT_READY ||
-	    (event->type == RZI_LORAWAN_EVENT_STATE_CHANGED &&
-	     event->state == RZI_LORAWAN_STATE_READY)) {
-		k_sem_give(&stack_ready);
-	}
-}
-
-static const struct rzi_lorawan_callbacks lorawan_callbacks = {
-	.on_event = on_event,
-};
 
 static void on_tx_done(int error, void *user_data)
 {
@@ -170,20 +154,10 @@ static bool wait_for(struct k_sem *sem, uint32_t timeout_ms)
  */
 static int start_radio(void)
 {
-	int rc = rzi_lorawan_register_callbacks(&lorawan_callbacks);
-
-	if (rc != 0) {
-		LOG_ERR("Callback registration failed: %s", rzi_err_str(rc));
-		return rc;
-	}
-	rc = rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868);
+	int rc = rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868);
 	if (rc != 0) {
 		LOG_ERR("LoRaWAN init failed: %s", rzi_err_str(rc));
 		return rc;
-	}
-	if (k_sem_take(&stack_ready, READY_TIMEOUT) != 0) {
-		LOG_ERR("LoRaWAN ready timed out");
-		return -RZI_ERR_TIMEOUT;
 	}
 	rc = rzi_lora_register_callbacks(&lora_callbacks);
 	if (rc != 0) {

@@ -10,7 +10,6 @@
 
 LOG_MODULE_REGISTER(rzi_spectral_scan, LOG_LEVEL_INF);
 
-#define READY_TIMEOUT   K_SECONDS(10)
 #define RSSI_SETTLE_MS  110
 #define RSSI_POLL_MS    10
 #define RSSI_TIMEOUT_MS 1000
@@ -18,41 +17,15 @@ LOG_MODULE_REGISTER(rzi_spectral_scan, LOG_LEVEL_INF);
 #define BAR_CEILING_DBM (-30)
 #define BAR_WIDTH       25
 
-static K_SEM_DEFINE(stack_ready, 0, 1);
-
-static void on_event(const struct rzi_lorawan_event *event, void *user_data)
-{
-	ARG_UNUSED(user_data);
-	if (event->type == RZI_LORAWAN_EVENT_READY ||
-	    (event->type == RZI_LORAWAN_EVENT_STATE_CHANGED &&
-	     event->state == RZI_LORAWAN_STATE_READY)) {
-		k_sem_give(&stack_ready);
-	}
-}
-
-static const struct rzi_lorawan_callbacks callbacks = {
-	.on_event = on_event,
-};
-
 /* The USP raw LoRa backend runs on the LoRa Basics Modem test API, so the
  * modem must be initialized, but not joined, before rzi_lora_init().
  */
 static int start_radio(void)
 {
-	int rc = rzi_lorawan_register_callbacks(&callbacks);
-
-	if (rc != 0) {
-		LOG_ERR("Callback registration failed: %s", rzi_err_str(rc));
-		return rc;
-	}
-	rc = rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868);
+	int rc = rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868);
 	if (rc != 0) {
 		LOG_ERR("LoRaWAN init failed: %s", rzi_err_str(rc));
 		return rc;
-	}
-	if (k_sem_take(&stack_ready, READY_TIMEOUT) != 0) {
-		LOG_ERR("LoRaWAN ready timed out");
-		return -RZI_ERR_TIMEOUT;
 	}
 	rc = rzi_lora_init(RZI_LORA_MOD_LORA);
 	if (rc != 0) {

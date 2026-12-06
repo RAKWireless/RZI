@@ -8,12 +8,13 @@
 #include <errno.h>
 
 #include <rzi/lorawan/lorawan.h>
+#include <zephyr/sys/atomic.h>
 
 #include "../backend/lorawan_backend.h"
 #include "../lorawan_priv.h"
 
-static enum rzi_lorawan_link_check_mode link_check_mode = RZI_LORAWAN_LINK_CHECK_DISABLED;
-static bool device_time_enabled;
+static atomic_t link_check_mode = ATOMIC_INIT(RZI_LORAWAN_LINK_CHECK_DISABLED);
+static atomic_t device_time_enabled;
 
 static const struct rzi_lorawan_mac_ops *mac_ops(void)
 {
@@ -53,7 +54,7 @@ int rzi_lorawan_get_link_check_mode(enum rzi_lorawan_link_check_mode *mode)
 	if (mac_ops() == NULL || mac_ops()->request_link_check == NULL) {
 		return -RZI_ERR_NOT_SUPPORTED;
 	}
-	*mode = link_check_mode;
+	*mode = (enum rzi_lorawan_link_check_mode)atomic_get(&link_check_mode);
 	return 0;
 }
 
@@ -70,13 +71,13 @@ int rzi_lorawan_request_link_check(enum rzi_lorawan_link_check_mode mode)
 	if (mac_ops() == NULL || mac_ops()->request_link_check == NULL) {
 		return -RZI_ERR_NOT_SUPPORTED;
 	}
-	link_check_mode = mode;
+	atomic_set(&link_check_mode, mode);
 	if (mode == RZI_LORAWAN_LINK_CHECK_DISABLED) {
 		return 0;
 	}
 	rc = trig_link_check();
 	if (rc == 0 && mode == RZI_LORAWAN_LINK_CHECK_ONCE) {
-		link_check_mode = RZI_LORAWAN_LINK_CHECK_DISABLED;
+		(void)atomic_cas(&link_check_mode, mode, RZI_LORAWAN_LINK_CHECK_DISABLED);
 	}
 	return rc;
 }
@@ -109,7 +110,7 @@ int rzi_lorawan_get_device_time_enabled(bool *enabled)
 	if (mac_ops() == NULL || mac_ops()->request_device_time == NULL) {
 		return -RZI_ERR_NOT_SUPPORTED;
 	}
-	*enabled = device_time_enabled;
+	*enabled = atomic_get(&device_time_enabled) != 0;
 	return 0;
 }
 
@@ -123,7 +124,7 @@ int rzi_lorawan_request_device_time(bool enabled)
 	if (mac_ops() == NULL || mac_ops()->request_device_time == NULL) {
 		return -RZI_ERR_NOT_SUPPORTED;
 	}
-	device_time_enabled = enabled;
+	atomic_set(&device_time_enabled, enabled);
 	if (!enabled) {
 		return 0;
 	}
@@ -148,12 +149,15 @@ int rzi_lorawan_get_network_time(struct rzi_lorawan_network_time *time)
 	return ops->get_network_time(time);
 }
 
-void rzi_lorawan_mac_commands_on_uplink(void)
+uint8_t rzi_lorawan_get_uplink_mac_requests(void)
 {
-	if (link_check_mode == RZI_LORAWAN_LINK_CHECK_EVERY_UPLINK) {
-		(void)trig_link_check();
+	uint8_t requests = 0;
+
+	if (atomic_get(&link_check_mode) == RZI_LORAWAN_LINK_CHECK_EVERY_UPLINK) {
+		requests |= RZI_LORAWAN_UPLINK_LINK_CHECK;
 	}
-	if (device_time_enabled) {
-		(void)trig_device_time();
+	if (atomic_get(&device_time_enabled) != 0) {
+		requests |= RZI_LORAWAN_UPLINK_DEVICE_TIME;
 	}
+	return requests;
 }

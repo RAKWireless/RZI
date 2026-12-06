@@ -299,7 +299,10 @@ static void handle_fuota_event(const struct rzi_lorawan_backend_event *event)
 {
 	switch (event->fuota.kind) {
 	case RZI_LORAWAN_BACKEND_FUOTA_CLOCK_SYNCED:
-		LOG_INF("FUOTA clock synchronized");
+		LOG_INF("FUOTA ALCSync clock synchronized");
+		break;
+	case RZI_LORAWAN_BACKEND_FUOTA_MAC_TIME_SYNCED:
+		LOG_INF("FUOTA MAC DeviceTime synchronized");
 		break;
 	case RZI_LORAWAN_BACKEND_FUOTA_SESSION_STARTED:
 		cancel_keepalive();
@@ -491,13 +494,8 @@ static void fuota_on_event(const struct rzi_lorawan_backend_event *event)
 	case RZI_LORAWAN_BACKEND_JOINED:
 		handle_joined();
 		break;
-	case RZI_LORAWAN_BACKEND_JOIN_FAILED:
-		cancel_keepalive();
-		image_ready = false;
-		set_state_locked(RZI_FUOTA_STATE_IDLE);
-		break;
 	case RZI_LORAWAN_BACKEND_STATE_CHANGED:
-		if (event->state == RZI_LORAWAN_STATE_READY && state != RZI_FUOTA_STATE_IDLE) {
+		if (event->state == RZI_LORAWAN_PHASE_READY && state != RZI_FUOTA_STATE_IDLE) {
 			cancel_keepalive();
 			image_ready = false;
 			set_state_locked(RZI_FUOTA_STATE_IDLE);

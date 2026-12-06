@@ -282,7 +282,7 @@ outside any backend mutex.
 The service core owns the authoritative LoRaWAN lifecycle state. Backend
 events request transitions; they do not expose a second public state source.
 The state is updated before `STATE_CHANGED` is dispatched, and
-`rzi_lorawan_get_state()` reads the same atomic value. Backend-specific
+`rzi_lorawan_get_state()` maps the internal idle and joining phases to the public `NOT_JOINED` state. Backend-specific
 `active` or `joined` fields remain private implementation details.
 
 Service lifecycle uses `init` / `stop` / `deinit`: `stop` drains callbacks and

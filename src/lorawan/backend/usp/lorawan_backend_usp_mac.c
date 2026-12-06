@@ -16,22 +16,23 @@ void rzi_lorawan_usp_handle_mac_result(const smtc_modem_event_t *source)
 		if (source->event_data.link_check.status == SMTC_MODEM_EVENT_MAC_REQUEST_ANSWERED) {
 			uint8_t margin = 0;
 			uint8_t gateways = 0;
+			smtc_modem_return_code_t rc = smtc_modem_get_lorawan_link_check_data(
+				RZI_LORAWAN_USP_STACK_ID, &margin, &gateways);
 
-			if (smtc_modem_get_lorawan_link_check_data(RZI_LORAWAN_USP_STACK_ID,
-								   &margin,
-								   &gateways) == SMTC_MODEM_RC_OK) {
+			if (rc == SMTC_MODEM_RC_OK) {
 				event.type = RZI_LORAWAN_BACKEND_LINK_CHECK;
+				event.link_check.status = RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED;
 				event.link_check.demod_margin = margin;
 				event.link_check.gateway_count = gateways;
 			} else {
-				event.type = RZI_LORAWAN_BACKEND_LINK_CHECK_INCOMPLETE;
-				event.link_check_incomplete =
-					RZI_LORAWAN_LINK_CHECK_DATA_UNAVAILABLE;
+				/* The answer is unusable, so report the read failure. */
+				event.type = RZI_LORAWAN_BACKEND_ERROR;
+				event.error = rzi_usp_result(rc);
 			}
 		} else if (source->event_data.link_check.status ==
 			   SMTC_MODEM_EVENT_MAC_REQUEST_NOT_ANSWERED) {
-			event.type = RZI_LORAWAN_BACKEND_LINK_CHECK_INCOMPLETE;
-			event.link_check_incomplete = RZI_LORAWAN_LINK_CHECK_NO_ANSWER;
+			event.type = RZI_LORAWAN_BACKEND_LINK_CHECK;
+			event.link_check.status = RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED;
 		} else {
 			return;
 		}
@@ -39,7 +40,7 @@ void rzi_lorawan_usp_handle_mac_result(const smtc_modem_event_t *source)
 	case SMTC_MODEM_EVENT_CLASS_B_PING_SLOT_INFO:
 		if (source->event_data.class_b_ping_slot_info.status ==
 		    SMTC_MODEM_EVENT_MAC_REQUEST_ANSWERED) {
-			event.ping_slot_info_answered = true;
+			event.mac_request_status = RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED;
 		} else if (source->event_data.class_b_ping_slot_info.status !=
 			   SMTC_MODEM_EVENT_MAC_REQUEST_NOT_ANSWERED) {
 			return;

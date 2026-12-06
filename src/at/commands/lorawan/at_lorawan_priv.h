@@ -31,12 +31,6 @@ struct rzi_at_lorawan_last_downlink {
 
 /** Process-wide state owned by the LoRaWAN AT command package. */
 struct rzi_at_lorawan_context {
-	/** True while the public LoRaWAN service is active. */
-	bool service_active;
-	/** Defers the first join until backend readiness. */
-	atomic_t join_pending;
-	/** Device class selected by AT+CLASS. */
-	enum rzi_lorawan_class device_class;
 	/** Last confirmed-uplink result exposed by AT+CFS. */
 	atomic_t confirmation_status;
 	/** Confirmation mode captured for the outstanding uplink. */
@@ -86,8 +80,14 @@ int rzi_at_lorawan_parse_long(const char *argument, long *value);
 /** Parse a 0/1 boolean command argument. */
 int rzi_at_lorawan_parse_bool(const char *argument, bool *value);
 
-/** Apply AT+CLASS after the LoRaWAN service becomes active. */
-int rzi_at_lorawan_apply_class(void);
+/** Read the preselected class before activation or the current class once joined. */
+int rzi_at_lorawan_get_class(enum rzi_lorawan_class *device_class);
+
+/** Save a class for the next join or apply it immediately if already joined. */
+int rzi_at_lorawan_set_class(enum rzi_lorawan_class device_class);
+
+/** Set the region while no AT startup or LoRaWAN session is active. */
+int rzi_at_lorawan_set_region(enum rzi_lorawan_region region);
 
 /** Map one RUI3 AT+BAND number to an RZI region. */
 int rzi_at_lorawan_band_to_region(int band, enum rzi_lorawan_region *region);

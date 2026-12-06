@@ -144,37 +144,39 @@ AT+APPKEY=00112233445566778899AABBCCDDEEFF
 - `AT+CLASS` is compatible with limits. `A` is accepted. `B` and `C` are
   accepted when the selected backend advertises `RZI_LORAWAN_CAP_CLASS_B` or
   `RZI_LORAWAN_CAP_CLASS_C`; otherwise the write returns `AT_ERROR`
-  (`-RZI_ERR_NOT_SUPPORTED`).
+  (`-RZI_ERR_NOT_SUPPORTED`). Before or during activation, the write saves
+  the selection in RAM and returns `OK`. `AT+CLASS=?` reports that selection
+  until activation succeeds. On join, RZI applies the last selection before
+  emitting `+EVT:JOINED`. While joined, writes apply immediately and reads
+  report the modem's current class. Selecting Class B does not mean that
+  beacon acquisition is complete.
 
 ### Join
 
-`AT+JOIN`, `AT+JOIN=?`, and
-`AT+JOIN=<start>:<auto_join>:<interval>:<attempts>` follow the RUI3 asynchronous
-model.
+`AT+JOIN` and `AT+JOIN=1` start activation. The RUI3 form
+`AT+JOIN=<start>:<auto_join>:<interval>:<attempts>` also accepts optional
+trailing fields. Only `start` affects the operation. On USP, a value of
+`0` cancels pending activation or leaves an active session. The optional
+[Zephyr backend](../api/zephyr-backend.md) can cancel scheduled retries.
+While its join work runs, `AT+JOIN=0` returns `AT_BUSY_ERROR` and the
+activation sequence continues.
 
-- `start`: `1` starts joining; `0` stops joining, cancels scheduled retries,
-  and aborts an attempt still waiting for Join-Accept.
-- `auto_join`: `1` starts joining after the next boot; `0` disables it.
-- `interval`: 7 through 255 seconds between retries; default is 8.
-- `attempts`: 0 through 255 retries after the first attempt; default `0` means
-  one attempt in total.
+`auto_join` (0 or 1), `interval` (7 through 255), and `attempts` (0 through
+255) are validated for RUI3 syntax compatibility. These values are ignored
+and are not stored. `AT+JOIN=?` returns the fixed compatibility response
+`AT+JOIN=1:0:8:0`. Use `AT+NJS=?` to check whether activation has
+completed. It returns 0 while the AT join callback is still applying the
+selected class.
 
-Trailing parameters are optional. Omitted parameters retain their current
-values. `AT+JOIN=?` reports the effective settings. A second start while a join
-sequence is active returns `AT_BUSY_ERROR`.
-
-The command returns `OK` when the sequence starts. Completion is reported with:
-
-```text
-+EVT:JOINED
-+EVT:JOIN_FAILED_RX_TIMEOUT
-```
-
-The failure event is emitted after all configured retries have failed. On the
-USP backend the stack spaces retries with the LoRaWAN regional join duty cycle
-and `interval` is stored but not used.
-Auto-join settings survive reboot when `CONFIG_RZI_STORAGE=y` and a settings backend
-is configured; `CONFIG_RZI_AT_NVM` also enables the storage service.
+A successful command returns `OK`. `+EVT:JOINED` signals successful
+activation or an already joined session. `+EVT:JOIN_FAILED_RX_TIMEOUT`
+reports an individual failed attempt using the RUI3 event name. It can
+repeat before `+EVT:JOINED`. On USP, LBM schedules further attempts using
+its regional backoff. The same AT event is also emitted if startup or
+submission of a deferred join request fails. If applying the selected class
+fails after a successful join, RZI emits `+EVT:JOINED` followed by the
+RZI-specific `+EVT:CLASS_SET_FAILED`. The session remains joined.
+A second start while a join is in progress returns `AT_BUSY_ERROR`.
 
 ### Uplink, confirmation, and downlink
 
@@ -310,7 +312,7 @@ the selected backend does not support return `AT_ERROR`.
 
 With `CONFIG_RZI_STORAGE=y`, the public LoRaWAN service stores credentials,
 activation, band, confirmed uplink mode, retry policy, configured NetID,
-channel masks and auto-join settings through Zephyr settings. AT and C APIs
+and channel masks through Zephyr settings. AT and C APIs
 share this storage and restore path. `CONFIG_RZI_AT_NVM` additionally persists
 AT-owned system settings and enables RZI_STORAGE. The application must select
 and configure a settings backend, normally NVS. `ATR` deletes these values

@@ -25,15 +25,20 @@ the public header. The rest is absorbed by the backend.
 | RZI contract | Zephyr API | Adapter |
 | --- | --- | --- |
 | `join()` / `send()` return immediately; completion is an event | Both calls block until finished | Dedicated work queue |
-| `READY` / `JOINED` / `JOIN_FAILED` / `TX_DONE` / `DOWNLINK` | No peer events; success is the return value | Publish events after the worker finishes |
+| `JOINED` / `JOINFAIL` / `TXDONE` / `DOWNDATA` | Synchronous setup, join and send results; downlink callback | Publish the setup result, each join attempt, each uplink result, and each received downlink |
 | `start_clock_sync` / image read-write / reboot | `lorawan_clock_sync_run()`, slot1 flash, `sys_reboot()` | FUOTA ops table |
 | Runtime `rzi_lorawan_init()` | `lorawan_set_region()`, also trimmed by Kconfig | `init()` fails if the mapping fails |
 
 ## Friction exposed by the second backend
 
-1. **No `leave()`**.
-   Zephyr cannot end a session. The backend returns `-RZI_ERR_NOT_SUPPORTED` and the
-   service stays JOINED.
+1. **Cancel pending retries**.
+   The adapter can cancel scheduled join work. While join work is running,
+   `rzi_lorawan_cancel_join()` and `rzi_lorawan_leave()` return
+   `-RZI_ERR_BUSY`. The current sequence continues, and a successful
+   attempt publishes `JOINED`. After a failed attempt, cancellation can be
+   retried while the next attempt is scheduled. Once joined,
+   `rzi_lorawan_leave()` returns `-RZI_ERR_NOT_SUPPORTED` because the
+   Zephyr API has no session-reset operation.
 2. **No `is_joined()`**.
    The adapter only records joins it started. An NVM-restored session does
    not automatically become joined.
@@ -62,16 +67,16 @@ the public header. The rest is absorbed by the backend.
    RZI GRP1–4 all map to `LORAWAN_REGION_AS923`.
 8. **Class B is unsupported**.
    `set_class(B)` returns `-RZI_ERR_NOT_SUPPORTED`.
-9. **JOIN_FAILED now carries a negative `RZI_ERR_*`**.
-   Zephyr `lorawan_join()` returns a concrete error. The service no longer
-   always reports `-RZI_ERR_TIMEOUT`.
+9. **`JOINFAIL` carries a mapped `RZI_ERR_*`**.
+   The adapter converts the return value from `lorawan_join()` and reports
+   the failed attempt. It schedules another attempt after eight seconds
+   unless cancellation stopped the sequence.
 
 ## Usage
 
 Build commands, overlay replacement, and `.config` checks are in
 [lorawan-backends.md](backends.md). The adapter accepts ABP and
-advertises Class C. Class B is not advertised. `leave()` still returns
-`-RZI_ERR_NOT_SUPPORTED`.
+advertises Class C. Class B is unsupported.
 
 ```text
 CONFIG_RZI_LORAWAN=y

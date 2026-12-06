@@ -66,11 +66,9 @@ int __wrap_rzi_storage_write_record(const char *ns, const char *key, uint16_t ve
 
 static int fake_init(enum rzi_lorawan_region region, bool bypass, rzi_lorawan_event_sink_t sink)
 {
-	const struct rzi_lorawan_backend_event event = {.type = RZI_LORAWAN_BACKEND_READY};
-
 	ARG_UNUSED(region);
 	ARG_UNUSED(bypass);
-	sink(&event);
+	ARG_UNUSED(sink);
 	return 0;
 }
 

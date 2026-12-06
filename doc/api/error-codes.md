@@ -56,9 +56,11 @@ device is missing. An adapter or service that is not active returns
 `RZI_ERR_NOT_READY`.
 
 Each public function documents the subset it actually returns. Asynchronous
-events use the same catalog: `JOIN_FAILED`, `ERROR`, and `LORAWAN_MAC_TIME` carry
-`0` or a negative `RZI_ERR_*` in `rzi_lorawan_event.error`; `TXDONE` stores
-that value in `rzi_lorawan_tx_result.error`.
+events use the same catalog. `ERROR` carries a negative `RZI_ERR_*`.
+For `JOINFAIL`, zero in `rzi_lorawan_event.error` means the
+failure reason was unavailable. For `LORAWAN_MAC_TIME` and `TXDONE`,
+zero means success and a negative value carries the corresponding error.
+`TXDONE` stores that code in `rzi_lorawan_tx_result.error`.
 
 ## Backend mapping
 

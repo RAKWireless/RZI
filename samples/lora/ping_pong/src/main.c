@@ -9,7 +9,6 @@
 
 LOG_MODULE_REGISTER(rzi_ping_pong, LOG_LEVEL_INF);
 
-#define READY_TIMEOUT       K_SECONDS(10)
 #define TX_TIMEOUT_MS       2000
 #define IDLE_LOG_MS         30000
 #define POLL_INTERVAL_MS    5
@@ -21,7 +20,6 @@ LOG_MODULE_REGISTER(rzi_ping_pong, LOG_LEVEL_INF);
 #define FRAME_SIZE          (HEADER_SIZE + 2)
 #define FRAME_COUNTER_INDEX (HEADER_SIZE + 1)
 
-static K_SEM_DEFINE(stack_ready, 0, 1);
 static K_SEM_DEFINE(tx_done, 0, 1);
 static K_SEM_DEFINE(rx_done, 0, 1);
 
@@ -30,20 +28,6 @@ static uint8_t rx_frame[RZI_LORA_MAX_PAYLOAD];
 static size_t rx_size;
 static int16_t rx_rssi_dbm;
 static int8_t rx_snr_quarter_db;
-
-static void on_event(const struct rzi_lorawan_event *event, void *user_data)
-{
-	ARG_UNUSED(user_data);
-	if (event->type == RZI_LORAWAN_EVENT_READY ||
-	    (event->type == RZI_LORAWAN_EVENT_STATE_CHANGED &&
-	     event->state == RZI_LORAWAN_STATE_READY)) {
-		k_sem_give(&stack_ready);
-	}
-}
-
-static const struct rzi_lorawan_callbacks lorawan_callbacks = {
-	.on_event = on_event,
-};
 
 static void on_tx_done(int error, void *user_data)
 {
@@ -107,20 +91,10 @@ static int configure_radio(void)
  */
 static int start_radio(void)
 {
-	int rc = rzi_lorawan_register_callbacks(&lorawan_callbacks);
-
-	if (rc != 0) {
-		LOG_ERR("Callback registration failed: %s", rzi_err_str(rc));
-		return rc;
-	}
-	rc = rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868);
+	int rc = rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868);
 	if (rc != 0) {
 		LOG_ERR("LoRaWAN init failed: %s", rzi_err_str(rc));
 		return rc;
-	}
-	if (k_sem_take(&stack_ready, READY_TIMEOUT) != 0) {
-		LOG_ERR("LoRaWAN ready timed out");
-		return -RZI_ERR_TIMEOUT;
 	}
 	rc = rzi_lora_register_callbacks(&lora_callbacks);
 	if (rc != 0) {

@@ -25,12 +25,12 @@ int rzi_lorawan_usp_require_joined(void);
 void rzi_lorawan_usp_publish(const struct rzi_lorawan_backend_event *event);
 void rzi_lorawan_usp_handle_mac_result(const smtc_modem_event_t *source);
 bool rzi_lorawan_usp_tx_pending(void);
-void rzi_lorawan_usp_set_tx_pending(void);
-bool rzi_lorawan_usp_set_class_b_state(enum rzi_lorawan_class_b_state state);
-void rzi_lorawan_usp_publish_class_b(enum rzi_lorawan_class_b_state state);
+/* Called under the USP lock after LBM accepts an uplink. */
+void rzi_lorawan_usp_uplink_accepted(void);
 enum rzi_lorawan_class_b_state rzi_lorawan_usp_class_b_state(void);
 
 int usp_get_class(enum rzi_lorawan_class *device_class);
+int usp_set_class(enum rzi_lorawan_class device_class);
 int usp_is_busy(bool *busy);
 
 extern const struct rzi_lorawan_network_ops usp_network_ops;

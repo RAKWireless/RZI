@@ -14,7 +14,6 @@
 #include "backend/lorawan_backend.h"
 
 K_SEM_DEFINE(fuota_sem, 0, 8);
-K_SEM_DEFINE(ready_sem, 0, 1);
 
 struct fuota_stats {
 	atomic_t state;
@@ -29,15 +28,10 @@ static uint8_t fake_image[] = {0x11, 0x22, 0x33, 0x44};
 static int fake_init(enum rzi_lorawan_region region, bool join_backoff_bypass,
 		     rzi_lorawan_event_sink_t event_sink)
 {
-	const struct rzi_lorawan_backend_event event = {
-		.type = RZI_LORAWAN_BACKEND_READY,
-	};
-
 	ARG_UNUSED(region);
 	ARG_UNUSED(join_backoff_bypass);
 	session_joined = false;
 	fake_sink = event_sink;
-	fake_sink(&event);
 	return 0;
 }
 
@@ -161,14 +155,6 @@ static void on_complete(int status, void *user_data)
 	k_sem_give(&fuota_sem);
 }
 
-static void on_lorawan_event(const struct rzi_lorawan_event *event, void *user_data)
-{
-	ARG_UNUSED(user_data);
-	if (event->type == RZI_LORAWAN_EVENT_READY) {
-		k_sem_give(&ready_sem);
-	}
-}
-
 static void wait_for(unsigned int count)
 {
 	for (unsigned int i = 0; i < count; ++i) {
@@ -185,9 +171,6 @@ ZTEST(rzi_lorawan_fuota, test_session_and_image_access)
 		.user_data = &stats,
 	};
 	struct rzi_fuota_status status = {0};
-	const struct rzi_lorawan_callbacks lorawan_callbacks = {
-		.on_event = on_lorawan_event,
-	};
 	uint8_t image[sizeof(fake_image)] = {0};
 	const struct rzi_lorawan_backend_event started = {
 		.type = RZI_LORAWAN_BACKEND_FUOTA,
@@ -201,11 +184,9 @@ ZTEST(rzi_lorawan_fuota, test_session_and_image_access)
 	};
 
 	zassert_ok(rzi_fuota_register_callbacks(&fuota_callbacks));
-	zassert_ok(rzi_lorawan_register_callbacks(&lorawan_callbacks));
 	zassert_ok(rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868));
-	zassert_ok(k_sem_take(&ready_sem, K_SECONDS(1)));
 	zassert_true((rzi_lorawan_get_capabilities() & RZI_LORAWAN_CAP_FUOTA) != 0U);
-	zassert_ok(rzi_lorawan_join(1, 0, RZI_LORAWAN_JOIN_INTERVAL_DEFAULT, 0));
+	zassert_ok(rzi_lorawan_join());
 	wait_for(1);
 	zassert_equal(atomic_get(&clock_sync_calls), 1);
 	zassert_equal(atomic_get(&stats.state), RZI_FUOTA_STATE_READY);
@@ -233,7 +214,6 @@ ZTEST(rzi_lorawan_fuota, test_session_and_image_access)
 	zassert_false(status.image_ready);
 
 	zassert_ok(rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868));
-	zassert_ok(k_sem_take(&ready_sem, K_SECONDS(1)));
 	zassert_ok(rzi_lorawan_deinit());
 }
 

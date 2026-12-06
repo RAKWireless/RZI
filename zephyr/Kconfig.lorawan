@@ -66,6 +66,11 @@ config RZI_LORAWAN_EVENT_QUEUE_SIZE
 	range 4 64
 	default 8
 
+config RZI_LORAWAN_INIT_TIMEOUT_MS
+	int "Maximum time rzi_lorawan_init() waits for backend readiness (ms)"
+	range 100 120000
+	default 10000
+
 config RZI_LORAWAN_MAX_CALLBACKS
 	int "Maximum LoRaWAN callback subscribers"
 	range 1 16

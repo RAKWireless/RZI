@@ -25,8 +25,6 @@ enum value_kind {
 	ACTIVATION,
 	NET_ID,
 	CHANNEL_MASK,
-	INTERVAL,
-	JOIN_POLICY
 };
 
 struct setting {
@@ -56,9 +54,10 @@ static struct setting settings[] = {
 	ENTRY("cfm", 1, BOOLEAN, 0),
 	ENTRY("rety", 1, RETRIES, 0),
 	ENTRY("netid", 4, NET_ID, 0),
-	ENTRY("join_policy", RZI_JOIN_POLICY_SIZE, JOIN_POLICY, 0),
-	ENTRY("autojoin", 1, BOOLEAN, 0),
-	ENTRY("join_interval", 1, INTERVAL, RZI_LORAWAN_JOIN_INTERVAL_DEFAULT),
+	/* Retired join policy keys are listed for factory reset. */
+	ENTRY("join_policy", 3, BYTES, 0),
+	ENTRY("autojoin", 1, BYTES, 0),
+	ENTRY("join_interval", 1, BYTES, 0),
 	ENTRY("join_attempts", 1, BYTES, 0),
 	ENTRY("band", 1, BYTES, 0),
 };
@@ -86,8 +85,6 @@ static bool valid_value(const struct setting *setting, const uint8_t *value)
 		return value[0] <= 7U;
 	case REGION:
 		return value[0] <= RZI_LORAWAN_REGION_RU_864;
-	case INTERVAL:
-		return value[0] >= RZI_LORAWAN_JOIN_INTERVAL_MIN;
 	case NET_ID: {
 		uint32_t net_id;
 
@@ -106,9 +103,6 @@ static bool valid_value(const struct setting *setting, const uint8_t *value)
 		/* Zero explicitly represents the unrestricted/default channel plan. */
 		return true;
 	}
-	case JOIN_POLICY:
-		return value[RZI_JOIN_POLICY_AUTO] <= 1U &&
-		       value[RZI_JOIN_POLICY_INTERVAL] >= RZI_LORAWAN_JOIN_INTERVAL_MIN;
 	case BYTES:
 		return true;
 	}
@@ -119,18 +113,11 @@ static void default_value(const struct setting *setting, uint8_t *value)
 {
 	memset(value, 0, setting->size);
 	value[0] = setting->default_first;
-	if (setting->kind == JOIN_POLICY) {
-		value[RZI_JOIN_POLICY_INTERVAL] = RZI_LORAWAN_JOIN_INTERVAL_DEFAULT;
-	}
 }
 
 static int save_value(const struct setting *setting, const void *value)
 {
 #if defined(CONFIG_RZI_STORAGE)
-	if (setting->kind == JOIN_POLICY) {
-		return rzi_storage_write_record("lorawan", setting->key, RZI_JOIN_POLICY_VERSION,
-						value, setting->size);
-	}
 	return rzi_storage_write("lorawan", setting->key, value, setting->size);
 #else
 	ARG_UNUSED(setting);
@@ -190,55 +177,22 @@ static int load_value(const struct setting *setting, uint8_t *value, bool *found
 {
 	int rc;
 
-	if (setting->kind == JOIN_POLICY) {
-		uint16_t version;
-		size_t size;
-
-		rc = rzi_storage_read_record("lorawan", setting->key, &version, value,
-					     setting->size, &size);
-		if (rc == 0) {
-			if (version != RZI_JOIN_POLICY_VERSION) {
-				return -RZI_ERR_NOT_SUPPORTED;
-			}
-			if (size != setting->size || !valid_value(setting, value)) {
-				return -RZI_ERR_BAD_MESSAGE;
-			}
-			*found = true;
-			return 0;
-		}
-		if (rc != -RZI_ERR_NOT_FOUND) {
-			return rc;
-		}
-		static const char *const keys[] = {"autojoin", "join_interval", "join_attempts"};
-
-		*found = false;
-		for (size_t i = 0; i < ARRAY_SIZE(keys); ++i) {
-			bool present;
-
-			rc = read_legacy(find_setting(keys[i]), &value[i], &present);
-			if (rc != 0) {
-				return rc;
-			}
-			*found = *found || present;
-		}
-	} else {
-		rc = rzi_storage_read("lorawan", setting->key, value, setting->size);
-		if (rc == 0) {
-			*found = true;
-			return valid_value(setting, value) ? 0 : -RZI_ERR_BAD_MESSAGE;
-		}
-		if (rc != -RZI_ERR_NOT_FOUND) {
-			return rc;
-		}
-		rc = read_legacy(setting, value, found);
+	rc = rzi_storage_read("lorawan", setting->key, value, setting->size);
+	if (rc == 0) {
+		*found = true;
+		return valid_value(setting, value) ? 0 : -RZI_ERR_BAD_MESSAGE;
+	}
+	if (rc != -RZI_ERR_NOT_FOUND) {
+		return rc;
+	}
+	rc = read_legacy(setting, value, found);
+	if (rc != 0) {
+		return rc;
+	}
+	if (!*found && setting->kind == REGION) {
+		rc = migrate_region(value, found);
 		if (rc != 0) {
 			return rc;
-		}
-		if (!*found && setting->kind == REGION) {
-			rc = migrate_region(value, found);
-			if (rc != 0) {
-				return rc;
-			}
 		}
 	}
 	return *found ? save_value(setting, value) : 0;

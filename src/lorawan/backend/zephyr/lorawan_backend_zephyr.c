@@ -31,6 +31,7 @@
 #endif
 #endif
 
+#include "../../lorawan_priv.h"
 #include "../lorawan_backend.h"
 #include "lorawan_backend_zephyr_priv.h"
 
@@ -46,6 +47,7 @@ LOG_MODULE_REGISTER(rzi_lw_zephyr, CONFIG_LORAWAN_LOG_LEVEL);
 #endif
 
 #define WORKER_STACK_SIZE CONFIG_RZI_LORAWAN_BACKEND_ZEPHYR_WORKER_STACK_SIZE
+#define JOIN_RETRY_DELAY  K_SECONDS(8)
 #define WORKER_PRIORITY   CONFIG_RZI_LORAWAN_BACKEND_ZEPHYR_WORKER_PRIORITY
 #define CLOCK_POLL_PERIOD K_SECONDS(5)
 #define CLOCK_POLL_TRIES  24U
@@ -77,6 +79,9 @@ static rzi_lorawan_event_sink_t event_sink;
 static struct rzi_lorawan_join_config join_settings;
 static uint8_t tx_port;
 static uint8_t tx_size;
+#ifndef CONFIG_LORAWAN_EMUL
+static uint8_t tx_mac_requests;
+#endif
 static enum rzi_lorawan_message_type tx_type;
 static uint8_t tx_data[RZI_LORAWAN_MAX_PAYLOAD];
 
@@ -166,7 +171,7 @@ static void on_downlink(uint8_t port, uint8_t flags, int16_t rssi, int8_t snr, u
 			const uint8_t *data)
 {
 	struct rzi_lorawan_backend_event event = {
-		.type = RZI_LORAWAN_BACKEND_DOWNLINK,
+		.type = RZI_LORAWAN_BACKEND_DOWNDATA,
 		.downlink.port = port,
 		.downlink.rssi_dbm = rssi,
 		.downlink.snr_quarter_db = snr_to_quarter_db(snr),
@@ -188,8 +193,8 @@ static void on_downlink(uint8_t port, uint8_t flags, int16_t rssi, int8_t snr, u
 
 	if ((flags & LORAWAN_TIME_UPDATED) != 0U) {
 		struct rzi_lorawan_backend_event time_event = {
-			.type = RZI_LORAWAN_BACKEND_DEVICE_TIME,
-			.error = 0,
+			.type = RZI_LORAWAN_BACKEND_LORAWAN_MAC_TIME,
+			.mac_request_status = RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED,
 		};
 
 		publish(&time_event);
@@ -199,7 +204,7 @@ static void on_downlink(uint8_t port, uint8_t flags, int16_t rssi, int8_t snr, u
 	if ((flags & LORAWAN_TIME_UPDATED) != 0U) {
 		struct rzi_lorawan_backend_event fuota = {
 			.type = RZI_LORAWAN_BACKEND_FUOTA,
-			.fuota.kind = RZI_LORAWAN_BACKEND_FUOTA_CLOCK_SYNCED,
+			.fuota.kind = RZI_LORAWAN_BACKEND_FUOTA_MAC_TIME_SYNCED,
 			.fuota.successful = true,
 		};
 
@@ -213,6 +218,7 @@ static void on_link_check(uint8_t demod_margin, uint8_t nb_gateways)
 {
 	struct rzi_lorawan_backend_event event = {
 		.type = RZI_LORAWAN_BACKEND_LINK_CHECK,
+		.link_check.status = RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED,
 		.link_check.demod_margin = demod_margin,
 		.link_check.gateway_count = nb_gateways,
 	};
@@ -269,7 +275,6 @@ static void join_work_handler(struct k_work *work)
 {
 	struct lorawan_join_config config;
 	struct rzi_lorawan_backend_event event = {0};
-	bool stopped;
 	int rc;
 
 	ARG_UNUSED(work);
@@ -286,23 +291,18 @@ static void join_work_handler(struct k_work *work)
 
 	/* Match the USP contract: keep retrying until joined or leave(). */
 	k_mutex_lock(&lock, K_FOREVER);
-	stopped = join_stop;
 	joined = rc == 0;
-	if (rc == 0 || stopped) {
+	if (rc == 0) {
 		join_pending = false;
 	} else {
-		k_work_schedule_for_queue(&worker_q, &join_work,
-					  K_SECONDS(join_settings.retry_interval_s));
+		k_work_schedule_for_queue(&worker_q, &join_work, JOIN_RETRY_DELAY);
 	}
 	k_mutex_unlock(&lock);
 
-	if (stopped && rc != 0) {
-		return;
-	}
 	if (rc == 0) {
 		event.type = RZI_LORAWAN_BACKEND_JOINED;
 	} else {
-		event.type = RZI_LORAWAN_BACKEND_JOIN_FAILED;
+		event.type = RZI_LORAWAN_BACKEND_JOINFAIL;
 		event.error = rzi_lorawan_zephyr_err(rc);
 	}
 	publish(&event);
@@ -311,11 +311,14 @@ static void join_work_handler(struct k_work *work)
 static void send_work_handler(struct k_work *work)
 {
 	struct rzi_lorawan_backend_event event = {
-		.type = RZI_LORAWAN_BACKEND_TX_DONE,
+		.type = RZI_LORAWAN_BACKEND_TXDONE,
 	};
 	uint8_t port;
 	uint8_t size;
 	enum rzi_lorawan_message_type type;
+#ifndef CONFIG_LORAWAN_EMUL
+	uint8_t mac_requests;
+#endif
 	uint8_t payload[RZI_LORAWAN_MAX_PAYLOAD];
 	int rc;
 
@@ -324,11 +327,22 @@ static void send_work_handler(struct k_work *work)
 	port = tx_port;
 	size = tx_size;
 	type = tx_type;
+#ifndef CONFIG_LORAWAN_EMUL
+	mac_requests = tx_mac_requests;
+#endif
 	if (size > 0U) {
 		memcpy(payload, tx_data, size);
 	}
 	k_mutex_unlock(&lock);
 
+#ifndef CONFIG_LORAWAN_EMUL
+	if ((mac_requests & RZI_LORAWAN_UPLINK_LINK_CHECK) != 0U) {
+		(void)lorawan_request_link_check(false);
+	}
+	if ((mac_requests & RZI_LORAWAN_UPLINK_DEVICE_TIME) != 0U) {
+		(void)lorawan_request_device_time(false);
+	}
+#endif
 	rc = lorawan_send(port, payload, size,
 			  type == RZI_LORAWAN_MSG_CONFIRMED ? LORAWAN_MSG_CONFIRMED
 							    : LORAWAN_MSG_UNCONFIRMED);
@@ -492,9 +506,6 @@ static int zephyr_init(enum rzi_lorawan_region selected_region, bool join_backof
 {
 	enum lorawan_region selected;
 	int rc;
-	const struct rzi_lorawan_backend_event ready = {
-		.type = RZI_LORAWAN_BACKEND_READY,
-	};
 
 	if (map_region(selected_region, &selected) != 0 || sink == NULL) {
 		return -RZI_ERR_INVALID;
@@ -540,7 +551,6 @@ static int zephyr_init(enum rzi_lorawan_region selected_region, bool join_backof
 	active = true;
 	joined = false;
 	k_mutex_unlock(&lock);
-	publish(&ready);
 	return 0;
 }
 
@@ -588,8 +598,11 @@ static int zephyr_leave(void)
 	int rc = 0;
 
 	k_mutex_lock(&lock, K_FOREVER);
-	if (join_pending) {
-		/* A running lorawan_join() cannot be aborted; its result is dropped. */
+	if (join_pending && (k_work_delayable_busy_get(&join_work) & K_WORK_RUNNING) != 0) {
+		/* Zephyr cannot abort a synchronous join that has started. */
+		rc = -RZI_ERR_BUSY;
+	} else if (join_pending) {
+		/* If work starts during cancellation, it must check join_stop under lock. */
 		join_stop = true;
 		if (k_work_cancel_delayable(&join_work) == 0) {
 			join_pending = false;
@@ -618,6 +631,9 @@ static int zephyr_send(uint8_t port, const uint8_t *data, size_t size,
 		tx_port = port;
 		tx_size = (uint8_t)size;
 		tx_type = type;
+#ifndef CONFIG_LORAWAN_EMUL
+		tx_mac_requests = rzi_lorawan_get_uplink_mac_requests();
+#endif
 		if (size > 0U) {
 			memcpy(tx_data, data, size);
 		}

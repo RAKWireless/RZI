@@ -21,11 +21,9 @@ LOG_MODULE_REGISTER(rzi_fuota_sample, LOG_LEVEL_INF);
 #define RETRY_DELAY     K_SECONDS(RETRY_DELAY_S)
 #define UPLINK_INTERVAL K_SECONDS(5)
 
-static K_SEM_DEFINE(stack_ready, 0, 1);
 static K_SEM_DEFINE(join_done, 0, 1);
-static volatile bool joined;
 
-static const char *tx_status_str(enum rzi_lorawan_tx_status status)
+static const char *tx_status_str(enum rzi_lorawan_event_txdone_status status)
 {
 	switch (status) {
 	case RZI_LORAWAN_EVENT_TXDONE_SENT:
@@ -72,21 +70,15 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 {
 	ARG_UNUSED(user_data);
 	switch (event->type) {
-	case RZI_LORAWAN_EVENT_READY:
-		k_sem_give(&stack_ready);
-		break;
-	case RZI_LORAWAN_EVENT_STATE_CHANGED:
-		if (event->state == RZI_LORAWAN_STATE_READY) {
-			k_sem_give(&stack_ready);
-		}
-		break;
 	case RZI_LORAWAN_EVENT_JOINED:
-		joined = true;
 		k_sem_give(&join_done);
 		break;
-	case RZI_LORAWAN_EVENT_JOIN_FAILED:
-		joined = false;
-		k_sem_give(&join_done);
+	case RZI_LORAWAN_EVENT_JOINFAIL:
+		if (event->error == 0) {
+			LOG_WRN("Join attempt failed");
+		} else {
+			LOG_WRN("Join attempt failed: %s", rzi_err_str(event->error));
+		}
 		break;
 	case RZI_LORAWAN_EVENT_TXDONE:
 		log_uplink_done(&event->tx);
@@ -140,19 +132,14 @@ static int request_join(void)
 {
 	int rc;
 
-	joined = false;
 	k_sem_reset(&join_done);
-	rc = rzi_lorawan_join(1, 0, RZI_LORAWAN_JOIN_INTERVAL_DEFAULT, 0);
+	rc = rzi_lorawan_join();
 	if (rc != 0) {
 		LOG_WRN("Join rejected: %s", rzi_err_str(rc));
 		return rc;
 	}
 	LOG_INF("Joining");
 	k_sem_take(&join_done, K_FOREVER);
-	if (!joined) {
-		LOG_WRN("Join failed, retrying in %d s", RETRY_DELAY_S);
-		return -RZI_ERR_NOT_READY;
-	}
 	return 0;
 }
 
@@ -206,8 +193,6 @@ int main(void)
 		LOG_ERR("LoRaWAN init failed: %s", rzi_err_str(rc));
 		return rc;
 	}
-
-	k_sem_take(&stack_ready, K_FOREVER);
 
 	while (request_join() != 0) {
 		ignore_result(rzi_lorawan_leave());

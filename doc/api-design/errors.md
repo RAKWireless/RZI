@@ -15,7 +15,7 @@ Problems discovered during calls return directly. Later results use defined serv
 | Source | Synchronous return | Asynchronous event |
 | --- | --- | --- |
 | RZI | Argument/state/resource errors. | Services with events report runtime failures, e.g. ERROR/OVERFLOW. |
-| USP | rzi_usp_result converts modem codes. | Backend converts modem events to JOIN_FAILED/TXDONE etc. |
+| USP | rzi_usp_result converts modem codes. | Backend converts modem events to JOINFAIL/TXDONE etc. |
 | Zephyr | Backend/foundation maps negative errno. | Workers/drivers publish public results such as TXDONE/NOT_SENT. |
 
 Storage uses returns rather than invented events. Applications handle RZI codes/events, not vendor codes/errno. Each declaration defines its error set.
@@ -84,7 +84,11 @@ The [Zephyr adapter](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/ba
 
 ## 5.4 Handle returns and events
 
-Check the call result first. Handle negative codes per contract. After asynchronous acceptance, wait for completion. Inspect JOIN_FAILED, TXDONE/NOT_SENT, or ERROR fields. Loss/timeouts mean unknown outcomes, not confirmed failure.
+Check the call result first. Handle negative codes per contract. After
+asynchronous acceptance, use `JOINED` for activation and `TXDONE` for an
+uplink result. `JOINFAIL` reports one failed attempt while the
+backend owns retries. Inspect the event fields for details. Lost events or
+a local timeout leave the result unknown.
 
 BUSY rejects this send; zero followed by TXDONE/NOT_SENT reports failure after acceptance. See [troubleshooting](troubleshooting.md#exception-reference).
 
