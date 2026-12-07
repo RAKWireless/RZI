@@ -135,8 +135,11 @@ processes newly queued work immediately instead of waiting for its next
 timeout.
 
 `modem_event_callback()` and the handler installed with
-`rzi_usp_set_event_handler()` run in the USP thread with the lock held. They
-must not block on anything that waits for the USP thread.
+`rzi_usp_set_event_handler()` normally run in the USP thread with the lock
+held. If LBM reported RESET before a handler was installed, registration
+delivers the saved event synchronously on the registering thread under the
+same lock. Neither path may wait for the USP thread. Public RZI callbacks
+run later on the dispatcher.
 
 ## Relation to the usp_zephyr samples
 

@@ -15,7 +15,7 @@
 #include "lorawan_backend_zephyr_priv.h"
 
 static enum rzi_lorawan_class device_class = RZI_LORAWAN_CLASS_A;
-static bool adr_enabled = true;
+static bool adr_enabled;
 static enum rzi_lorawan_data_rate data_rate = RZI_LORAWAN_DR_0;
 int zephyr_get_class(enum rzi_lorawan_class *value)
 {
@@ -73,9 +73,16 @@ static int zephyr_set_data_rate(enum rzi_lorawan_data_rate value)
 	if (rc != 0) {
 		return rc;
 	}
+	/* LoRaMac-node only accepts a fixed rate with ADR disabled. */
+	if (adr_enabled) {
+		lorawan_enable_adr(false);
+	}
 	rc = lorawan_set_datarate((enum lorawan_datarate)value);
 	if (rc == 0) {
 		data_rate = value;
+		adr_enabled = false;
+	} else if (adr_enabled) {
+		lorawan_enable_adr(true);
 	}
 	rzi_lorawan_zephyr_unlock();
 	return rzi_lorawan_zephyr_err(rc);
@@ -98,7 +105,7 @@ static uint16_t uplink_data_rate_mask(enum rzi_lorawan_region region)
 	}
 }
 
-static int zephyr_get_enabled_data_rates(uint16_t *mask)
+int zephyr_region_rates(uint16_t *mask)
 {
 	int rc = rzi_lorawan_zephyr_lock_active();
 
@@ -129,7 +136,7 @@ const struct rzi_lorawan_network_ops zephyr_network_ops = {
 	.set_adr = zephyr_set_adr,
 	.get_data_rate = zephyr_get_data_rate,
 	.set_data_rate = zephyr_set_data_rate,
-	.get_enabled_data_rates = zephyr_get_enabled_data_rates,
+	.get_enabled_data_rates = zephyr_region_rates,
 	.query_tx_possible = zephyr_query_tx_possible,
 };
 

@@ -92,7 +92,6 @@ AT namespace `rzi/<key>`.
 | `nwkskey` | 16-byte ABP network session key |
 | `appskey` | 16-byte ABP application session key |
 | `njm` | `0` ABP, `1` OTAA |
-| `join_policy` | Versioned record of auto-join, interval and attempts |
 
 `devaddr`, `nwkskey`, and `appskey` are the ABP values used by the next
 ABP join. After an OTAA join, the matching getters read the stack instead
@@ -111,15 +110,14 @@ legacy migration, cache state, and the factory-reset manifest.
 | `rety` | One-byte retry policy, 0–7 |
 | `netid` | Four-byte configured NetID fallback, host byte order |
 | `chmask` | Channel-mask words; explicit zero means no restriction |
-| `join_policy` | Versioned record, v1 payload `[auto_join, interval, attempts]` |
 
-The old individual `autojoin`, `join_interval`, `join_attempts` keys are read
-only for migration when `join_policy` is absent. Old keys remain until factory
-reset, but never override new records. All three policy fields are saved in one
-value. Unknown versions and corrupted records return errors without replacing
-the stored data. Setters publish RAM changes only after a successful save.
-Getters load once and use RAM thereafter. Applications must not bypass these
-APIs to modify `lorawan` or `rzi` keys through the generic storage interface.
+The old `join_policy`, `autojoin`, `join_interval`, and `join_attempts` keys
+are used only by the factory-reset deletion list. The backend controls
+join retries. AT accepts the legacy policy fields for syntax compatibility
+and ignores their values.
+
+Setters publish RAM changes only after a successful save. Getters load once
+and use RAM thereafter. Use the LoRaWAN APIs for service-owned keys.
 
 ## Versioned customer records
 

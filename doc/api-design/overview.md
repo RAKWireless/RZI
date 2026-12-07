@@ -65,7 +65,7 @@ Dependency order: application -> public service -> private backend -> stack. Opt
 | Layer | Source | Responsibility | Boundary |
 | --- | --- | --- | --- |
 | Application | Native code, wrappers, adapters, [samples](https://github.com/RAKWireless/RZI/blob/main/samples/lorawan/periodical_uplink/src/main.c) | Scheduling, timeouts, retries. | Uses public APIs and combines returns with events. |
-| Service core | [Header](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/lorawan.h), [core](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c), [facades](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/api/lorawan_config.c) | Arguments, types, errors, configuration, state. | Calls private backends; cross-service clients use public APIs. Full queues drop new events and later report OVERFLOW without replay. |
+| Service core | [Header](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/lorawan.h), [core](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c), [facades](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/api/lorawan_config.c) | Arguments, types, errors, configuration, state. | Calls private backends; cross-service clients use public APIs. The LoRaWAN dispatcher defers RESET and JOINED events when full and reports other dropped event types. |
 | Private backend | [LoRaWAN USP](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp.c), [Raw LoRa USP](https://github.com/RAKWireless/RZI/blob/main/src/lora/backend/lora_backend_usp.c), [LoRaWAN contract](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/lorawan_backend.h), [Raw LoRa contract](https://github.com/RAKWireless/RZI/blob/main/src/lora/backend/lora_backend.h) | Maps ops/events. | Uses [USP platform](https://github.com/RAKWireless/RZI/blob/main/src/usp/usp_platform.c), LBM/RAC. Vendor types stay private. Stacks own timing/sessions; boards own hardware. |
 | Optional service | [FUOTA](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/services/fuota/lorawan_fuota.c), [hooks](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan_service.h) | Additional feature state. | Receives private lifecycle/event hooks. |
 
@@ -79,7 +79,7 @@ These boundaries are independent of call order.
 
 | Service | Owns | Dependencies and limits |
 | --- | --- | --- |
-| LoRaWAN | Lifecycle, credentials, join policy, region, channels. | Session ops read DevAddr/keys. Frame counters remain in the stack. USP lacks DevNonce/NetID reads; NetID uses the stored fallback. |
+| LoRaWAN | Lifecycle, credentials, region, channels. | The backend schedules join retries. Session ops read DevAddr/keys. Frame counters remain in the stack. USP lacks DevNonce/NetID reads; NetID uses the stored fallback. |
 | Raw LoRa / FSK | Modulation, configuration, activity, callbacks. | Selected radio backend; no LoRaWAN dispatcher. |
 | Network Mode | Persistent working mode. | No service lifecycle or radio arbitration. |
 | Storage | Namespaced values, records, serialization. | Calling services own schemas/migration. Namespaces do not reserve capacity. |

@@ -13,13 +13,15 @@ Distinguish rejection, known failure, and unknown outcomes. These are applicatio
 | Symptom | Check | Action |
 | --- | --- | --- |
 | init error | Return/state, repeated init. | Correct/retry; configuration/resources may have changed. |
-| init accepted, no READY | ERROR, callback registration. | Bound the wait; check stop/deinit from an application worker before reinit. |
-| Join failed | Return/final JOIN_FAILED, keys, region, mask. | Correct and retry with limits/backoff; no immediate loops. |
+| init returns -RZI_ERR_TIMEOUT or a startup error | Startup ERROR, backend wiring, `CONFIG_RZI_LORAWAN_INIT_TIMEOUT_MS`. | A failed init releases the backend; correct the cause and call init again. |
+| Join rejected | Negative return from `rzi_lorawan_join()`. | Address the return code before submitting another request. |
+| JOINFAIL repeats | Effective keys, region, channel mask, and gateway coverage. | The backend schedules further attempts. Cancel the pending sequence before restarting with corrected settings. |
+| Cancel returns BUSY on Zephyr | The join work is still running. | Observe its result. If it fails, retry cancellation while the next attempt is scheduled. |
 | send BUSY | Prior outstanding send. | Wait for its result; use unknown-outcome handling if missing. |
 | Other send error | NOT_JOINED/NOT_READY/arguments. | Restore activation or correct input. This request was rejected. |
-| TXDONE | Status and error. | SENT means transmitted; CONFIRMED means ACK. Retry per policy. ACK does not prove application-server processing. |
+| TXDONE | Status and error. | SENT means transmitted with no ACK reported. CONFIRMED means ACK received. Retry per policy. ACK does not prove application-server processing. |
 | Accepted send, no TXDONE | RESET/OVERFLOW, blocked callbacks. | Record unknown outcome after deadline. Timeout does not cancel; busy=false does not prove no transmission. Deduplicate before retry. |
-| RESET/OVERFLOW | State/session, known outcomes. | Reconcile state and restore session if needed. OVERFLOW does not identify the lost event. |
+| RESET/OVERFLOW | State/session, known outcomes. | Reconcile state and restore session if needed. `rzi_lorawan_get_dropped_event_mask()` identifies affected RZI event types. LBM event loss has no corresponding RZI queue mask. |
 | stop/deinit error | Traffic, prohibited callback context. | Retain references, retry from allowed thread. Stop may already have succeeded. |
 
 <a id="exception-matrix"></a>

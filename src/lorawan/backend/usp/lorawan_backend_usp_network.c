@@ -502,7 +502,7 @@ static int usp_send_empty(bool with_port, uint8_t port, enum rzi_lorawan_message
 	rc = rzi_usp_result(smtc_modem_request_empty_uplink(STACK_ID, with_port, port,
 							    type == RZI_LORAWAN_MSG_CONFIRMED));
 	if (rc == 0) {
-		rzi_lorawan_usp_set_tx_pending();
+		rzi_lorawan_usp_uplink_accepted();
 	}
 	return rzi_lorawan_usp_finish(rc);
 }

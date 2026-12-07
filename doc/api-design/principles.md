@@ -18,7 +18,7 @@ Contracts state caller obligations and interface guarantees. Check every categor
 
 | Contract item | Questions to answer | Location |
 | --- | --- | --- |
-| Preconditions | Ranges, units, nullability, initialization, READY/joined state, capabilities. | `@param`, behavior, `@retval` |
+| Preconditions | Ranges, units, nullability, initialization, activation state, capabilities. | `@param`, behavior, `@retval` |
 | Context | ISR/thread/callback use, blocking, delivery thread. | `@note`, callbacks |
 | Success | Completed read, saved/applied setting, or accepted request? Error triggers? | Behavior, `@retval` |
 | Completion | Events, correlation, cancellation, stop/reset, loss, guarantees. | Behavior, events/callbacks |
@@ -253,16 +253,10 @@ Copy bytes within the callback, then hand off the copy. Do not retain the pointe
 
 Document save/apply timing and rollback. An error can follow completed partial work.
 
-Join saves auto_join, interval, and attempts before start controls joining.
+For example, `rzi_lorawan_init(region)` saves the region before calling the
+backend. If the backend rejects initialization, the saved region is still
+available to the next call. The service state returns to `NOT_READY`.
 
-- start = 1: save policy, then attempt joining.
-- start = 0: save policy, then stop joining.
-- start = KEEP: save supplied fields only. Other start values are invalid.
-
-A later start/stop failure does not roll back saved policy. A join error does not imply unchanged settings.
-
-Policy can save before a not-ready service rejects join start.
-
-Sources: [join](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c), [policy](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/api/lorawan_credentials.c). Accepted joining still needs a completion event.
+Source: [LoRaWAN service initialization](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c).
 
 See also: [API design index](index.md).

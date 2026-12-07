@@ -43,3 +43,18 @@ if(NOT found)
   message(FATAL_ERROR "smtc_modem_set_channel_mask() is missing from USP. "
                       "Apply the RZI patches: west patch -sm rzi apply (see rzi/doc/west-patch.md).")
 endif()
+
+# Use the module's own include paths and region compile definitions.
+function(rzi_attach_region_bridge source)
+  get_property(libs GLOBAL PROPERTY ZEPHYR_LIBS)
+  foreach(lib IN LISTS libs)
+    get_target_property(dir ${lib} SOURCE_DIR)
+    if(dir STREQUAL "${ZEPHYR_USP_ZEPHYR_MODULE_DIR}/modules/usp")
+      target_sources(${lib} PRIVATE "${source}")
+      return()
+    endif()
+  endforeach()
+  message(FATAL_ERROR "Could not locate the USP modem target for the region bridge")
+endfunction()
+cmake_language(EVAL CODE
+  "cmake_language(DEFER DIRECTORY \"${CMAKE_SOURCE_DIR}\" CALL rzi_attach_region_bridge \"${CMAKE_CURRENT_LIST_DIR}/lorawan_backend_usp_region.c\")")

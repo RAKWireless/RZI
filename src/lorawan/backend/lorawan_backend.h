@@ -17,42 +17,56 @@
 #include "ops/lorawan_network_ops.h"
 #include "ops/lorawan_session_ops.h"
 
+/* Internal phases distinguish an idle service from an in-flight join. */
+enum rzi_lorawan_phase {
+	RZI_LORAWAN_PHASE_STOPPED,
+	RZI_LORAWAN_PHASE_STARTING,
+	RZI_LORAWAN_PHASE_READY,
+	RZI_LORAWAN_PHASE_JOINING,
+	RZI_LORAWAN_PHASE_JOINED,
+};
+
 /** Events published by a backend and consumed by the service dispatcher. */
 enum rzi_lorawan_backend_event_type {
-	/** Backend startup completed. */
-	RZI_LORAWAN_BACKEND_READY,
 	/** Network activation succeeded. */
 	RZI_LORAWAN_BACKEND_JOINED,
-	/** Network activation failed. */
-	RZI_LORAWAN_BACKEND_JOIN_FAILED,
+	/** A network join attempt failed. */
+	RZI_LORAWAN_BACKEND_JOINFAIL,
 	/** An accepted uplink completed. */
-	RZI_LORAWAN_BACKEND_TX_DONE,
+	RZI_LORAWAN_BACKEND_TXDONE,
 	/** An application downlink was received. */
-	RZI_LORAWAN_BACKEND_DOWNLINK,
+	RZI_LORAWAN_BACKEND_DOWNDATA,
 	/** A backend error occurred outside another completion event. */
 	RZI_LORAWAN_BACKEND_ERROR,
 	/** Backend explicitly reports a service state transition. */
 	RZI_LORAWAN_BACKEND_STATE_CHANGED,
 	/** Optional FUOTA session event consumed by the FUOTA service. */
 	RZI_LORAWAN_BACKEND_FUOTA,
-	/** LinkCheckAns received or the request timed out. */
+	/** LinkCheckAns received with readable data. */
 	RZI_LORAWAN_BACKEND_LINK_CHECK,
 	/** DeviceTimeAns received or the request timed out. */
-	RZI_LORAWAN_BACKEND_DEVICE_TIME,
+	RZI_LORAWAN_BACKEND_LORAWAN_MAC_TIME,
 	/** Class B acquisition state changed. */
-	RZI_LORAWAN_BACKEND_CLASS_B,
+	RZI_LORAWAN_BACKEND_CLASS_B_STATUS,
 	/** Regional duty cycle started or stopped delaying uplinks. */
-	RZI_LORAWAN_BACKEND_DUTY_CYCLE,
+	RZI_LORAWAN_BACKEND_REGIONAL_DUTY_CYCLE,
 	/** Uplinks went unanswered; carries RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_* reasons. */
-	RZI_LORAWAN_BACKEND_NO_DOWNLINK,
+	RZI_LORAWAN_BACKEND_NO_DOWNLINK_THRESHOLD,
 	/** Service-owned dispatcher barrier; never published by a backend. */
 	RZI_LORAWAN_BACKEND_BARRIER,
+	/** PingSlotInfo request result. */
+	RZI_LORAWAN_BACKEND_CLASS_B_PING_SLOT_INFO,
+	/** USP modem reset with its reset counter and reconfiguration result. */
+	RZI_LORAWAN_BACKEND_RESET,
+	/** USP modem radio test-mode status. */
+	RZI_LORAWAN_BACKEND_TEST_MODE,
 };
 
 /** FUOTA session kind carried by RZI_LORAWAN_BACKEND_FUOTA. */
 enum rzi_lorawan_backend_fuota_kind {
 	/** Application-layer or MAC time has been synchronized. */
 	RZI_LORAWAN_BACKEND_FUOTA_CLOCK_SYNCED,
+	RZI_LORAWAN_BACKEND_FUOTA_MAC_TIME_SYNCED,
 	/** A multicast fragment session has started. */
 	RZI_LORAWAN_BACKEND_FUOTA_SESSION_STARTED,
 	/** A multicast session has ended. */
@@ -73,15 +87,24 @@ struct rzi_lorawan_backend_event {
 	/** Selects the active union member. */
 	enum rzi_lorawan_backend_event_type type;
 	/**
-	 * Negative RZI_ERR_* for ERROR, JOIN_FAILED, DEVICE_TIME, and TX_DONE.
+	 * JOINFAIL carries a negative RZI_ERR_* if the backend has a
+	 * reason, or zero if no reason was reported.
 	 * ERROR with -RZI_ERR_OVERFLOW means the stack dropped events.
 	 */
 	int error;
+	/** Service-owned generation stamped on queued RESET and JOINED events. */
+	uint32_t join_generation;
+	/** RESET interrupted an accepted USP uplink. */
+	bool reset_aborted_uplink;
 	union {
-		/** Uplink result for RZI_LORAWAN_BACKEND_TX_DONE. */
-		enum rzi_lorawan_tx_status tx_status;
+		/** Reset count from USP. */
+		uint16_t modem_reset_count;
+		/** Status for RZI_LORAWAN_BACKEND_TEST_MODE. */
+		enum rzi_lorawan_event_test_mode_status test_mode_status;
+		/** Uplink result for RZI_LORAWAN_BACKEND_TXDONE. */
+		enum rzi_lorawan_event_txdone_status tx_status;
 		/** State for RZI_LORAWAN_BACKEND_STATE_CHANGED. */
-		enum rzi_lorawan_state state;
+		enum rzi_lorawan_phase state;
 		/** Value-owned downlink metadata and payload. */
 		struct {
 			/** LoRaWAN application port. */
@@ -114,14 +137,18 @@ struct rzi_lorawan_backend_event {
 			/** Reconstructed image size in bytes, or zero if unknown. */
 			uint32_t image_size;
 		} fuota;
-		/** Link-check result for RZI_LORAWAN_BACKEND_LINK_CHECK. */
+		/** Result for RZI_LORAWAN_BACKEND_LINK_CHECK. */
 		struct rzi_lorawan_link_check_result link_check;
-		/** Class B state for RZI_LORAWAN_BACKEND_CLASS_B. */
+		/** Result for RZI_LORAWAN_BACKEND_CLASS_B_PING_SLOT_INFO. */
+		struct rzi_lorawan_mac_request_result class_b_ping_slot_info;
+		/** Result for RZI_LORAWAN_BACKEND_LORAWAN_MAC_TIME. */
+		struct rzi_lorawan_mac_request_result lorawan_mac_time;
+		/** Class B state for RZI_LORAWAN_BACKEND_CLASS_B_STATUS. */
 		enum rzi_lorawan_class_b_state class_b;
 		/** True while the duty cycle delays uplinks, for DUTY_CYCLE. */
 		bool duty_cycle_limited;
 		/** RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_* reasons for NO_DOWNLINK_THRESHOLD. */
-		uint8_t no_downlink;
+		enum rzi_lorawan_event_no_rx_threshold_status no_downlink;
 	};
 };
 
@@ -141,13 +168,23 @@ typedef void (*rzi_lorawan_event_sink_t)(const struct rzi_lorawan_backend_event 
  * through the event sink. Only get_class() may be NULL.
  *
  * The contract follows LoRa Basics Modem semantics; other backends emulate
- * them. In particular join() starts a sequence the backend keeps retrying,
- * publishing JOIN_FAILED per failed attempt, until JOINED or leave(). The
- * stack owns runtime state such as busy and the current data rate; the
- * service does not shadow it.
+ * them. join() starts an activation sequence and the backend schedules
+ * retries, publishing JOINFAIL for each reported failure. leave()
+ * stops future retries on success. A backend with a synchronous join may
+ * return -RZI_ERR_BUSY while an attempt cannot be canceled. The stack owns
+ * runtime state such as busy and the current data rate.
  */
 struct rzi_lorawan_base_ops {
-	/** Initialize the backend and retain the event sink while active. */
+	/**
+	 * Initialize the backend and retain the event sink while active.
+	 *
+	 * Blocks until the backend is configured and can accept a join, and returns
+	 * a negative RZI_ERR_* on failure. On success the service is READY; there is
+	 * no separate readiness event. After a later modem reset the backend
+	 * reconfigures itself and then publishes RESET, which returns the service
+	 * to READY. A failed reconfiguration carries an error and leaves the
+	 * active backend unavailable until recovery or an explicit stop.
+	 */
 	int (*init)(enum rzi_lorawan_region region, bool join_backoff_bypass,
 		    rzi_lorawan_event_sink_t event_sink);
 	/** Stop radio work and detach the sink. NULL means stop is unsupported. */
@@ -186,6 +223,10 @@ struct rzi_lorawan_base_ops {
  * certification tables have no capability bit.
  */
 struct rzi_lorawan_backend_api {
+	/** Opt in to pre-join settings and return intrinsic regional uplink rates.
+	 * Rate-setting backends must also provide network->get_enabled_data_rates.
+	 */
+	int (*prejoin_region_rates)(uint16_t *mask);
 	/** Bitwise OR of enum rzi_lorawan_capability values. */
 	uint32_t capabilities;
 	/** Base operations; get_class and get_protocol_version may be NULL. */

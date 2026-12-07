@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless
+# SPDX-License-Identifier: Apache-2.0
+
+mainmenu "RZI LoRaWAN periodical uplink"
+
+config SAMPLE_LORAWAN_ABP
+	bool "Use ABP session credentials from the local zephyr,user overlay"
+	depends on RZI_LORAWAN_BACKEND_USP
+
+config SAMPLE_LORAWAN_RF_TEST
+	bool "Disable regional duty-cycle limiting for RF bench tests"
+	depends on RZI_LORAWAN_BACKEND_USP
+	default y
+	help
+	  Disable regional duty-cycle limiting in EU868 and RU864 for
+	  shielded or conducted tests.
+
+source "Kconfig.zephyr"

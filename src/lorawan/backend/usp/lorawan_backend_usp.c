@@ -17,6 +17,7 @@
 #include <rzi/lorawan/lorawan.h>
 #include <rzi/version.h>
 
+#include "../../lorawan_priv.h"
 #include "../lorawan_backend.h"
 #include "lorawan_backend_usp_priv.h"
 #include "lorawan_backend_usp_lbm.h"
@@ -38,12 +39,12 @@ BUILD_ASSERT(SMTC_MODEM_CHANNEL_MASK_MAX_LENGTH == 2 * RZI_LORAWAN_CHANNEL_MASK_
 static bool ready;
 static bool platform_acquired;
 static bool tx_pending;
-static bool credentials_valid;
 static struct rzi_lorawan_join_config join_settings;
 static bool join_backoff_bypass;
 static smtc_modem_region_t region;
 static rzi_lorawan_event_sink_t event_sink;
-static enum rzi_lorawan_class_b_state class_b_state = RZI_LORAWAN_CLASS_B_IDLE;
+static bool class_b_selected;
+static bool class_b_ready;
 #ifdef CONFIG_RZI_LORAWAN_FUOTA
 static bool fuota_image_ready;
 #endif
@@ -204,12 +205,13 @@ static enum rzi_lorawan_rx_window map_window(smtc_modem_dl_window_t window, uint
 	}
 }
 
-static void publish_downlinks(void)
+static void publish_downlinks(uint8_t missed_notifications)
 {
 	struct rzi_lorawan_backend_event event = {
-		.type = RZI_LORAWAN_BACKEND_DOWNLINK,
+		.type = RZI_LORAWAN_BACKEND_DOWNDATA,
 	};
 	uint8_t remaining = 0;
+	unsigned int frames = 0;
 
 	do {
 		smtc_modem_dl_metadata_t meta = {0};
@@ -219,7 +221,7 @@ static void publish_downlinks(void)
 						  &remaining);
 		if (rc != SMTC_MODEM_RC_OK) {
 			publish_error(rzi_usp_result(rc));
-			break;
+			return;
 		}
 		event.downlink.port = meta.fport;
 		event.downlink.rssi_dbm = (int16_t)meta.rssi - 64;
@@ -231,7 +233,70 @@ static void publish_downlinks(void)
 		event.downlink.data_rate = (enum rzi_lorawan_data_rate)meta.datarate;
 		event.downlink.frequency_hz = meta.frequency_hz;
 		rzi_lorawan_usp_publish(&event);
+		frames++;
 	} while (remaining > 0);
+
+	/* A coalesced DOWNDATA notification can still have every payload in the FIFO. */
+	if (frames <= missed_notifications) {
+		LOG_WRN("LBM downlink FIFO held %u of %u indicated frames", frames,
+			(unsigned int)missed_notifications + 1U);
+		publish_error(-RZI_ERR_OVERFLOW);
+	}
+}
+
+/* Gives init() the result of the configuration that follows the first RESET. */
+static K_SEM_DEFINE(init_configured, 0, 1);
+/* Protected by the USP lock. */
+static bool init_waiting;
+static int init_configure_result;
+static uint16_t init_reset_count;
+
+static int configure_after_reset(void)
+{
+	int rc;
+
+	ready = false;
+	class_b_selected = false;
+	class_b_ready = false;
+	tx_pending = false;
+#ifdef CONFIG_RZI_LORAWAN_FUOTA
+	fuota_image_ready = false;
+#endif
+	/* Credentials are applied by join(), which always carries the current values. */
+	rc = configure_service();
+	if (rc == 0) {
+		ready = true;
+	}
+	return rc;
+}
+
+/* LBM clears its pending send tasks on reset, without issuing their TXDONE. */
+static void handle_reset(struct rzi_lorawan_backend_event *reset)
+{
+	reset->reset_aborted_uplink = tx_pending;
+	reset->error = configure_after_reset();
+
+	if (init_waiting) {
+		init_configure_result = reset->error;
+		init_reset_count = reset->modem_reset_count;
+		k_sem_give(&init_configured);
+	} else {
+		rzi_lorawan_usp_publish(reset);
+	}
+}
+
+/* The USP lock keeps state changes and their callback submissions in order. */
+static void update_class_b_readiness(bool is_ready)
+{
+	const struct rzi_lorawan_backend_event event = {
+		.type = RZI_LORAWAN_BACKEND_CLASS_B_STATUS,
+		.class_b = is_ready ? RZI_LORAWAN_CLASS_B_ACTIVE : RZI_LORAWAN_CLASS_B_IDLE,
+	};
+
+	if (class_b_ready != is_ready) {
+		class_b_ready = is_ready;
+		rzi_lorawan_usp_publish(&event);
+	}
 }
 
 static void handle_event(const smtc_modem_event_t *source, int error)
@@ -242,31 +307,34 @@ static void handle_event(const smtc_modem_event_t *source, int error)
 		publish_error(error);
 		return;
 	}
-	if (source->missed_events > 0U) {
+	if (source->missed_events > 0U && source->event_type != SMTC_MODEM_EVENT_DOWNDATA) {
 		LOG_WRN("LBM dropped %u events of type %d", source->missed_events,
 			source->event_type);
 		publish_error(-RZI_ERR_OVERFLOW);
 	}
 	switch (source->event_type) {
-	case SMTC_MODEM_EVENT_RESET: {
-		int rc;
+	case SMTC_MODEM_EVENT_RESET:
+		event.type = RZI_LORAWAN_BACKEND_RESET;
+		event.modem_reset_count = source->event_data.reset.count;
+		handle_reset(&event);
+		break;
+	case SMTC_MODEM_EVENT_TEST_MODE: {
+		static const enum rzi_lorawan_event_test_mode_status statuses[] = {
+			[SMTC_MODEM_EVENT_TEST_MODE_ENDED] = RZI_LORAWAN_EVENT_TEST_MODE_ENDED,
+			[SMTC_MODEM_EVENT_TEST_MODE_TX_COMPLETED] =
+				RZI_LORAWAN_EVENT_TEST_MODE_TX_COMPLETED,
+			[SMTC_MODEM_EVENT_TEST_MODE_TX_DONE] = RZI_LORAWAN_EVENT_TEST_MODE_TX_DONE,
+			[SMTC_MODEM_EVENT_TEST_MODE_RX_DONE] = RZI_LORAWAN_EVENT_TEST_MODE_RX_DONE,
+			[SMTC_MODEM_EVENT_TEST_MODE_RX_ABORTED] =
+				RZI_LORAWAN_EVENT_TEST_MODE_RX_ABORTED,
+		};
+		unsigned int status = source->event_data.test_mode_status.status;
 
-		ready = false;
-		tx_pending = false;
-#ifdef CONFIG_RZI_LORAWAN_FUOTA
-		fuota_image_ready = false;
-#endif
-		rc = configure_service();
-		if (rc == 0 && credentials_valid) {
-			rc = configure_credentials();
+		if (status < ARRAY_SIZE(statuses)) {
+			event.type = RZI_LORAWAN_BACKEND_TEST_MODE;
+			event.test_mode_status = statuses[status];
+			rzi_lorawan_usp_publish(&event);
 		}
-		if (rc != 0) {
-			publish_error(rc);
-			break;
-		}
-		ready = true;
-		event.type = RZI_LORAWAN_BACKEND_READY;
-		rzi_lorawan_usp_publish(&event);
 		break;
 	}
 	case SMTC_MODEM_EVENT_JOINED:
@@ -277,19 +345,16 @@ static void handle_event(const smtc_modem_event_t *source, int error)
 		rzi_lorawan_usp_publish(&event);
 		break;
 	case SMTC_MODEM_EVENT_JOINFAIL:
-		/*
-		 * One attempt failed. LBM has already queued the next
-		 * one with the regional join backoff; the service stops
-		 * it through leave() when its attempt limit is reached.
-		 * No Join-Accept is reported as timeout.
-		 */
-		event.type = RZI_LORAWAN_BACKEND_JOIN_FAILED;
-		event.error = -RZI_ERR_TIMEOUT;
+		/* LBM schedules the next attempt and supplies no failure reason. */
+		event.type = RZI_LORAWAN_BACKEND_JOINFAIL;
 		rzi_lorawan_usp_publish(&event);
 		break;
 	case SMTC_MODEM_EVENT_TXDONE:
+		if (!tx_pending) {
+			break;
+		}
 		tx_pending = false;
-		event.type = RZI_LORAWAN_BACKEND_TX_DONE;
+		event.type = RZI_LORAWAN_BACKEND_TXDONE;
 		switch (source->event_data.txdone.status) {
 		case SMTC_MODEM_EVENT_TXDONE_CONFIRMED:
 			event.tx_status = RZI_LORAWAN_EVENT_TXDONE_CONFIRMED;
@@ -297,23 +362,26 @@ static void handle_event(const smtc_modem_event_t *source, int error)
 		case SMTC_MODEM_EVENT_TXDONE_SENT:
 			event.tx_status = RZI_LORAWAN_EVENT_TXDONE_SENT;
 			break;
-		default:
+		case SMTC_MODEM_EVENT_TXDONE_NOT_SENT:
 			event.tx_status = RZI_LORAWAN_EVENT_TXDONE_NOT_SENT;
 			event.error = -RZI_ERR_IO;
 			break;
+		default:
+			publish_error(-RZI_ERR_BAD_MESSAGE);
+			return;
 		}
 		rzi_lorawan_usp_publish(&event);
 		break;
 	case SMTC_MODEM_EVENT_DOWNDATA:
-		publish_downlinks();
+		publish_downlinks(source->missed_events);
 		break;
 	case SMTC_MODEM_EVENT_REGIONAL_DUTY_CYCLE:
-		event.type = RZI_LORAWAN_BACKEND_DUTY_CYCLE;
+		event.type = RZI_LORAWAN_BACKEND_REGIONAL_DUTY_CYCLE;
 		event.duty_cycle_limited = source->event_data.regional_duty_cycle.status != 0U;
 		rzi_lorawan_usp_publish(&event);
 		break;
 	case SMTC_MODEM_EVENT_NO_DOWNLINK_THRESHOLD:
-		event.type = RZI_LORAWAN_BACKEND_NO_DOWNLINK;
+		event.type = RZI_LORAWAN_BACKEND_NO_DOWNLINK_THRESHOLD;
 		if ((source->event_data.no_downlink.status &
 		     SMTC_MODEM_EVENT_NO_RX_THRESHOLD_ADR_BACKOFF_END) != 0U) {
 			event.no_downlink |= RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_ADR_BACKOFF_END;
@@ -325,51 +393,43 @@ static void handle_event(const smtc_modem_event_t *source, int error)
 		rzi_lorawan_usp_publish(&event);
 		break;
 	case SMTC_MODEM_EVENT_LINK_CHECK:
-		if (source->event_data.link_check.status == SMTC_MODEM_EVENT_MAC_REQUEST_ANSWERED) {
-			uint8_t margin = 0;
-			uint8_t gateways = 0;
-
-			if (smtc_modem_get_lorawan_link_check_data(STACK_ID, &margin, &gateways) ==
-			    SMTC_MODEM_RC_OK) {
-				event.type = RZI_LORAWAN_BACKEND_LINK_CHECK;
-				event.link_check.demod_margin = margin;
-				event.link_check.gateway_count = gateways;
-				rzi_lorawan_usp_publish(&event);
-			}
-		}
+	case SMTC_MODEM_EVENT_CLASS_B_PING_SLOT_INFO:
+		rzi_lorawan_usp_handle_mac_result(source);
 		break;
 	case SMTC_MODEM_EVENT_LORAWAN_MAC_TIME:
-		event.type = RZI_LORAWAN_BACKEND_DEVICE_TIME;
-		event.error = source->event_data.lorawan_mac_time.status ==
-					      SMTC_MODEM_EVENT_MAC_REQUEST_ANSWERED
-				      ? 0
-				      : -RZI_ERR_TIMEOUT;
+		event.type = RZI_LORAWAN_BACKEND_LORAWAN_MAC_TIME;
+		switch (source->event_data.lorawan_mac_time.status) {
+		case SMTC_MODEM_EVENT_MAC_REQUEST_ANSWERED:
+			event.lorawan_mac_time.status = RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED;
+			break;
+		case SMTC_MODEM_EVENT_MAC_REQUEST_NOT_ANSWERED:
+			event.lorawan_mac_time.status = RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED;
+			break;
+		default:
+			publish_error(-RZI_ERR_BAD_MESSAGE);
+			return;
+		}
 		rzi_lorawan_usp_publish(&event);
 #ifdef CONFIG_RZI_LORAWAN_FUOTA
-		if (event.error == 0) {
+		if (event.lorawan_mac_time.status == RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED) {
 			event.type = RZI_LORAWAN_BACKEND_FUOTA;
-			event.fuota.kind = RZI_LORAWAN_BACKEND_FUOTA_CLOCK_SYNCED;
+			event.fuota.kind = RZI_LORAWAN_BACKEND_FUOTA_MAC_TIME_SYNCED;
 			event.fuota.successful = true;
 			rzi_lorawan_usp_publish(&event);
 		}
 #endif
 		break;
-	case SMTC_MODEM_EVENT_CLASS_B_STATUS: {
-		enum rzi_lorawan_class_b_state next;
-
-		if (source->event_data.class_b_status.status == SMTC_MODEM_EVENT_CLASS_B_READY) {
-			next = RZI_LORAWAN_CLASS_B_ACTIVE;
-		} else if (source->event_data.class_b_status.status ==
-			   SMTC_MODEM_EVENT_CLASS_B_NOT_READY) {
-			next = RZI_LORAWAN_CLASS_B_IDLE;
-		} else {
+	case SMTC_MODEM_EVENT_CLASS_B_STATUS:
+		if (!class_b_selected) {
 			break;
 		}
-		if (rzi_lorawan_usp_set_class_b_state(next)) {
-			rzi_lorawan_usp_publish_class_b(next);
+		if (source->event_data.class_b_status.status == SMTC_MODEM_EVENT_CLASS_B_READY) {
+			update_class_b_readiness(true);
+		} else if (source->event_data.class_b_status.status ==
+			   SMTC_MODEM_EVENT_CLASS_B_NOT_READY) {
+			update_class_b_readiness(false);
 		}
 		break;
-	}
 #ifdef CONFIG_RZI_LORAWAN_FUOTA
 	case SMTC_MODEM_EVENT_ALCSYNC_TIME:
 		event.type = RZI_LORAWAN_BACKEND_FUOTA;
@@ -450,35 +510,26 @@ bool rzi_lorawan_usp_tx_pending(void)
 	return tx_pending;
 }
 
-void rzi_lorawan_usp_set_tx_pending(void)
+void rzi_lorawan_usp_uplink_accepted(void)
 {
+	const uint8_t requests = rzi_lorawan_get_uplink_mac_requests();
+	smtc_modem_lorawan_mac_request_mask_t mask = 0;
+
 	tx_pending = true;
-}
-
-bool rzi_lorawan_usp_set_class_b_state(enum rzi_lorawan_class_b_state state)
-{
-	if (class_b_state == state) {
-		return false;
+	if ((requests & RZI_LORAWAN_UPLINK_LINK_CHECK) != 0U) {
+		mask |= SMTC_MODEM_LORAWAN_MAC_REQ_LINK_CHECK;
 	}
-	class_b_state = state;
-	return true;
-}
-
-void rzi_lorawan_usp_publish_class_b(enum rzi_lorawan_class_b_state state)
-{
-	const struct rzi_lorawan_backend_event event = {
-		.type = RZI_LORAWAN_BACKEND_CLASS_B,
-		.class_b = state,
-	};
-
-	if (event_sink != NULL) {
-		event_sink(&event);
+	if ((requests & RZI_LORAWAN_UPLINK_DEVICE_TIME) != 0U) {
+		mask |= SMTC_MODEM_LORAWAN_MAC_REQ_DEVICE_TIME;
+	}
+	if (mask != 0) {
+		(void)smtc_modem_trig_lorawan_mac_request(STACK_ID, mask);
 	}
 }
 
 enum rzi_lorawan_class_b_state rzi_lorawan_usp_class_b_state(void)
 {
-	return class_b_state;
+	return class_b_ready ? RZI_LORAWAN_CLASS_B_ACTIVE : RZI_LORAWAN_CLASS_B_IDLE;
 }
 
 /* lr1mac_activation_mode_t value for OTAA. leave_network() does not restore it. */
@@ -493,7 +544,6 @@ static int usp_join(const struct rzi_lorawan_join_config *config)
 		return rc;
 	}
 	join_settings = *config;
-	credentials_valid = true;
 	if (config->activation == RZI_LORAWAN_ACTIVATION_ABP) {
 		rc = configure_channel_mask();
 		if (rc != 0) {
@@ -534,7 +584,12 @@ static int usp_leave(void)
 #ifdef CONFIG_RZI_LORAWAN_FUOTA
 	fuota_image_ready = false;
 #endif
-	return rzi_lorawan_usp_finish(rzi_usp_result(smtc_modem_leave_network(STACK_ID)));
+	rc = rzi_usp_result(smtc_modem_leave_network(STACK_ID));
+	if (rc == 0) {
+		class_b_selected = false;
+		class_b_ready = false;
+	}
+	return rzi_lorawan_usp_finish(rc);
 }
 
 static int usp_send(uint8_t port, const uint8_t *data, size_t size,
@@ -551,7 +606,7 @@ static int usp_send(uint8_t port, const uint8_t *data, size_t size,
 	rc = rzi_usp_result(smtc_modem_request_uplink(
 		STACK_ID, port, type == RZI_LORAWAN_MSG_CONFIRMED, data, size));
 	if (rc == 0) {
-		tx_pending = true;
+		rzi_lorawan_usp_uplink_accepted();
 	}
 	return rzi_lorawan_usp_finish(rc);
 }
@@ -571,12 +626,9 @@ static int usp_is_joined(bool *joined)
 	return rzi_lorawan_usp_finish(rc);
 }
 
-static int usp_set_class(enum rzi_lorawan_class device_class)
+int usp_set_class(enum rzi_lorawan_class device_class)
 {
 	smtc_modem_class_t mapped;
-	enum rzi_lorawan_class_b_state previous;
-	enum rzi_lorawan_class_b_state next;
-	bool changed;
 	int rc = rzi_lorawan_usp_enter();
 
 	if (rc != 0) {
@@ -585,32 +637,22 @@ static int usp_set_class(enum rzi_lorawan_class device_class)
 	switch (device_class) {
 	case RZI_LORAWAN_CLASS_A:
 		mapped = SMTC_MODEM_CLASS_A;
-		next = RZI_LORAWAN_CLASS_B_IDLE;
 		break;
 	case RZI_LORAWAN_CLASS_B:
 		mapped = SMTC_MODEM_CLASS_B;
-		next = RZI_LORAWAN_CLASS_B_ACQUIRING_BEACON;
 		break;
 	case RZI_LORAWAN_CLASS_C:
 		mapped = SMTC_MODEM_CLASS_C;
-		next = RZI_LORAWAN_CLASS_B_IDLE;
 		break;
 	default:
 		return rzi_lorawan_usp_finish(-RZI_ERR_INVALID);
 	}
-	previous = rzi_lorawan_usp_class_b_state();
-	changed = rzi_lorawan_usp_set_class_b_state(next);
 	rc = rzi_usp_result(smtc_modem_set_class(STACK_ID, mapped));
-	if (rc != 0 && changed) {
-		(void)rzi_lorawan_usp_set_class_b_state(previous);
-		changed = false;
-	}
-	if (changed) {
-		/*
-		 * The sink only copies into the service queue. Publish before
-		 * unlocking so concurrent class changes retain mutex order.
-		 */
-		rzi_lorawan_usp_publish_class_b(next);
+	if (rc == 0) {
+		class_b_selected = device_class == RZI_LORAWAN_CLASS_B;
+		if (!class_b_selected) {
+			update_class_b_readiness(false);
+		}
 	}
 	return rzi_lorawan_usp_finish(rc);
 }
@@ -662,6 +704,7 @@ static int usp_fuota_start_clock_sync(void)
 	}
 	rc = rzi_usp_result(smtc_modem_start_alcsync_service(STACK_ID));
 	if (rc == 0) {
+		/* LBM's multicast scheduler prefers valid MAC time over ALCSync time. */
 		(void)smtc_modem_trig_lorawan_mac_request(STACK_ID,
 							  SMTC_MODEM_LORAWAN_MAC_REQ_DEVICE_TIME);
 	}
@@ -725,16 +768,52 @@ static int usp_init(enum rzi_lorawan_region selected_region, bool bypass,
 		}
 		platform_acquired = true;
 	}
+	rzi_usp_lock();
 	region = selected;
 	join_backoff_bypass = bypass;
 	event_sink = sink;
 #ifdef CONFIG_RZI_LORAWAN_FUOTA
 	lorawan_register_fuota_callbacks(&usp_fuota_cb);
 #endif
-	rzi_usp_lock();
-	rzi_usp_set_event_handler(handle_event);
+	k_sem_reset(&init_configured);
+	init_configure_result = -RZI_ERR_TIMEOUT;
+	init_waiting = true;
+	if (rzi_usp_set_event_handler(handle_event)) {
+		/* Reattaching to an already reset modem does not generate a notification. */
+		rc = configure_after_reset();
+	} else {
+		/* The first RESET may have been replayed while attaching the handler. */
+		rzi_usp_unlock();
+		rc = k_sem_take(&init_configured, K_MSEC(CONFIG_RZI_LORAWAN_INIT_TIMEOUT_MS));
+		rzi_usp_lock();
+		rc = rc == 0 ? init_configure_result : -RZI_ERR_TIMEOUT;
+		if (rc == 0) {
+			const struct rzi_lorawan_backend_event reset = {
+				.type = RZI_LORAWAN_BACKEND_RESET,
+				.modem_reset_count = init_reset_count,
+			};
+
+			rzi_lorawan_usp_publish(&reset);
+		}
+	}
+	init_waiting = false;
+	if (rc != 0) {
+		rzi_usp_set_event_handler(NULL);
+		event_sink = NULL;
+		ready = false;
+	}
 	rzi_usp_unlock();
-	return 0;
+
+	if (rc != 0) {
+		int release_rc = rzi_usp_release();
+
+		if (release_rc == 0) {
+			platform_acquired = false;
+		} else {
+			LOG_ERR("Could not release USP after init failure: %d", release_rc);
+		}
+	}
+	return rc;
 }
 
 static int usp_stop(void)
@@ -750,7 +829,8 @@ static int usp_stop(void)
 			rzi_usp_set_event_handler(NULL);
 			event_sink = NULL;
 			ready = false;
-			class_b_state = RZI_LORAWAN_CLASS_B_IDLE;
+			class_b_selected = false;
+			class_b_ready = false;
 		}
 	}
 	rzi_usp_unlock();
@@ -801,14 +881,25 @@ static int usp_deinit(void)
 		rc = rzi_usp_release();
 		if (rc == 0) {
 			platform_acquired = false;
-			credentials_valid = false;
 			memset(&join_settings, 0, sizeof(join_settings));
 		}
 	}
 	return rc;
 }
 
+static int usp_region_rates(uint16_t *mask)
+{
+	int rc = rzi_lorawan_usp_enter();
+
+	if (rc != 0) {
+		return rc;
+	}
+	*mask = rzi_usp_region_rate_mask();
+	return rzi_lorawan_usp_finish(0);
+}
+
 const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
+	.prejoin_region_rates = usp_region_rates,
 	.capabilities = USP_CAPABILITIES,
 	.base.init = usp_init,
 	.base.stop = usp_stop,

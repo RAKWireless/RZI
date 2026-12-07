@@ -21,8 +21,8 @@ Feature mapping does not promise signature, error, or timing compatibility. Mapp
 
 | RUI3 C declaration | RZI public API / destination | Mapping | Differences and limits |
 | --- | --- | --- | --- |
-| `service_lora_init(SERVICE_LORA_BAND band)` | `rzi_lorawan_init(enum rzi_lorawan_region region)` | Mapped | Explicit region; READY reports initialization completion. |
-| `service_lora_schedule_auto_join(void)` | `rzi_lorawan_join(int32_t start, int32_t auto_join, int32_t interval, int32_t attempts)` | Partial | start=1 begins joining, but no equivalent delayed auto-join timer is exposed. After READY, the application decides when to invoke join using saved policy. USP retries follow stack backoff. |
+| `service_lora_init(SERVICE_LORA_BAND band)` | `rzi_lorawan_init(enum rzi_lorawan_region region)` | Mapped | Successful return reports initialization completion. |
+| `service_lora_schedule_auto_join(void)` | `rzi_lorawan_join(void)` | Partial | The caller chooses when to start. The backend schedules subsequent attempts. |
 | `service_lora_get_band(void)` | `rzi_lorawan_get_region(enum rzi_lorawan_region *region)` | Mapped | RZI region enum; no EU433/LA915. Set only while inactive. |
 | `service_lora_set_band(SERVICE_LORA_BAND band)` | `rzi_lorawan_set_region(enum rzi_lorawan_region region)` | Mapped | RZI region enum; no EU433/LA915. Set only while inactive. |
 | `service_lora_get_mask(uint16_t *mask)` | `rzi_lorawan_get_channel_mask(uint16_t *mask, size_t words)` | Partial | Explicit word count; US915/AU915 only. Stored for the next join; no commit argument. |
@@ -48,7 +48,7 @@ Feature mapping does not promise signature, error, or timing compatibility. Mapp
 | `service_lora_get_cfm(void)` | `rzi_lorawan_get_confirmed(bool *enabled)` | Mapped | Stores the confirmation default; send still takes an explicit message type. |
 | `service_lora_set_cfm(SERVICE_LORA_CONFIRM_MODE cfm)` | `rzi_lorawan_set_confirmed(bool enabled)` | Mapped | Stores the confirmation default; send still takes an explicit message type. |
 | `service_lora_get_cfs(void)` | `rzi_lorawan_register_callbacks(const struct rzi_lorawan_callbacks *callbacks)` | Partial | No last-confirmation getter. Consume TXDONE status/error and retain results in the application. |
-| `service_lora_join(int32_t param1, int32_t param2, int32_t param3, int32_t param4)` | `rzi_lorawan_join(int32_t start, int32_t auto_join, int32_t interval, int32_t attempts)` | Mapped | Keeps start/auto_join/interval/attempts; KEEP=-1. auto_join is stored policy; the application starts after READY. USP ignores interval in favor of stack backoff. |
+| `service_lora_join(int32_t param1, int32_t param2, int32_t param3, int32_t param4)` | `rzi_lorawan_join(void)` / `rzi_lorawan_cancel_join(void)` | Partial | Use separate operations for start and cancel. The backend owns the retry policy. |
 | `service_lora_get_nwm(void)` | `rzi_get_network_mode(enum rzi_network_mode *mode)` | Mapped | Persists mode only; no implicit service start/stop or radio arbitration. |
 | `service_lora_set_nwm(SERVICE_LORA_WORK_MODE nwm)` | `rzi_set_network_mode(enum rzi_network_mode mode)` | Mapped | Persists mode only; no implicit service start/stop or radio arbitration. |
 | `service_lora_get_njm(void)` | `rzi_lorawan_get_activation(enum rzi_lorawan_activation *mode)` | Mapped | OTAA/ABP enum; no separate commit argument. |
@@ -94,14 +94,14 @@ Feature mapping does not promise signature, error, or timing compatibility. Mapp
 | `service_lora_set_linkcheck(uint8_t mode)` | `rzi_lorawan_request_link_check(enum rzi_lorawan_link_check_mode mode)` | Mapped | Explicit mode with LINK_CHECK events. |
 | `service_lora_get_linkcheck(void)` | `rzi_lorawan_get_link_check_mode(enum rzi_lorawan_link_check_mode *mode)` | Mapped | Explicit mode with LINK_CHECK events. |
 | `service_lora_lptp_send(uint8_t port, bool ack, uint8_t *p_data, uint16_t len)` | — | Unmapped | No public LPTP fragmentation or dedicated completion callback; single-frame send is not equivalent. |
-| `service_lora_get_join_start(void)` | `rzi_lorawan_get_state(enum rzi_lorawan_state *state)` | Partial | No join-start flag getter; observe JOINING through lifecycle state. |
-| `service_lora_set_join_start(bool join_start)` | `rzi_lorawan_join(int32_t start, int32_t auto_join, int32_t interval, int32_t attempts)` | Mapped | start=1/0 starts/cancels joining; KEEP preserves other policy fields. |
-| `service_lora_get_auto_join(void)` | `rzi_lorawan_get_auto_join(bool *enabled)` | Mapped | Reads saved policy; does not imply automatic joining by the service. |
-| `service_lora_set_auto_join(bool auto_join)` | `rzi_lorawan_join(int32_t start, int32_t auto_join, int32_t interval, int32_t attempts)` | Mapped | Updates auto_join; start=KEEP changes policy only. |
-| `service_lora_get_auto_join_period(void)` | `rzi_lorawan_get_join_interval(uint8_t *interval_s)` | Mapped | Interval in seconds; USP still uses stack backoff. |
-| `service_lora_set_auto_join_period(uint32_t auto_join_period)` | `rzi_lorawan_join(int32_t start, int32_t auto_join, int32_t interval, int32_t attempts)` | Mapped | Updates interval; use the RZI join input range. |
-| `service_lora_get_auto_join_max_cnt(void)` | `rzi_lorawan_get_join_attempts(uint8_t *attempts)` | Mapped | Attempts counts retries beyond the first; zero means one attempt. |
-| `service_lora_set_auto_join_max_cnt(uint32_t auto_join_period)` | `rzi_lorawan_join(int32_t start, int32_t auto_join, int32_t interval, int32_t attempts)` | Mapped | Updates attempts; do not assume the old maximum-count meaning is identical. |
+| `service_lora_get_join_start(void)` | `rzi_lorawan_get_state(enum rzi_lorawan_state *state)` | Partial | Track an accepted join request in the application. The state query reports NOT_JOINED until activation succeeds. |
+| `service_lora_set_join_start(bool join_start)` | `rzi_lorawan_join(void)` / `rzi_lorawan_cancel_join(void)` | Mapped | Start and cancel use separate calls. |
+| `service_lora_get_auto_join(void)` | — | Unsupported | Applications start the join explicitly. The backend owns retries. |
+| `service_lora_set_auto_join(bool auto_join)` | — | Unsupported | Applications start the join explicitly. The backend owns retries. |
+| `service_lora_get_auto_join_period(void)` | — | Unsupported | Applications start the join explicitly. The backend owns retries. |
+| `service_lora_set_auto_join_period(uint32_t auto_join_period)` | — | Unsupported | Applications start the join explicitly. The backend owns retries. |
+| `service_lora_get_auto_join_max_cnt(void)` | — | Unsupported | Applications start the join explicitly. The backend owns retries. |
+| `service_lora_set_auto_join_max_cnt(uint32_t auto_join_period)` | — | Unsupported | Applications start the join explicitly. The backend owns retries. |
 | `service_lora_get_last_recv(uint8_t *port, uint8_t *buff, uint32_t len)` | `rzi_lorawan_register_callbacks(const struct rzi_lorawan_callbacks *callbacks)` | Partial | No last-payload getter. DOWNDATA supplies port/data; copy in the callback for later reads. |
 | `service_lora_set_che(uint8_t sub_band)` | `rzi_lorawan_set_sub_band(uint8_t sub_band)` | Partial | US915/AU915 only: zero selects all; 1-8 select eight narrowband channels and the associated wideband channel. The historical RUI3 review found no implementation of this declaration in service_lora*.c. |
 | `service_lora_get_che(void)` | `rzi_lorawan_get_sub_band(uint8_t *sub_band)` | Partial | US915/AU915 only: zero selects all; 1-8 select eight narrowband channels and the associated wideband channel. The historical RUI3 review found no implementation of this declaration in service_lora*.c. |
@@ -109,7 +109,7 @@ Feature mapping does not promise signature, error, or timing compatibility. Mapp
 | `service_lora_get_chs(void)` | `rzi_lorawan_get_fixed_channel(uint32_t *frequency_hz)` | Partial | Fixed channel in Hz, expressed as a view of the stored channel mask. |
 | `service_lora_set_chs(uint32_t frequency)` | `rzi_lorawan_set_fixed_channel(uint32_t frequency_hz)` | Partial | Fixed channel in Hz, expressed as a view of the stored channel mask. |
 | `service_lora_register_recv_cb(service_lora_recv_cb callback)` | `rzi_lorawan_register_callbacks(const struct rzi_lorawan_callbacks *callbacks)` | Mapped | Unified on_event subscription; select DOWNDATA. Event types define data/error semantics. |
-| `service_lora_register_join_cb(service_lora_join_cb callback)` | `rzi_lorawan_register_callbacks(const struct rzi_lorawan_callbacks *callbacks)` | Mapped | Unified on_event subscription; select JOINED/JOIN_FAILED. |
+| `service_lora_register_join_cb(service_lora_join_cb callback)` | `rzi_lorawan_register_callbacks(const struct rzi_lorawan_callbacks *callbacks)` | Mapped | Unified on_event subscription; select JOINED/JOINFAIL. |
 | `service_lora_register_send_cb(service_lora_send_cb callback)` | `rzi_lorawan_register_callbacks(const struct rzi_lorawan_callbacks *callbacks)` | Mapped | Unified on_event subscription; select TXDONE. |
 | `service_lora_register_linkcheck_cb(service_lora_linkcheck_cb callback)` | `rzi_lorawan_register_callbacks(const struct rzi_lorawan_callbacks *callbacks)` | Mapped | Unified on_event subscription; select LINK_CHECK. |
 | `service_lora_register_timereq_cb(service_lora_timereq_cb callback)` | `rzi_lorawan_register_callbacks(const struct rzi_lorawan_callbacks *callbacks)` | Mapped | Unified on_event subscription; select LORAWAN_MAC_TIME. |

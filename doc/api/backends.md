@@ -185,10 +185,11 @@ USP / LoRa Basics Modem is the reference. The private contract in
 `src/lorawan/backend/lorawan_backend.h` is written in LBM terms, and the Zephyr
 backend exists to prove a second stack can sit behind it. A backend:
 
-- keeps sending Join-Requests after `join()`, reporting each failure with
-  `JOIN_FAILED`, until it joins or `leave()` is called. The service counts
-  attempts and calls `leave()`; it never re-issues `join()`. The Zephyr
-  backend emulates this with a delayed work item;
+- schedules OTAA Join-Requests after `join()` and reports each failed
+  attempt with `JOINFAIL`. LBM manages regional backoff and stops
+  the sequence on successful activation or leave. The Zephyr backend uses a
+  delayed work item and returns `-RZI_ERR_BUSY` on cancellation while the
+  join work is running. See [Zephyr LoRaWAN backend](zephyr-backend.md);
 - owns the protocol state: joined state, current data rate, busy state
   (`is_busy` is mandatory) and the enabled uplink data rates for the region
   (`get_enabled_data_rates`). The service keeps no shadow copies;
@@ -233,8 +234,10 @@ library include path so backends write `#include "usp_platform.h"`.
   the next acquire resumes it without repeating vendor initialization;
 - `rzi_usp_lock()` / `rzi_usp_unlock()` take the recursive `rac_api_mutex`;
   unlock wakes the USP thread so queued requests run promptly;
-- `rzi_usp_set_event_handler()` routes LBM events to the LoRaWAN backend and
-  replays a modem RESET seen before the handler was installed;
+- `rzi_usp_set_event_handler()` routes LBM events to the LoRaWAN backend. An
+  undelivered RESET is replayed once with its original payload. Reattaching
+  after that event was delivered configures the service without replaying
+  RESET again;
 - `rzi_usp_result()` is the single LBM-to-`RZI_ERR_*` mapping.
 
 The LoRaWAN-only LBM internals stay with the LoRaWAN backend.

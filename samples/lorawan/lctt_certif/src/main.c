@@ -12,9 +12,7 @@ LOG_MODULE_REGISTER(rzi_lctt, LOG_LEVEL_INF);
 #define USER_NODE      DT_PATH(zephyr_user)
 #define LORAWAN_REGION RZI_LORAWAN_REGION_EU_868
 
-static K_SEM_DEFINE(stack_ready, 0, 1);
-
-static const char *tx_status_str(enum rzi_lorawan_tx_status status)
+static const char *tx_status_str(enum rzi_lorawan_event_txdone_status status)
 {
 	switch (status) {
 	case RZI_LORAWAN_EVENT_TXDONE_SENT:
@@ -59,19 +57,15 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 {
 	ARG_UNUSED(user_data);
 	switch (event->type) {
-	case RZI_LORAWAN_EVENT_READY:
-		k_sem_give(&stack_ready);
-		break;
-	case RZI_LORAWAN_EVENT_STATE_CHANGED:
-		if (event->state == RZI_LORAWAN_STATE_READY) {
-			k_sem_give(&stack_ready);
-		}
-		break;
 	case RZI_LORAWAN_EVENT_JOINED:
 		LOG_INF("Joined");
 		break;
-	case RZI_LORAWAN_EVENT_JOIN_FAILED:
-		LOG_WRN("Join failed: %s", rzi_err_str(event->error));
+	case RZI_LORAWAN_EVENT_JOINFAIL:
+		if (event->error == 0) {
+			LOG_WRN("Join attempt failed");
+		} else {
+			LOG_WRN("Join attempt failed: %s", rzi_err_str(event->error));
+		}
 		break;
 	case RZI_LORAWAN_EVENT_TXDONE:
 		log_uplink_done(&event->tx);
@@ -81,8 +75,8 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 			event->downlink.port, (unsigned int)event->downlink.size,
 			event->downlink.rssi_dbm, event->downlink.snr_quarter_db);
 		break;
-	case RZI_LORAWAN_EVENT_CLASS_B:
-		LOG_INF("CLASS_B: %s", class_b_str(event->class_b));
+	case RZI_LORAWAN_EVENT_CLASS_B_STATUS:
+		LOG_INF("CLASS_B_STATUS: %s", class_b_str(event->class_b));
 		break;
 	case RZI_LORAWAN_EVENT_ERROR:
 		LOG_ERR("Error: %s", rzi_err_str(event->error));
@@ -142,8 +136,6 @@ int main(void)
 		LOG_ERR("LoRaWAN init failed: %s", rzi_err_str(rc));
 		return rc;
 	}
-
-	k_sem_take(&stack_ready, K_FOREVER);
 
 	rc = rzi_lorawan_get_certification_mode(&enabled);
 	if (rc != 0) {
