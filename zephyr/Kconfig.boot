@@ -21,3 +21,8 @@ config RZI_MCUBOOT_DUAL_SLOT
 	  signed image there. rak3372_f keeps that slot on the
 	  on-module MX25L400. Single-slot boards such as rak3172/stm32wle5xx/rzi
 	  (256 KiB internal, no external NOR) leave this off.
+
+config RZI_BOOT_RESET_CAUSE
+	def_bool $(dt_nodelabel_enabled,rzi_reset_cause)
+	select RETAINED_MEM
+	select RETENTION

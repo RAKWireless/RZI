@@ -15,13 +15,9 @@
 
 &sram0 {
 	retainedmem {
-		compatible = "zephyr,retained-ram";
-		#address-cells = <1>;
-		#size-cells = <1>;
-
 		dfu_boot_mode: retention@0 {
 			compatible = "zephyr,retention";
-			reg = <0x0 0x20>;
+			reg = <0x0 0x10>;
 			prefix = [52 5a 49 44];
 			checksum = <1>;
 		};

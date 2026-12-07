@@ -4,6 +4,19 @@
 /* Reserve an aligned block in SRAM1 for both images. SRAM1 survives NRST. */
 &sram0 {
 	reg = <0x20000000 0x20>;
+
+	retainedmem {
+		compatible = "zephyr,retained-ram";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		rzi_reset_cause: retention@10 {
+			compatible = "zephyr,retention";
+			reg = <0x10 0x10>;
+			prefix = [52 5a 52 43];
+			checksum = <4>;
+		};
+	};
 };
 
 / {

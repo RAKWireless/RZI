@@ -163,6 +163,10 @@ There is no slot1, so FUOTA is not available.
 The AT sample can also use [MCUboot serial DFU](../../samples/at/README.rst#rak3372-f-mcuboot-serial-dfu)
 to upload a signed image to the external secondary slot over LPUART1.
 
+With serial DFU enabled, MCUboot saves the Zephyr hwinfo reset flags in SRAM
+before clearing the hardware flags. Applications can read the saved bitmask
+with `rzi_boot_get_reset_cause()` from `<rzi/boot.h>`.
+
 ```bash
 west build -p always --sysbuild \
   -b rak3372_f/stm32wle5xx \

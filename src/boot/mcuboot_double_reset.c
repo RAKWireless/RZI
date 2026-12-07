@@ -10,6 +10,7 @@
 #include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/retention/bootmode.h>
+#include <zephyr/retention/retention.h>
 
 /* Application-private boot mode, distinct from the MCUboot recovery request. */
 #define RESET_ARMED     0xa7U
@@ -28,23 +29,31 @@ static void indicate_reset_window(bool active)
 
 static int detect_double_reset(void)
 {
+	const struct device *snapshot = DEVICE_DT_GET(DT_NODELABEL(rzi_reset_cause));
 	uint32_t cause;
 	int rc;
 
-	if (hwinfo_get_reset_cause(&cause) != 0 || cause != RESET_PIN) {
+	if (hwinfo_get_reset_cause(&cause) != 0) {
+		(void)retention_clear(snapshot);
+		return bootmode_clear();
+	}
+
+	if (retention_write(snapshot, 0, (const uint8_t *)&cause, sizeof(cause)) != 0) {
+		(void)retention_clear(snapshot);
+	}
+
+	/* STM32 reset flags accumulate until cleared. Use this boot's snapshot. */
+	rc = hwinfo_clear_reset_cause();
+	if (rc != 0) {
+		(void)bootmode_clear();
+		return rc;
+	}
+	if (cause != RESET_PIN) {
 		return bootmode_clear();
 	}
 
 	if (bootmode_check(RESET_ARMED) == 1) {
 		return bootmode_set(BOOT_MODE_TYPE_BOOTLOADER);
-	}
-
-	/* Keep other reset causes available to the application. Clearing a
-	 * pin-only reset here makes the next reset cause unambiguous.
-	 */
-	rc = hwinfo_clear_reset_cause();
-	if (rc != 0) {
-		return rc;
 	}
 	rc = bootmode_set(RESET_ARMED);
 	if (rc != 0) {

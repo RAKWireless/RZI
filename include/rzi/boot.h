@@ -8,6 +8,7 @@
 #define RZI_BOOT_H
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <zephyr/toolchain.h>
 
 #include <rzi/err.h>
@@ -105,6 +106,23 @@ const char *rzi_boot_swap_name(int next_swap);
  * @retval -RZI_ERR_IO The trailer could not be read.
  */
 __must_check int rzi_boot_get_status(struct rzi_boot_status *status);
+
+/**
+ * @brief Read the reset cause recorded by MCUboot before it cleared the flags.
+ *
+ * The snapshot remains available for the lifetime of the running image.
+ *
+ * @param[out] cause Reset bitmask using Zephyr hwinfo RESET_* flags.
+ *
+ * @retval 0 Snapshot read.
+ * @retval -RZI_ERR_INVALID cause is NULL.
+ * @retval -RZI_ERR_NO_DATA No valid snapshot is available.
+ * @retval -RZI_ERR_NOT_SUPPORTED Reset-cause retention is not enabled.
+ * @return A mapped RZI error if the retention device cannot be read.
+ *
+ * @note Thread context only.
+ */
+__must_check int rzi_boot_get_reset_cause(uint32_t *cause);
 
 /** @} */
 
