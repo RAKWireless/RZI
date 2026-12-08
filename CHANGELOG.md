@@ -13,6 +13,16 @@
 
 ### Changed
 
+- RAK3172 and RAK3372-F follow the RAK19007 LED aliases, with `led0` for
+  green (PA0) and `led1` for blue (PA1). RAK3372-F also uses the labels
+  `Green LED` and `Blue LED` and retains the `&led1` and `&led2` node labels.
+- RAK3172 (RZI) and RAK3372-F default to SysTick as the system timer and
+  the LSE-clocked RTC for low-power wakeup. Both boards disable LPTIM1 and
+  offer STOP1 and STOP2 to the system power policy.
+- RAK3372-F defaults I2C2, SPI1 and the AES accelerator to disabled.
+  Applications using these peripherals can enable them in a devicetree overlay.
+- RAK3172 and RAK3372-F use HSI16 and the receive FIFO on LPUART1 for
+  115200-baud wakeup from STOP. Applications inherit this board configuration.
 - LinkCheck, PingSlotInfo and DeviceTime callbacks report their answer status
   through `event->link_check.status`, `event->class_b_ping_slot_info.status`
   and `event->lorawan_mac_time.status` respectively, matching LBM's event

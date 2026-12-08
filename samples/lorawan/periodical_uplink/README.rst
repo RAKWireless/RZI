@@ -235,8 +235,7 @@ the normal build, so progress logs and periodic reporting remain available:
   board configurations. Zephyr's native policy selects the STOP substate.
   They use SysTick while running and an LSE-clocked RTC
   counter as the low-power companion in STOP2. RTC subseconds provide a
-  16384 Hz tick. The sample disables LPTIM1 and enables RTC on both boards;
-  board defaults outside this sample retain their existing timer selection.
+  16384 Hz tick. Both boards supply this timer configuration and disable LPTIM1.
   Device PM suspends and resumes peripherals around system sleep.
 * RAK3362 routes radio DIO1 (P0.01) through GPIO PORT sense. Runtime device
   PM suspends SPI22 between transfers. Radio interrupts are handled by the
@@ -271,9 +270,7 @@ For example, build the silent RAK3172-F image with:
 
 Compare the normal and silent builds on hardware with the debugger
 disconnected. Verify repeated uplinks, RX1/RX2 downlinks and elapsed time
-across STOP2. The RTC companion is an alternative to the board's LPTIM
-system timer; RTC subseconds add power consumption, so lower current than
-LPTIM is not assumed. RAK4631 keeps its existing configuration.
+across STOP2. RTC subseconds add power consumption.
 
 Expected output
 ***************

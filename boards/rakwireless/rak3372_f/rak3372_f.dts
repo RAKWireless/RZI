@@ -13,6 +13,8 @@
 
 /dts-v1/;
 #include <rakwireless/rzi_rak3172_f.dtsi>
+#include <rakwireless/rzi_stm32wl_lpuart1.dtsi>
+#include <rakwireless/rzi_stm32wl_low_power.dtsi>
 #include <zephyr/dt-bindings/gpio/gpio.h>
 #include "rak3372_f-partitions.dtsi"
 
@@ -23,7 +25,6 @@
 	chosen {
 		zephyr,console = &lpuart1;
 		zephyr,shell-uart = &lpuart1;
-		zephyr,system-timer = &lptim1;
 		zephyr,lorawan-transceiver = &lora;
 	};
 
@@ -31,28 +32,25 @@
 		compatible = "gpio-leds";
 
 		/* RAK3372-F carrier: LED1=PA0, LED2=PA1 */
-		led1: led_1 {
+		green_led: led1: led_1 {
 			gpios = <&gpioa 0 GPIO_ACTIVE_HIGH>;
-			label = "LED1";
+			label = "Green LED";
 		};
 
-		led2: led_2 {
+		blue_led: led2: led_2 {
 			gpios = <&gpioa 1 GPIO_ACTIVE_HIGH>;
-			label = "LED2";
+			label = "Blue LED";
 		};
 	};
 
 	aliases {
-		led0 = &led1;
+		led0 = &green_led;
+		led1 = &blue_led;
 		lora0 = &lora;
 		rzi-at-uart = &lpuart1;
 		watchdog0 = &iwdg;
 		spi-flash0 = &ext_flash;
 	};
-};
-
-&lptim1 {
-	status = "okay";
 };
 
 &usart1 {
@@ -64,19 +62,15 @@
 };
 
 &i2c2 {
-	status = "okay";
+	status = "disabled";
 };
 
 &spi1 {
-	status = "okay";
-};
-
-&rtc {
-	status = "okay";
+	status = "disabled";
 };
 
 &aes {
-	status = "okay";
+	status = "disabled";
 };
 
 &rng {

@@ -4,7 +4,7 @@
  * RAK3172-F WisDuo module: STM32WLE5JC (UFBGA73), 32 MHz TCXO on OSC_IN
  * supplied by PB0-VDD_TCXO, 32.768 kHz crystal, and the on-chip sub-GHz
  * radio, plus the 512 KiB Macronix SPI NOR wired inside the module on SPI2.
- * USART, I2C2, and SPI1 are configured here; the carrier enables them.
+ * USART, I2C2, and SPI1 pin assignments are available to boards and applications.
  *
  * The NOR is not brought out to the pads:
  *   PB9 CS, PB10 SCK, PC1 MOSI, PC2 MISO, PC0 WP#/SIO2, PC3 HOLD#/SIO3.

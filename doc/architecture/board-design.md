@@ -98,7 +98,7 @@ Bindings interpret properties by compatible; they are not extra overriding layer
 
 Chosen/alias properties merge individually. A later property replaces the same name; untouched properties remain. Reference existing nodes rather than redeclaring radios.
 
-The [RAK3172 sample overlay](https://github.com/RAKWireless/RZI/blob/main/samples/lorawan/periodical_uplink/boards/rak3172_stm32wle5xx_rzi.overlay) explicitly includes ../app.overlay. Do not assume automatic app.overlay stacking when a board-specific overlay is selected. Board selection chooses the board DTS; application overlays need not include it. Check selected overlay logs and final zephyr.dts.
+On both RAK3172 targets, the periodic-uplink sample loads [app.overlay](https://github.com/RAKWireless/RZI/blob/main/samples/lorawan/periodical_uplink/app.overlay) for its LoRaWAN credentials. The board supplies the console, system timer, RTC wakeup source, and STOP1/STOP2 states.
 
 RAK4631's semtech,sx1262-new binding comes from usp_zephyr. A switch to Zephyr LoRa requires coordinated compatible, properties, and Kconfig changes.
 

@@ -2,6 +2,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <../boards/rakwireless/rak3172/rak3172.dts>
+#include <rakwireless/rzi_stm32wl_lpuart1.dtsi>
+#include <rakwireless/rzi_stm32wl_low_power.dtsi>
 
 /* 256 KiB internal flash: one application slot and separate NVM areas. */
 &flash0 {
@@ -19,6 +21,7 @@
 
 	aliases {
 		led0 = &green_led;
+		led1 = &blue_led;
 		rzi-at-uart = &lpuart1;
 	};
 };
@@ -45,10 +48,6 @@
 };
 
 /* Preserve the validated board's peripheral enablement. */
-&rtc {
-	status = "disabled";
-};
-
 &aes {
 	status = "disabled";
 };
