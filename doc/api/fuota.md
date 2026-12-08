@@ -33,12 +33,11 @@ rzi_lorawan_init() -> automatic rzi_fuota_init()
   -> Class C multicast writes reconstructed bytes into the selected partition
   -> sample pauses business and log uplinks throughout reception and installation
   -> after reconstruction, verify the optional 32-byte @RAK trailer in place
-  -> accepted package or wrong-model full image on a Class A device:
-     stop multicast reception, switch to Class A and wait
-  -> natural multicast timeout (SESSION_ENDED) wakes the sample main thread
-  -> send one unconfirmed empty uplink with no FPort, then retry every 5 seconds
+  -> wait for the natural multicast timeout (SESSION_ENDED)
+  -> original Class A: attempt one empty unconfirmed uplink with no FPort every 5 seconds
+  -> original Class C: confirm the multicast group stopped, restore unicast RXC and listen
   -> local FragStatusAns transmission or exchange deadline, then wait for radio idle
-  -> wrong-model full image: erase the candidate, persist the refusal and reboot on the current image
+  -> rejected header on this path: erase the candidate, persist the refusal and reboot on the current image
   -> accepted full image: request MCUboot TEST; delta: restore slot1, then request MCUboot TEST
   -> reboot; normal application and log uplinks resume on the new boot
 ```
@@ -49,12 +48,22 @@ sample may sleep according to board PM policy. Its periodic business
 interval does not drive the exchange. A successful transfer callback can
 precede TEST and leaves business and log transmission paused.
 
-For a wrong-model full image on a Class A device, reconstruction latches the
-model mismatch. At the natural window end the Service records reason `0x12`
-and opens the same status exchange as for an accepted image. TS004 reports
-fragment reception. The subsequent plain reboot preserves the running image
-and the sample reports the refusal after reboot. An exchange deadline still
-allows the refusal to finish if the server never requests status.
+Full images and RAK0 packages follow the same status exchange on header success
+or refusal. The service keeps the precise refusal reason for the FPort 101
+report after rejoin. Only accepted delta packages reach patch restoration.
+
+For original Class A, the 35-second deadline starts at the natural multicast
+timeout. For original Class C, it starts once the modem successfully restores
+unicast RXC after timeout. A failure to stop multicast or restore the class
+ends the round with an error. Only a FragStatusAns transmitted for this round
+during the exchange can finish it early. Pending control traffic or a busy
+radio delays the final action. During this Class C exchange, a standalone FPort 201
+status request on unicast RXC schedules the fragmentation task immediately.
+The task submits the status answer for timed TX 200 ms after launch.
+
+For incomplete reception, original Class A uses the same polling window before
+reporting failure. Original Class C reports failure upon closing the multicast
+window. In both cases the device continues operating.
 
 Provision AppKey with `rzi_lorawan_set_app_key()` and the separate
 ChirpStack Gen App Key with `rzi_lorawan_set_gen_app_key()`. On USP,
@@ -69,13 +78,14 @@ private backend join configurations.
    - Fragmented Data Block Transport **v1**
 2. Set Expected uplink interval to 5–10 seconds. ChirpStack checks unicast
    step completion on that interval; a longer interval looks like a stall
-   in Multicast Setup.
+   in Multicast Setup. For fragmentation-status acceptance testing, use a
+   dedicated 15-second profile and record the actual interval with the result.
 3. Fill the device OTAA keys: AppKey and Gen App Key.
 4. Create a FUOTA deployment:
    - Multicast group type: **Class C**
    - Use one active window per DUT and let it expire naturally. Configure the
      server to request fragmentation status after the multicast session timeout
-     (`AFTER_SESSION_TIMEOUT`). The sample starts polling at the natural end.
+     (`AFTER_SESSION_TIMEOUT`). The sample starts polling at the natural end on original Class A.
      Allow 30 seconds for the request plus one 5-second scheduling interval.
      A busy radio or pending control answer defers installation until idle.
    - Let ChirpStack compute fragment size and multicast timeout. EU868
@@ -133,7 +143,8 @@ The service derives the logical image or patch length from its format, reads
 the optional trailer there, and validates it when present. It initiates the
 test upgrade automatically. Applications providing `process_needed` keep
 calling the service from their application thread. Applications without the
-callback retain the existing end-of-window installation policy.
+callback passively wait for FragStatusAns or the deadline. The LoRaWAN
+dispatcher then handles the installation.
 
 Without `CONFIG_IMG_MANAGER`, installation returns `-RZI_ERR_NOT_SUPPORTED`.
 `rzi_fuota_read_image()` can still read the stored bytes from the partition

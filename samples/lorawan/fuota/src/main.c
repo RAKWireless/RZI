@@ -40,7 +40,7 @@ LOG_MODULE_REGISTER(rzi_fuota_sample, LOG_LEVEL_INF);
 #define AT_UART_NODE       DT_ALIAS(rzi_at_uart)
 #define RETRY_DELAY_S      5
 #define RETRY_DELAY        K_SECONDS(RETRY_DELAY_S)
-#define UPLINK_INTERVAL_MS 5000
+#define UPLINK_INTERVAL_MS 15000
 
 #if !DT_NODE_EXISTS(AT_UART_NODE)
 #error "The board overlay must define the rzi-at-uart alias"
@@ -759,9 +759,12 @@ int main(void)
 	next_uplink = k_uptime_get();
 	for (;;) {
 		bool poll = false;
-		uint32_t wait_ms = UINT32_MAX;
+		uint32_t wait_ms;
 
 		ignore_result(rzi_fuota_process(&poll));
+		fuota_result_poll();
+		/* Service control polls take priority, then due logs, then business data. */
+		wait_ms = poll ? 0U : uplink_log_rzi_process();
 		int64_t now = k_uptime_get();
 
 		if (poll) {
@@ -779,10 +782,11 @@ int main(void)
 			}
 			next_uplink = now + UPLINK_INTERVAL_MS;
 		}
-		fuota_result_poll();
 		if (!uplink_log_rzi_paused()) {
-			wait_ms = (uint32_t)MAX(next_uplink - k_uptime_get(), 0);
+			uint32_t business_wait = (uint32_t)MAX(next_uplink - k_uptime_get(), 0);
+
+			wait_ms = MIN(wait_ms, business_wait);
 		}
-		uplink_log_rzi_poll(wait_ms);
+		uplink_log_rzi_wait(wait_ms);
 	}
 }

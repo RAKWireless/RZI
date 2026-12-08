@@ -67,6 +67,8 @@ enum rzi_lorawan_backend_fuota_kind {
 	RZI_LORAWAN_BACKEND_FUOTA_CLASS_CAPTURED,
 	/** A fragmentation StatusAns or DeleteAns finished local transmission. */
 	RZI_LORAWAN_BACKEND_FUOTA_CONTROL_DONE,
+	/** Post-window work for a service without an application worker. */
+	RZI_LORAWAN_BACKEND_FUOTA_EXCHANGE_DUE,
 };
 
 /**

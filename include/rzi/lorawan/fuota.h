@@ -25,9 +25,10 @@ extern "C" {
  *  remain inside the selected backend. On USP the fragmentation descriptor
  *  selects the store. Descriptor 0 writes the MCUboot secondary slot. RAK0
  *  (0x304B4152) writes fuota_delta for patch restoration into the secondary
- *  slot. With process_needed registered, validated candidates enter Class A
- *  standby until the single multicast window expires. The service then
- *  coordinates the fragmentation status exchange before installation.
+ *  slot. Both packages wait for the natural multicast timeout. Original Class A
+ *  can poll for fragmentation status. Original Class C restores its unicast
+ *  RXC and waits for a query. Header refusal leads to a plain reboot after
+ *  the exchange.
  *
  *  @since 0.1.0
  *  @version 0.1.0
@@ -111,7 +112,7 @@ struct rzi_fuota_callbacks {
 	 * Persist the current failure and return zero to reboot, or a negative
 	 * RZI error to stay up. Called without the service mutex. */
 	int (*prepare_plain_reboot)(void *user_data);
-	/** Opt in to the Class A post-multicast status exchange. Wake the application
+	/** Process post-multicast work on the application thread. Wake the application
 	 * thread to call rzi_fuota_process(). This callback can run on the system
 	 * workqueue and must not block or access the modem. Register before reception.
 	 */
@@ -122,7 +123,10 @@ struct rzi_fuota_callbacks {
  * @brief Process a pending status exchange or installation from the application thread.
  *
  * Call after a process_needed wake. The service owns the deadline and busy retries.
- * With a verified full or delta package, a natural session end starts the exchange.
+ * Original Class A can poll for 35 seconds from the natural session end, including
+ * incomplete reception. For a reconstructed package, original Class C waits up to
+ * 35 seconds after unicast RXC restoration. A matching local FragStatusAns permits
+ * early completion once the radio and pending control transmissions are idle.
  * @param[out] poll True when the application should attempt one unconfirmed empty
  * uplink immediately. False when idle, busy, installing or awaiting another wake.
  * @return Zero on success or a negative RZI error. Single application thread only;
@@ -276,7 +280,7 @@ __must_check int rzi_fuota_read_image(size_t offset, void *buffer, size_t size);
  * @brief Request a MCUboot test upgrade and reboot.
  *
  * On USP a descriptor 0 image is already in the secondary slot. This writes
- * the upgrade trailer and reboots. In the opt-in flow the service opens the
+ * the upgrade trailer and reboots. The service opens the
  * installation gate after local StatusAns transmission or the exchange deadline,
  * once the radio and control answers are idle. A delta first restores slot1.
  * A new request is rejected while installation is already active or while

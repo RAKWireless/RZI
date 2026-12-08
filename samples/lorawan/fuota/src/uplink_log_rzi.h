@@ -25,17 +25,17 @@ bool uplink_log_rzi_paused(void);
 
 /**
  * Forward every LoRaWAN event. Runs in the RZI dispatcher thread; it only
- * records state and wakes the thread blocked in uplink_log_rzi_poll().
+ * records state and wakes the thread blocked in uplink_log_rzi_wait().
  */
 void uplink_log_rzi_on_lorawan_event(const struct rzi_lorawan_event *event);
 
-/**
- * Deliver the last transmit result, run the library, then sleep until the
- * library needs another pass, a wakeup arrives or max_wait_ms elapses.
- */
-void uplink_log_rzi_poll(uint32_t max_wait_ms);
+/** Process due log transmissions; return milliseconds to the next deadline or UINT32_MAX. */
+uint32_t uplink_log_rzi_process(void);
 
-/** Wake the thread blocked in uplink_log_rzi_poll(). */
+/** Wait up to wait_ms for a radio, journal or FUOTA service event. */
+void uplink_log_rzi_wait(uint32_t wait_ms);
+
+/** Wake the thread blocked in uplink_log_rzi_wait(). */
 void uplink_log_rzi_wakeup(void);
 
 /** RSSI in dBm of the last downlink, or -180 before any downlink. */

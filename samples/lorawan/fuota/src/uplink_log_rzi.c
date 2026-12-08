@@ -17,6 +17,9 @@ static K_MUTEX_DEFINE(lib_lock);
 static K_SEM_DEFINE(wake, 0, 1);
 static atomic_t business_paused;
 
+/* Give the MAC one minute after each successful join before sending FPort 101. */
+static K_TIMER_DEFINE(join_settle_timer, NULL, NULL);
+
 void uplink_log_rzi_set_paused(bool pause)
 {
 	atomic_set(&business_paused, pause);
@@ -30,6 +33,7 @@ bool uplink_log_rzi_paused(void)
 
 /* Accessed under lib_lock, including asynchronous TXDONE delivery. */
 static uint32_t expected_tx_id;
+static int64_t fuota_event_due_ticks;
 static atomic_t tx_fail_count;
 static atomic_t last_rssi = ATOMIC_INIT(-180);
 static atomic_t last_snr;
@@ -40,12 +44,23 @@ static uint32_t port_uptime_sec(void *ctx)
 	return k_uptime_seconds();
 }
 
+static void port_boot_finished(void *ctx)
+{
+	ARG_UNUSED(ctx);
+	fuota_event_due_ticks = k_uptime_ticks() + k_ms_to_ticks_ceil64(5000);
+}
+
 static int port_send(void *ctx, const uint8_t *frame, size_t size, bool confirmed)
 {
 	int rc;
 
 	ARG_UNUSED(ctx);
-	if (uplink_log_rzi_paused()) {
+	if (uplink_log_rzi_paused() || k_timer_remaining_ticks(&join_settle_timer) > 0) {
+		return -RZI_ERR_BUSY;
+	}
+	/* Byte 5 carries the event domain in its low nibble. */
+	if (frame[2] == UPLINK_LOG_TYPE_EVENT && (frame[5] & 0x0f) == UPLINK_LOG_EVENT_DOMAIN_FUOTA &&
+	    k_uptime_ticks() < fuota_event_due_ticks) {
 		return -RZI_ERR_BUSY;
 	}
 	rc = rzi_lorawan_send_tracked(UPLINK_LOG_FPORT, frame, size,
@@ -85,6 +100,7 @@ static const struct uplink_log_port port = {
 	.lock = port_lock,
 	.unlock = port_unlock,
 	.wakeup = port_wakeup,
+	.boot_finished = port_boot_finished,
 };
 
 int uplink_log_rzi_init(const struct uplink_log_options *options)
@@ -120,6 +136,7 @@ void uplink_log_rzi_on_lorawan_event(const struct rzi_lorawan_event *event)
 {
 	switch (event->type) {
 	case RZI_LORAWAN_EVENT_JOINED:
+		k_timer_start(&join_settle_timer, K_MINUTES(1), K_NO_WAIT);
 		set_link(true);
 		break;
 	case RZI_LORAWAN_EVENT_JOIN_FAILED:
@@ -151,11 +168,11 @@ void uplink_log_rzi_on_lorawan_event(const struct rzi_lorawan_event *event)
 	}
 }
 
-void uplink_log_rzi_poll(uint32_t max_wait_ms)
+uint32_t uplink_log_rzi_process(void)
 {
 	static bool drain_paused;
 	bool pause = uplink_log_rzi_paused();
-	uint64_t wait_ms = max_wait_ms;
+	k_ticks_t remaining = k_timer_remaining_ticks(&join_settle_timer);
 	uint32_t next;
 
 	if (pause != drain_paused) {
@@ -165,10 +182,15 @@ void uplink_log_rzi_poll(uint32_t max_wait_ms)
 			drain_paused = pause;
 		}
 	}
-	next = uplink_log_process();
-	if (next != UPLINK_LOG_NO_DEADLINE) {
-		wait_ms = MIN(wait_ms, (uint64_t)next * MSEC_PER_SEC);
+	if (remaining > 0) {
+		return k_ticks_to_ms_ceil32(remaining);
 	}
+	next = uplink_log_process();
+	return MIN((uint64_t)next * MSEC_PER_SEC, UINT32_MAX);
+}
+
+void uplink_log_rzi_wait(uint32_t wait_ms)
+{
 	(void)k_sem_take(&wake, wait_ms == UINT32_MAX ? K_FOREVER : K_MSEC(wait_ms));
 }
 

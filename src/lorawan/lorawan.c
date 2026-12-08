@@ -71,9 +71,14 @@ static void update_class_c_power_locked(bool class_c)
 }
 #endif
 
+int rzi_lorawan_service_post(const struct rzi_lorawan_backend_event *event)
+{
+	return k_msgq_put(&events, event, K_NO_WAIT) == 0 ? 0 : -RZI_ERR_BUSY;
+}
+
 static void queue_event(const struct rzi_lorawan_backend_event *event)
 {
-	if (k_msgq_put(&events, event, K_NO_WAIT) != 0) {
+	if (rzi_lorawan_service_post(event) != 0) {
 		atomic_set(&overflow, 1);
 	}
 }

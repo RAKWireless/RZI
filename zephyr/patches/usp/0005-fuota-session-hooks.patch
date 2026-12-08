@@ -1,7 +1,7 @@
 diff --git a/protocols/lbm_lib/smtc_modem_api/smtc_modem_api.h b/protocols/lbm_lib/smtc_modem_api/smtc_modem_api.h
 --- a/protocols/lbm_lib/smtc_modem_api/smtc_modem_api.h
 +++ b/protocols/lbm_lib/smtc_modem_api/smtc_modem_api.h
-@@ -2276,6 +2276,61 @@
+@@ -2276,6 +2276,63 @@
                                                              uint8_t nwk_skey[SMTC_MODEM_KEY_LENGTH],
                                                              uint8_t app_skey[SMTC_MODEM_KEY_LENGTH] );
  
@@ -21,6 +21,8 @@ diff --git a/protocols/lbm_lib/smtc_modem_api/smtc_modem_api.h b/protocols/lbm_l
 +    int ( *restore )( uint32_t offset, uint8_t* data, uint32_t size );
 +    /** Called after FragSessionDelete clears the session and before the next command. */
 +    void ( *session_delete )( uint32_t generation );
++    /** Optional modem-thread query for a round with restored unicast Class C. */
++    bool ( *class_c_status_exchange )( uint32_t generation );
 +};
 +
 +/** Identity of one accepted FragSessionSetup. The descriptor is little-endian. */
@@ -89,9 +91,20 @@ diff --git a/protocols/lbm_lib/smtc_modem_core/lorawan_packages/fragmented_data_
  
  /*
   * -----------------------------------------------------------------------------
-@@ -170,6 +179,10 @@
+@@ -115,6 +124,8 @@
+  */
+ 
+ #define FRAGMENTATION_PORT 201
++/* Allow time for radio setup before the scheduled unicast status uplink. */
++#define FRAGMENTATION_STATUS_TX_LEAD_MS 200U
+ #define FRAGMENTATION_ID 3
+ #define FRAGMENTATION_VERSION 1
+ 
+@@ -169,7 +180,12 @@
+     uint8_t  fragmentation_tx_payload_ans_size;
      uint16_t fragmentation_ans_delay_s;
      bool     is_pending_task;
++    bool     prompt_status;
      bool     enabled;
 +    uint8_t  control_queued;
 +    uint8_t  control_inflight;
@@ -100,7 +113,7 @@ diff --git a/protocols/lbm_lib/smtc_modem_core/lorawan_packages/fragmented_data_
  } lorawan_fragmentation_package_ctx_t;
  
  typedef struct frag_group_data_s
-@@ -189,6 +202,7 @@
+@@ -189,6 +205,7 @@
      } control;
      uint8_t  padding;
      uint32_t descriptor;
@@ -108,7 +121,7 @@ diff --git a/protocols/lbm_lib/smtc_modem_core/lorawan_packages/fragmented_data_
  } frag_group_data_t;
  
  #define frag_decoder_status_t FragDecoderStatus_t
-@@ -202,8 +216,20 @@
+@@ -202,8 +219,20 @@
  static uint8_t                nb_transmit_ans;
  static frag_session_data_t    frag_session_data[FRAGMENTATION_MAX_NB_SESSIONS];
  static FragDecoderCallbacks_t frag_decoder_callback;
@@ -129,7 +142,7 @@ diff --git a/protocols/lbm_lib/smtc_modem_core/lorawan_packages/fragmented_data_
  /* -----------------------------------------------------------------------------
   * --- PRIVATE VARIABLES -------------------------------------------------------
   */
-@@ -284,23 +310,42 @@
+@@ -284,23 +313,42 @@
  
  void lorawan_fragmentation_package_service_on_launch( void* service_id )
  {
@@ -143,19 +156,20 @@ diff --git a/protocols/lbm_lib/smtc_modem_core/lorawan_packages/fragmented_data_
 +    if( ctx->fragmentation_tx_payload_ans_size > 0 )
      {
 -        tx_protocol_manager_request(
-+        status_lorawan_t rc = tx_protocol_manager_request(
 -            TX_PROTOCOL_TRANSMIT_LORA, FRAGMENTATION_PORT, true,
 -            lorawan_fragmentation_package_ctx[*( uint8_t* ) service_id].fragmentation_tx_payload_ans,
 -            lorawan_fragmentation_package_ctx[*( uint8_t* ) service_id].fragmentation_tx_payload_ans_size,
 -            UNCONF_DATA_UP,
-+            TX_PROTOCOL_TRANSMIT_LORA, FRAGMENTATION_PORT, true, ctx->fragmentation_tx_payload_ans,
-+            ctx->fragmentation_tx_payload_ans_size, UNCONF_DATA_UP,
-             smtc_modem_hal_get_time_in_ms( ) +
+-            smtc_modem_hal_get_time_in_ms( ) +
 -                smtc_modem_hal_get_random_nb_in_range(
 -                    0, lorawan_fragmentation_package_ctx[*( uint8_t* ) service_id].fragmentation_ans_delay_s * 1000 ),
 -            lorawan_fragmentation_package_ctx[*( uint8_t* ) service_id].stack_id );
-+                smtc_modem_hal_get_random_nb_in_range( 0, ctx->fragmentation_ans_delay_s * 1000 ),
-+            ctx->stack_id );
++        uint32_t delay_ms = ctx->prompt_status ? FRAGMENTATION_STATUS_TX_LEAD_MS :
++            smtc_modem_hal_get_random_nb_in_range( 0, ctx->fragmentation_ans_delay_s * 1000 );
++        status_lorawan_t rc = tx_protocol_manager_request(
++            ctx->prompt_status ? TX_PROTOCOL_TRANSMIT_LORA_AT_TIME : TX_PROTOCOL_TRANSMIT_LORA,
++            FRAGMENTATION_PORT, true, ctx->fragmentation_tx_payload_ans, ctx->fragmentation_tx_payload_ans_size,
++            UNCONF_DATA_UP, smtc_modem_hal_get_time_in_ms( ) + delay_ms, ctx->stack_id );
 +        if( rc != OKLORAWAN )
 +        {
 +            ctx->control_inflight &= ( uint8_t ) ~0x01U;
@@ -182,7 +196,40 @@ diff --git a/protocols/lbm_lib/smtc_modem_core/lorawan_packages/fragmented_data_
      if( nb_transmit_ans > 1 )
      {
          nb_transmit_ans--;
-@@ -537,9 +582,21 @@
+@@ -342,6 +390,11 @@
+         // check if answer have to been transmit
+         if( ( frag_status == FRAG_STATUS_OK ) && ( ctx->fragmentation_tx_payload_ans_size > 0 ) )
+         {
++            ctx->prompt_status = ( rx_down_data->rx_metadata.rx_window == RECEIVE_ON_RXC ) &&
++                                 ( rx_down_data->rx_payload_size == FRAGMENTATION_SESSION_STATUS_REQ_SIZE ) &&
++                                 ( rx_down_data->rx_payload[0] == FRAGMENTATION_SESSION_STATUS_REQ ) &&
++                                 ( fuota_hooks != NULL ) && ( fuota_hooks->class_c_status_exchange != NULL ) &&
++                                 fuota_hooks->class_c_status_exchange( ctx->control_generation );
+             lorawan_fragmentation_add_task( service_id );
+         }
+         return MODEM_DOWNLINK_CONSUMED;
+@@ -449,7 +502,11 @@
+         task.id                = lorawan_fragmentation_package_ctx[service_id].task_id;
+         task.stack_id          = lorawan_fragmentation_package_ctx[service_id].stack_id;
+         task.priority          = TASK_MEDIUM_HIGH_PRIORITY;
+-        task.time_to_execute_s = smtc_modem_hal_get_time_in_s( ) + smtc_modem_hal_get_random_nb_in_range( 0, 3 );
++        task.time_to_execute_s = smtc_modem_hal_get_time_in_s( );
++        if( !lorawan_fragmentation_package_ctx[service_id].prompt_status )
++        {
++            task.time_to_execute_s += smtc_modem_hal_get_random_nb_in_range( 0, 3 );
++        }
+         if( modem_supervisor_add_task( &task ) != TASK_VALID )
+         {
+             SMTC_MODEM_HAL_PANIC( "Task not valid\n" );
+@@ -477,6 +534,7 @@
+                                                    receive_win_t fragmentation_package_rx_window, uint8_t stack_id )
+ {
+     uint8_t fragmentation_package_rx_buffer_index = 0;
++    ctx->prompt_status = false;
+     if( nb_transmit_ans <= 1 )
+     {
+         ctx->fragmentation_tx_payload_ans_size = 0;
+@@ -537,9 +595,21 @@
                      ctx->fragmentation_tx_payload_ans[ans_index++] =
                          frag_session_data[frag_index].frag_decoder_status.MatrixError & 0x01;
  
@@ -207,7 +254,7 @@ diff --git a/protocols/lbm_lib/smtc_modem_core/lorawan_packages/fragmented_data_
                  }
              }
              break;
-@@ -608,24 +665,72 @@
+@@ -608,24 +678,72 @@
                  status |= 0x04;  // frag_session index not supported
              }
  
@@ -285,7 +332,7 @@ diff --git a/protocols/lbm_lib/smtc_modem_core/lorawan_packages/fragmented_data_
              }
              if( ( ans_index + FRAGMENTATION_SESSION_SETUP_ANS_SIZE ) <= max_payload_size )
              {
-@@ -655,8 +760,15 @@
+@@ -655,8 +773,15 @@
              }
              else
              {
@@ -302,7 +349,7 @@ diff --git a/protocols/lbm_lib/smtc_modem_core/lorawan_packages/fragmented_data_
              }
              if( ( ans_index + FRAGMENTATION_SESSION_DELETE_ANS_SIZE ) <= max_payload_size )
              {
-@@ -749,6 +861,12 @@
+@@ -749,6 +874,12 @@
                                                  fragmentation_package_rx_buffer_length );
                      frag_session_data[frag_index].frag_decoder_process_status = FragDecoderProcess(
                          frag_counter, &fragmentation_package_rx_buffer[fragmentation_package_rx_buffer_index + 3] );
@@ -315,7 +362,7 @@ diff --git a/protocols/lbm_lib/smtc_modem_core/lorawan_packages/fragmented_data_
                      frag_session_data[frag_index].frag_decoder_status = FragDecoderGetStatus( );
                      SMTC_MODEM_HAL_TRACE_PRINTF( "Fuota session info:\n" );
                      SMTC_MODEM_HAL_TRACE_PRINTF( "Current fragment index = %d\n", frag_index );
-@@ -796,14 +914,56 @@
+@@ -796,14 +927,56 @@
  
  static int8_t frag_decoder_write( uint32_t addr, uint8_t* data, uint32_t size )
  {

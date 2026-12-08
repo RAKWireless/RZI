@@ -57,6 +57,9 @@ struct uplink_log_port {
 
 	/** Optional. Ask the platform to call uplink_log_process() soon. */
 	void (*wakeup)(void *ctx);
+
+	/** Optional. Called under the port lock once BOOT is ACKed or exhausts its attempts. */
+	void (*boot_finished)(void *ctx);
 };
 
 /**

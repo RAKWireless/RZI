@@ -82,8 +82,8 @@ LOG_MODULE_REGISTER(rzi_fuota, LOG_LEVEL_INF);
 #define IMAGE_HEAD_LOG            16U
 #define FUOTA_HDR_LEN             32U
 #define APPLY_CHUNK               256U
-#define FUOTA_FINISH_WAIT_S       30
 #define FUOTA_STATUS_POLL_S       5
+#define FUOTA_EXCHANGE_WAIT_S     35
 #define FUOTA_CONTROL_STATUS      BIT(0)
 #define FUOTA_CONTROL_DELETE      BIT(1)
 
@@ -124,13 +124,11 @@ struct fuota_round_state {
 	enum rzi_lorawan_class original_class;
 	uint8_t multicast_group;
 	bool group_valid;
-	bool wrong_model;
+	enum rzi_fuota_reason rejection_reason;
 	bool status_done;
 	bool delete_done;
-	bool finish_wait;
 	bool process_pending;
 	int64_t finish_deadline_ms;
-	bool hold_class_c_keepalive;
 };
 
 static struct fuota_round_state round;
@@ -281,10 +279,7 @@ static void keepalive_work_handler(struct k_work *work)
 		return;
 	}
 	if (!atomic_get(&active) || state == RZI_FUOTA_STATE_RECEIVING ||
-	    state == RZI_FUOTA_STATE_INSTALLING || round.hold_class_c_keepalive) {
-		if (round.hold_class_c_keepalive) {
-			schedule_keepalive();
-		}
+	    state == RZI_FUOTA_STATE_INSTALLING) {
 		k_mutex_unlock(&lock);
 		return;
 	}
@@ -716,21 +711,29 @@ static bool control_tx_running(void)
 #endif
 }
 
-static void finish_try_apply(void);
-
 static void finish_work_handler(struct k_work *work)
 {
-	ARG_UNUSED(work);
 	k_mutex_lock(&lock, K_FOREVER);
 	if (round.full_window == FULL_WINDOW_EXCHANGE) {
 		struct rzi_fuota_callbacks table = callbacks;
 
-		round.process_pending = true;
-		k_mutex_unlock(&lock);
-		table.process_needed(table.user_data);
-		return;
+		if (table.process_needed != NULL) {
+			round.process_pending = true;
+			k_mutex_unlock(&lock);
+			table.process_needed(table.user_data);
+			return;
+		}
+		/* Delta restoration needs the dispatcher stack when there is no app worker. */
+		const struct rzi_lorawan_backend_event event = {
+			.type = RZI_LORAWAN_BACKEND_FUOTA,
+			.fuota = {.kind = RZI_LORAWAN_BACKEND_FUOTA_EXCHANGE_DUE,
+				  .generation = round.generation},
+		};
+
+		if (rzi_lorawan_service_post(&event) != 0) {
+			k_work_reschedule(k_work_delayable_from_work(work), K_SECONDS(1));
+		}
 	}
-	finish_try_apply();
 	k_mutex_unlock(&lock);
 }
 
@@ -771,31 +774,15 @@ static void reboot_rejected_locked(void)
 	}
 }
 
-static void finish_try_apply(void)
+/* The modem can acquire backend locks. Recheck the round after this call. */
+static bool radio_busy_locked(void)
 {
-	if (!round.finish_wait || !round.image_committed) {
-		return;
-	}
-	if (!round.status_done && k_uptime_get() < round.finish_deadline_ms) {
-		return;
-	}
-	if (control_tx_running()) {
-		k_work_schedule(&finish_work, K_SECONDS(1));
-		return;
-	}
-	(void)k_work_cancel_delayable(&finish_work);
-	round.finish_wait = false;
-	round.hold_class_c_keepalive = false;
-	if (plain_reboot) {
-		reboot_rejected_locked();
-		return;
-	}
-	last_reason = RZI_FUOTA_REASON_NONE;
-	set_state_locked(RZI_FUOTA_STATE_INSTALLING);
-	notify_complete(0);
+	bool busy = true;
+
 	k_mutex_unlock(&lock);
-	(void)apply_image(true);
+	int rc = rzi_lorawan_is_busy(&busy);
 	k_mutex_lock(&lock, K_FOREVER);
+	return rc != 0 || busy;
 }
 
 static int stop_fuota_multicast(bool group_valid, uint8_t group, uint8_t mc_mask)
@@ -1064,32 +1051,32 @@ static int install_delta_pkg(size_t pkg_size)
 	}
 	return rc;
 }
-/* Caller holds lock and has claimed the round before releasing it for Flash I/O. */
-static int stage_delta_locked(size_t bytes, bool restore_class_on_error)
+static void fail_window_locked(int rc, enum rzi_fuota_reason reason)
 {
-	bool restore_c = restore_class_on_error && round.class_valid &&
-			 round.original_class == RZI_LORAWAN_CLASS_C;
+	slot_session = false;
+	image_ready = false;
+	last_error = rc;
+	last_reason = reason;
+	set_state_locked(RZI_FUOTA_STATE_FAILED);
+	notify_complete(rc);
+	if (round.delete_done && !round.image_committed) {
+		round.id_valid = false;
+	}
+	round.full_window = FULL_WINDOW_CLOSED;
+	schedule_keepalive();
+}
+
+/* Caller holds lock and has claimed the round before releasing it for Flash I/O. */
+static int stage_delta_locked(size_t bytes)
+{
 	int rc;
 
 	k_mutex_unlock(&lock);
 	rc = install_delta_pkg(bytes);
-	if (rc != 0 && restore_c) {
-		int class_rc = rzi_lorawan_set_class(RZI_LORAWAN_CLASS_C);
-
-		if (class_rc != 0) {
-			LOG_WRN("FUOTA class restore failed: %d", class_rc);
-		}
-	}
 	k_mutex_lock(&lock, K_FOREVER);
 	if (rc != 0) {
-		round.full_window = FULL_WINDOW_CLOSED;
-		last_error = rc;
-		last_reason = RZI_FUOTA_REASON_DELTA_APPLY_FAIL;
 		erase_partition(PARTITION_ID(slot1_partition));
-		image_ready = false;
-		set_state_locked(RZI_FUOTA_STATE_FAILED);
-		notify_complete(rc);
-		schedule_keepalive();
+		fail_window_locked(rc, RZI_FUOTA_REASON_DELTA_APPLY_FAIL);
 	}
 	return rc;
 }
@@ -1098,17 +1085,19 @@ static int stage_delta_locked(size_t bytes, bool restore_class_on_error)
 static void enter_status_standby(void)
 {
 	enum fuota_hdr_result result;
+	enum rzi_fuota_reason reason = RZI_FUOTA_REASON_NONE;
 	int rc;
 
 	if (!round.image_committed || callbacks.process_needed == NULL) {
 		return;
 	}
 	result = verify_stored(slot, session_bytes, target_upgrade);
-	bool wrong_model = result == FUOTA_HDR_PRODUCT && target_upgrade && round.class_valid &&
-			   round.original_class == RZI_LORAWAN_CLASS_A;
-
-	if (result != FUOTA_HDR_OK && result != FUOTA_HDR_NONE && !wrong_model) {
-		return;
+	if (result != FUOTA_HDR_OK && result != FUOTA_HDR_NONE) {
+		/* Retry a transient Flash read at the natural window end. */
+		if (result == FUOTA_HDR_IO) {
+			return;
+		}
+		reason = reason_from_header(result);
 	}
 	round.full_window = FULL_WINDOW_CLOSING;
 	bool valid = round.group_valid;
@@ -1126,102 +1115,134 @@ static void enter_status_standby(void)
 		round.full_window = FULL_WINDOW_OPEN;
 		return;
 	}
-	round.wrong_model = wrong_model;
+	round.rejection_reason = reason;
 	round.full_window = FULL_WINDOW_STANDBY;
 	image_size = session_bytes;
 	set_state_locked(RZI_FUOTA_STATE_VERIFYING);
-	if (wrong_model) {
+	if (reason == RZI_FUOTA_REASON_HDR_DEVICE) {
 		LOG_WRN("FUOTA wrong model, Class A standby until multicast timeout");
+	} else if (reason != RZI_FUOTA_REASON_NONE) {
+		LOG_WRN("FUOTA header refused (%d), Class A standby until multicast timeout",
+			reason);
 	} else {
 		LOG_INF("FUOTA verified, Class A standby until multicast timeout");
 	}
 }
 
-static void finish_window(void)
+/* Read by the modem thread without taking the service lock. Zero means no exchange. */
+static atomic_t class_c_exchange_generation;
+
+static bool fuota_class_c_status_exchange(uint32_t generation)
 {
-	enum fuota_hdr_result result;
-	bool committed;
-	bool install;
-	bool class_c;
-	bool group_valid;
-	enum rzi_lorawan_class original;
-	uint8_t group;
-	uint8_t mc_mask;
-	size_t bytes;
-	int rc;
+	return generation != 0U && generation == (uint32_t)atomic_get(&class_c_exchange_generation);
+}
 
-	k_mutex_lock(&lock, K_FOREVER);
-	committed = slot_session && round.image_committed && session_bytes != 0U;
-	install = target_upgrade;
-	class_c = round.class_valid && round.original_class == RZI_LORAWAN_CLASS_C;
-	original = round.class_valid ? round.original_class : RZI_LORAWAN_CLASS_A;
-	group_valid = round.group_valid;
-	group = round.multicast_group;
-	mc_mask = round.mc_mask;
-	bytes = session_bytes;
-	k_mutex_unlock(&lock);
+/* Called only for the natural multicast session end, with the service lock held. */
+static void finish_window_locked(void)
+{
+	bool standby = round.full_window == FULL_WINDOW_STANDBY;
+	enum rzi_lorawan_class original =
+		round.class_valid ? round.original_class : RZI_LORAWAN_CLASS_A;
+	int64_t start = k_uptime_get();
+	bool group_valid = round.group_valid;
+	uint8_t group = round.multicast_group;
+	uint8_t mask = round.mc_mask;
+	int rc = 0;
 
-	stop_fuota_multicast(group_valid, group, mc_mask);
-	rc = rzi_lorawan_set_class(original);
-	if (rc != 0) {
-		LOG_WRN("FUOTA class restore failed: %d", rc);
-	}
-
-	k_mutex_lock(&lock, K_FOREVER);
-	if (!committed) {
-		image_ready = false;
-		last_error = -RZI_ERR_IO;
-		last_reason = RZI_FUOTA_REASON_FRAG_INCOMPLETE;
-		slot_session = false;
-		round.finish_wait = false;
-		set_state_locked(RZI_FUOTA_STATE_FAILED);
-		notify_complete(-RZI_ERR_IO);
-		round.full_window = FULL_WINDOW_CLOSED;
-		schedule_keepalive();
+	round.full_window = FULL_WINDOW_CLOSING;
+	if (!standby || original != RZI_LORAWAN_CLASS_A) {
 		k_mutex_unlock(&lock);
-		return;
-	}
-	image_ready = false;
-	image_size = bytes;
-	last_error = 0;
-	LOG_INF("FUOTA image stored, %u bytes", (unsigned int)bytes);
-	log_image_head();
-	set_state_locked(RZI_FUOTA_STATE_VERIFYING);
-	/* bytes is the logical package length, excluding fragmentation padding. */
-	plain_reboot = false;
-	result = verify_stored(slot, bytes, install);
-	if (result != FUOTA_HDR_OK && result != FUOTA_HDR_NONE) {
-		LOG_WRN("FUOTA header rejected: %d", (int)result);
-		last_reason = reason_from_header(result);
-		last_error = -RZI_ERR_BAD_MESSAGE;
-		erase_area(slot);
-		plain_reboot = true;
-	} else if (!install) {
-		slot_session = false;
-		round.finish_wait = false;
-		if (stage_delta_locked(bytes, false) != 0) {
-			k_mutex_unlock(&lock);
+		rc = stop_fuota_multicast(group_valid, group, mask);
+		if (rc == 0) {
+			rc = rzi_lorawan_set_class(original);
+		}
+		k_mutex_lock(&lock, K_FOREVER);
+		if (rc != 0) {
+			LOG_ERR("FUOTA could not restore class %d at window end: %d", original, rc);
+			fail_window_locked(rc, RZI_FUOTA_REASON_FAIL);
 			return;
 		}
+		if (original == RZI_LORAWAN_CLASS_C) {
+			start = k_uptime_get();
+		}
 	}
+	if (!round.image_committed && original != RZI_LORAWAN_CLASS_A) {
+		fail_window_locked(round.storage_errno ? round.storage_errno : -RZI_ERR_IO,
+				   RZI_FUOTA_REASON_FRAG_INCOMPLETE);
+		return;
+	}
+	if (round.image_committed && !standby) {
+		enum fuota_hdr_result result = verify_stored(slot, session_bytes, target_upgrade);
 
-	round.full_window = FULL_WINDOW_CLOSED;
-	image_ready = !plain_reboot;
-	round.finish_wait = true;
-	/* Delta reaches this point after SESSION_ENDED, which releases the gate. */
-	round.finish_deadline_ms = k_uptime_get();
-	if (install) {
-		round.finish_deadline_ms += (int64_t)FUOTA_FINISH_WAIT_S * 1000;
+		if (result != FUOTA_HDR_OK && result != FUOTA_HDR_NONE) {
+			round.rejection_reason = reason_from_header(result);
+		}
 	}
-	round.hold_class_c_keepalive = class_c;
-	/* COMPLETE callbacks run unlocked and may race with the next Setup. */
-	set_state_locked(RZI_FUOTA_STATE_INSTALLING);
-	if (!class_c) {
-		schedule_keepalive();
+	if (round.rejection_reason != RZI_FUOTA_REASON_NONE) {
+		last_reason = round.rejection_reason;
+		last_error = -RZI_ERR_BAD_MESSAGE;
 	}
-	k_work_schedule(&finish_work, K_SECONDS(FUOTA_FINISH_WAIT_S));
-	finish_try_apply();
-	k_mutex_unlock(&lock);
+	round.status_done = false;
+	round.finish_deadline_ms = start + FUOTA_EXCHANGE_WAIT_S * MSEC_PER_SEC;
+	round.full_window = FULL_WINDOW_EXCHANGE;
+	if (original == RZI_LORAWAN_CLASS_C) {
+		atomic_set(&class_c_exchange_generation, (atomic_val_t)round.generation);
+	}
+	set_state_locked(RZI_FUOTA_STATE_VERIFYING);
+	k_work_reschedule(&finish_work, K_NO_WAIT);
+}
+
+/* The application thread or the LoRaWAN dispatcher holds the service lock here. */
+static bool process_exchange_locked(void)
+{
+	uint32_t generation = round.generation;
+	bool busy = radio_busy_locked();
+
+	if (round.full_window != FULL_WINDOW_EXCHANGE || round.generation != generation) {
+		return false;
+	}
+	int64_t remaining = round.finish_deadline_ms - k_uptime_get();
+	bool pending = control_tx_running();
+
+	if (!round.status_done && remaining > 0) {
+		bool active_poll =
+			callbacks.process_needed != NULL &&
+			(!round.class_valid || round.original_class == RZI_LORAWAN_CLASS_A);
+
+		if (active_poll) {
+			remaining = MIN(remaining, FUOTA_STATUS_POLL_S * MSEC_PER_SEC);
+		}
+		k_work_reschedule(&finish_work, K_MSEC(remaining));
+		return active_poll && !busy && !pending;
+	} else if (busy || pending) {
+		k_work_reschedule(&finish_work, K_SECONDS(1));
+	} else {
+		atomic_clear(&class_c_exchange_generation);
+		round.full_window = FULL_WINDOW_CLOSING;
+		if (!round.image_committed) {
+			fail_window_locked(round.storage_errno ? round.storage_errno : -RZI_ERR_IO,
+					   RZI_FUOTA_REASON_FRAG_INCOMPLETE);
+			return false;
+		}
+		slot_session = false;
+		set_state_locked(RZI_FUOTA_STATE_INSTALLING);
+		if (round.rejection_reason != RZI_FUOTA_REASON_NONE) {
+			erase_area(slot);
+			plain_reboot = true;
+			reboot_rejected_locked();
+			round.full_window = FULL_WINDOW_CLOSED;
+		} else if (target_upgrade || stage_delta_locked(session_bytes) == 0) {
+			image_ready = true;
+			last_error = 0;
+			last_reason = RZI_FUOTA_REASON_NONE;
+			notify_complete(0);
+			k_mutex_unlock(&lock);
+			(void)apply_image(true);
+			k_mutex_lock(&lock, K_FOREVER);
+			round.full_window = FULL_WINDOW_CLOSED;
+		}
+	}
+	return false;
 }
 
 static uint8_t fuota_area_for_descriptor(uint32_t descriptor, uint8_t *area_id, bool *upgrade)
@@ -1269,8 +1290,7 @@ static uint8_t fuota_session_setup(uint32_t descriptor, uint16_t frag_nb, uint8_
 
 	k_mutex_lock(&lock, K_FOREVER);
 	if (round.full_window == FULL_WINDOW_CLOSING || round.full_window == FULL_WINDOW_STANDBY ||
-	    round.full_window == FULL_WINDOW_EXCHANGE || round.finish_wait ||
-	    state == RZI_FUOTA_STATE_INSTALLING) {
+	    round.full_window == FULL_WINDOW_EXCHANGE || state == RZI_FUOTA_STATE_INSTALLING) {
 		k_mutex_unlock(&lock);
 		return 0x02;
 	}
@@ -1323,11 +1343,9 @@ static uint8_t fuota_session_setup(uint32_t descriptor, uint16_t frag_nb, uint8_
 	round.storage_errno = 0;
 	round.class_valid = false;
 	round.group_valid = false;
-	round.wrong_model = false;
+	round.rejection_reason = RZI_FUOTA_REASON_NONE;
 	round.status_done = false;
 	round.delete_done = false;
-	round.finish_wait = false;
-	round.hold_class_c_keepalive = false;
 	round.process_pending = false;
 	last_reason = RZI_FUOTA_REASON_NONE;
 	plain_reboot = false;
@@ -1375,12 +1393,22 @@ static int fuota_store(uint32_t offset, const uint8_t *data, uint32_t size)
 	return rc == 0 ? 0 : -1;
 }
 
+static void note_session_delete_locked(void)
+{
+	/* Keep the first write error available to the pending completion callback. */
+	round.delete_done = true;
+	if (!round.image_committed && round.full_window != FULL_WINDOW_EXCHANGE &&
+	    round.full_window != FULL_WINDOW_CLOSING) {
+		round.id_valid = false;
+		slot_session = false;
+	}
+}
+
 static void fuota_session_delete(uint32_t generation)
 {
 	k_mutex_lock(&lock, K_FOREVER);
-	if (generation == round.generation && !round.image_committed) {
-		round.id_valid = false;
-		slot_session = false;
+	if (generation == round.generation) {
+		note_session_delete_locked();
 	}
 	k_mutex_unlock(&lock);
 }
@@ -1410,6 +1438,7 @@ static void fuota_register_hooks(void)
 		.store = fuota_store,
 		.restore = fuota_restore,
 		.session_delete = fuota_session_delete,
+		.class_c_status_exchange = fuota_class_c_status_exchange,
 	};
 
 	smtc_modem_fuota_set_hooks(&hooks);
@@ -1488,29 +1517,12 @@ static void handle_fuota_event(const struct rzi_lorawan_backend_event *event)
 		break;
 	case RZI_LORAWAN_BACKEND_FUOTA_SESSION_ENDED:
 #if FUOTA_DIRECT_SLOT
-		if (round.full_window == FULL_WINDOW_STANDBY) {
-			if (round.wrong_model) {
-				last_reason = RZI_FUOTA_REASON_HDR_DEVICE;
-				last_error = -RZI_ERR_BAD_MESSAGE;
-			}
-			round.full_window = FULL_WINDOW_EXCHANGE;
-			round.status_done = false;
-			round.finish_deadline_ms = k_uptime_get() +
-				(int64_t)(FUOTA_FINISH_WAIT_S + FUOTA_STATUS_POLL_S) * MSEC_PER_SEC;
-			LOG_INF("FUOTA Class A status exchange");
-			k_work_reschedule(&finish_work, K_NO_WAIT);
+		if (slot_session && (round.full_window == FULL_WINDOW_OPEN ||
+				     round.full_window == FULL_WINDOW_STANDBY)) {
+			finish_window_locked();
 			break;
 		}
 		if (round.full_window != FULL_WINDOW_OPEN) {
-			break;
-		}
-		if (slot_session) {
-			/* Freeze either package across class restoration, verification and install.
-			 */
-			round.full_window = FULL_WINDOW_CLOSING;
-			k_mutex_unlock(&lock);
-			finish_window();
-			k_mutex_lock(&lock, K_FOREVER);
 			break;
 		}
 #endif
@@ -1572,30 +1584,26 @@ static void handle_fuota_event(const struct rzi_lorawan_backend_event *event)
 			round.group_valid = true;
 		}
 		break;
+	case RZI_LORAWAN_BACKEND_FUOTA_EXCHANGE_DUE:
+#if FUOTA_DIRECT_SLOT
+		if (round.full_window == FULL_WINDOW_EXCHANGE && callbacks.process_needed == NULL &&
+		    event->fuota.generation == round.generation) {
+			(void)process_exchange_locked();
+		}
+#endif
+		break;
 	case RZI_LORAWAN_BACKEND_FUOTA_CONTROL_DONE:
 		if (event->fuota.generation != round.generation) {
 			break;
 		}
-		if ((event->fuota.control & FUOTA_CONTROL_STATUS) != 0U) {
-			round.status_done = true;
 #if FUOTA_DIRECT_SLOT
-			if (round.full_window == FULL_WINDOW_EXCHANGE) {
-				k_work_reschedule(&finish_work, K_NO_WAIT);
-			}
-#endif
+		if ((event->fuota.control & FUOTA_CONTROL_STATUS) != 0U &&
+		    round.full_window == FULL_WINDOW_EXCHANGE) {
+			round.status_done = true;
+			k_work_reschedule(&finish_work, K_NO_WAIT);
 		}
 		if ((event->fuota.control & FUOTA_CONTROL_DELETE) != 0U) {
-			round.delete_done = true;
-			if (!round.image_committed) {
-				round.id_valid = false;
-#if FUOTA_DIRECT_SLOT
-				slot_session = false;
-#endif
-			}
-		}
-#if FUOTA_DIRECT_SLOT
-		if (round.finish_wait) {
-			k_work_schedule(&finish_work, K_NO_WAIT);
+			note_session_delete_locked();
 		}
 #endif
 		break;
@@ -1708,45 +1716,7 @@ int rzi_fuota_process(bool *poll)
 		return 0;
 	}
 	round.process_pending = false;
-	uint32_t generation = round.generation;
-	bool busy = true;
-
-	k_mutex_unlock(&lock);
-	int rc = rzi_lorawan_is_busy(&busy);
-	k_mutex_lock(&lock, K_FOREVER);
-	if (round.full_window != FULL_WINDOW_EXCHANGE || round.generation != generation) {
-		k_mutex_unlock(&lock);
-		return 0;
-	}
-	int64_t remaining = round.finish_deadline_ms - k_uptime_get();
-	bool pending = control_tx_running();
-
-	if (!round.status_done && remaining > 0) {
-		*poll = rc == 0 && !busy && !pending;
-		k_work_reschedule(&finish_work,
-				  K_MSEC(MIN(remaining, FUOTA_STATUS_POLL_S * MSEC_PER_SEC)));
-	} else if (rc != 0 || busy || pending) {
-		k_work_reschedule(&finish_work, K_SECONDS(1));
-	} else {
-		round.full_window = FULL_WINDOW_CLOSING;
-		slot_session = false;
-		set_state_locked(RZI_FUOTA_STATE_INSTALLING);
-		if (round.wrong_model) {
-			erase_area(slot);
-			plain_reboot = true;
-			reboot_rejected_locked();
-			round.full_window = FULL_WINDOW_CLOSED;
-		} else if (target_upgrade || stage_delta_locked(session_bytes, true) == 0) {
-			image_ready = true;
-			last_error = 0;
-			last_reason = RZI_FUOTA_REASON_NONE;
-			notify_complete(0);
-			k_mutex_unlock(&lock);
-			(void)apply_image(true);
-			k_mutex_lock(&lock, K_FOREVER);
-			round.full_window = FULL_WINDOW_CLOSED;
-		}
-	}
+	*poll = process_exchange_locked();
 	k_mutex_unlock(&lock);
 #endif
 	return 0;
@@ -1833,8 +1803,8 @@ static int apply_image(bool claimed)
 		return -RZI_ERR_BUSY;
 	}
 #if FUOTA_DIRECT_SLOT
-	if (!claimed &&
-	    (round.finish_wait || control_tx_running() || (slot != NULL && !target_upgrade))) {
+	if (!claimed && (round.full_window == FULL_WINDOW_EXCHANGE || control_tx_running() ||
+			 (slot != NULL && !target_upgrade))) {
 		k_mutex_unlock(&lock);
 		return -RZI_ERR_BUSY;
 	}
@@ -1907,7 +1877,7 @@ static void fuota_on_event(const struct rzi_lorawan_backend_event *event)
 	k_mutex_lock(&lock, K_FOREVER);
 #if FUOTA_DIRECT_SLOT
 	if (round.full_window == FULL_WINDOW_CLOSING && !slot_session &&
-	    state == RZI_FUOTA_STATE_INSTALLING && callbacks.process_needed != NULL &&
+	    state == RZI_FUOTA_STATE_INSTALLING &&
 	    (event->type == RZI_LORAWAN_BACKEND_JOINED ||
 	     event->type == RZI_LORAWAN_BACKEND_JOIN_FAILED ||
 	     (event->type == RZI_LORAWAN_BACKEND_STATE_CHANGED &&
@@ -1916,11 +1886,13 @@ static void fuota_on_event(const struct rzi_lorawan_backend_event *event)
 		k_mutex_unlock(&lock);
 		return;
 	}
-	if ((round.full_window == FULL_WINDOW_STANDBY || round.full_window == FULL_WINDOW_EXCHANGE) &&
+	if ((round.full_window == FULL_WINDOW_STANDBY ||
+	     round.full_window == FULL_WINDOW_EXCHANGE) &&
 	    (event->type == RZI_LORAWAN_BACKEND_JOIN_FAILED ||
 	     event->type == RZI_LORAWAN_BACKEND_JOINED ||
 	     (event->type == RZI_LORAWAN_BACKEND_STATE_CHANGED &&
 	      event->state == RZI_LORAWAN_STATE_READY))) {
+		atomic_clear(&class_c_exchange_generation);
 		round.full_window = FULL_WINDOW_CLOSED;
 		round.process_pending = false;
 		slot_session = false;
@@ -1933,7 +1905,6 @@ static void fuota_on_event(const struct rzi_lorawan_backend_event *event)
 	case RZI_LORAWAN_BACKEND_JOIN_FAILED:
 		cancel_keepalive();
 #if FUOTA_DIRECT_SLOT
-		round.finish_wait = false;
 		(void)k_work_cancel_delayable(&finish_work);
 #endif
 		image_ready = false;
@@ -1968,7 +1939,7 @@ static int fuota_on_stopping(void)
 	k_mutex_lock(&lock, K_FOREVER);
 	if (state == RZI_FUOTA_STATE_INSTALLING || state == RZI_FUOTA_STATE_RECEIVING ||
 	    round.full_window == FULL_WINDOW_CLOSING || round.full_window == FULL_WINDOW_STANDBY ||
-	    round.full_window == FULL_WINDOW_EXCHANGE || round.finish_wait) {
+	    round.full_window == FULL_WINDOW_EXCHANGE) {
 		k_mutex_unlock(&lock);
 		return -RZI_ERR_BUSY;
 	}
@@ -2001,6 +1972,7 @@ static void fuota_on_stopped(void)
 	ops = NULL;
 	memset(&round, 0, sizeof(round));
 #if FUOTA_DIRECT_SLOT
+	atomic_clear(&class_c_exchange_generation);
 	slot_session = false;
 	target_upgrade = false;
 	reconstructed = false;

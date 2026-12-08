@@ -281,12 +281,12 @@ static void handle_result(enum uplink_log_tx_result result, uint32_t now)
 		if (!s.boot_pending || s.inflight_id != s.boot_gen) {
 			break;
 		}
-		if (acked) {
+		if (acked || s.boot_attempts >= BOOT_MAX_ATTEMPTS) {
 			s.boot_pending = false;
 			s.drain_requested = true;
-		} else if (s.boot_attempts >= BOOT_MAX_ATTEMPTS) {
-			s.boot_pending = false;
-			s.drain_requested = true;
+			if (s.port.boot_finished != NULL) {
+				s.port.boot_finished(s.port.ctx);
+			}
 		} else {
 			s.boot_due = now + UPLINK_LOG_BOOT_RETRY_INTERVAL_SEC;
 		}

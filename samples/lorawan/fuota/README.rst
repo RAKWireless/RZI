@@ -7,18 +7,26 @@
 Overview
 ********
 
-This sample starts the stack, waits until it is ready, joins, then sends an
-uplink every 5 seconds. The application blocks on semaphores that the event
-callback gives; callbacks only signal and print logs.
+After joining, the sample attempts an unconfirmed FPort 1 uplink every
+15 seconds while FUOTA permits business traffic. Each successful join starts
+a 60-second timer for FPort 101. When it expires, the queued boot report has
+priority over business traffic, followed by pending FUOTA results according
+to the log acknowledgement and retry policy. After the boot report is acknowledged
+or exhausts its retries, the first FUOTA result (FPort 101, type 0x03) becomes
+eligible for transmission five seconds later. Image confirmation still occurs
+as soon as the sample joins.
 ``rzi_lorawan_init()`` initializes FUOTA coordination when
 ``CONFIG_RZI_LORAWAN_FUOTA`` is enabled. The application registers FUOTA
 callbacks to observe session state and completion, and skips its periodic
 uplink while ``rzi_fuota_uplink_allowed()`` is false. RZI and the USP backend
-handle clock sync and Class C multicast. Reconstructed bytes are written to
-the MCUboot secondary slot. When the multicast window ends, RZI restores the
-class that was active before the window. A descriptor 0 image reboots into
-the test upgrade after StatusAns is sent, or after 30 seconds. A ``RAK0``
-image stays in ``fuota_delta`` and the device keeps running.
+handle clock sync and Class C multicast. At the natural multicast timeout,
+an original Class A device polls for fragment status for up to 35 seconds.
+An original Class C device restores unicast RXC and listens for up to 35
+seconds for a reconstructed package. A locally transmitted FragStatusAns can
+end either wait early. A valid full image requests a test upgrade. A valid
+``RAK0`` package first restores the image into the secondary slot. A rejected
+header triggers a plain reboot after the sample saves the failure. Incomplete
+reception reports failure and the device continues operating.
 
 Clock Synchronization (FPort 202), Remote Multicast Setup (FPort 200) and
 Fragmentation (FPort 201) remain inside LoRa Basics Modem.

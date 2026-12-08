@@ -28,6 +28,10 @@ struct rzi_lorawan_service {
 	void (*on_event)(const struct rzi_lorawan_backend_event *event);
 };
 
+/** Post a service event to the dispatcher without blocking. Returns -RZI_ERR_BUSY
+ * if the queue is full and the caller should retry. */
+int rzi_lorawan_service_post(const struct rzi_lorawan_backend_event *event);
+
 /**
  * @brief Attach one optional LoRaWAN service.
  *
