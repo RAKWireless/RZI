@@ -9,6 +9,12 @@ config RZI_MCUBOOT_DOUBLE_RESET
 	  On RAK3372-F, enter MCUboot serial recovery when RESET is pressed
 	  twice within 500 ms. Requires retained boot-mode memory in SRAM1.
 
+config RZI_MCUBOOT_FUOTA_RESULT
+	bool "Share MCUboot FUOTA results through retained SRAM"
+	depends on BOARD_RAK3372_F && (MCUBOOT || BOOTLOADER_MCUBOOT)
+	help
+	  Use the reserved FUOTA handoff area in both the application and MCUboot.
+
 menuconfig RZI
 	bool "RAK RZI SDK"
 	help

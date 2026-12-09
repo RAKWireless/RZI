@@ -27,6 +27,10 @@
 
 #include <uplink_log.h>
 
+#if defined(CONFIG_RZI_MCUBOOT_FUOTA_RESULT)
+#include <rzi/boot/fuota_handoff.h>
+#endif
+
 #include "uplink_log_rzi.h"
 #include "fuota_result.h"
 
@@ -291,6 +295,11 @@ static int prepare(void)
 	if (!rc) {
 		rc = fuota_result_begin(source, target, ATTEMPT_PREPARED);
 	}
+#if defined(CONFIG_RZI_MCUBOOT_FUOTA_RESULT)
+	if (!rc) {
+		rzi_fuota_boot_request(fuota_result_active_id());
+	}
+#endif
 	k_mutex_unlock(&result_lock);
 	return rc;
 }
@@ -370,6 +379,21 @@ static int reconcile(void)
 	}
 	unsigned int match = fuota_result_match(running);
 
+#if defined(CONFIG_RZI_MCUBOOT_FUOTA_RESULT)
+	if (phase == ATTEMPT_PREPARED) {
+		enum rzi_fuota_boot_result result = rzi_fuota_boot_result(fuota_result_active_id());
+
+		if (result == RZI_FUOTA_BOOT_TEST || result == RZI_FUOTA_BOOT_SIGN_FAIL) {
+			upgrade_boot = true;
+		}
+		if (result == RZI_FUOTA_BOOT_SIGN_FAIL && (match & MATCH_SOURCE) &&
+		    swap == BOOT_SWAP_TYPE_NONE) {
+			return fuota_result_finish(UPLINK_LOG_EVENT_FUOTA_CONFIRM_FAIL,
+						   UPLINK_LOG_FUOTA_CONFIRM_SIGN, true);
+		}
+	}
+#endif
+
 	if (trial && (match & MATCH_TARGET)) {
 		return fuota_result_mark_trial();
 	}
@@ -397,6 +421,11 @@ static int fuota_result_boot(void)
 	if (!rc) {
 		rc = reconcile();
 	}
+#if defined(CONFIG_RZI_MCUBOOT_FUOTA_RESULT)
+	if (!rc && fuota_result_phase() == ATTEMPT_EMPTY) {
+		rzi_fuota_boot_clear();
+	}
+#endif
 	ready = rc == 0;
 	return rc;
 }

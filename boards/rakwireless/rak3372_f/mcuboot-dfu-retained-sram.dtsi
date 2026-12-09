@@ -8,11 +8,16 @@
 
 / {
 	chosen {
-		zephyr,sram = &dfu_sram;
+		zephyr,sram = &main_sram;
 	};
 
-	dfu_sram: memory@20000020 {
+	main_sram: memory@20000020 {
 		compatible = "mmio-sram";
 		reg = <0x20000020 0xffe0>;
+	};
+
+	/* The first eight bytes of reserved SRAM belong to serial DFU boot mode. */
+	rzi_fuota_handoff: fuota-handoff@20000008 {
+		reg = <0x20000008 0x18>;
 	};
 };

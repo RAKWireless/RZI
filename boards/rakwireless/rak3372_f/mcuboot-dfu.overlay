@@ -1,8 +1,6 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
 /* SPDX-License-Identifier: Apache-2.0 */
 
-#include "mcuboot-dfu-retained-sram.dtsi"
-
 / {
 	aliases {
 		mcuboot-led0 = &led2;
@@ -21,7 +19,7 @@
 
 		dfu_boot_mode: retention@0 {
 			compatible = "zephyr,retention";
-			reg = <0x0 0x20>;
+			reg = <0x0 0x8>;
 			prefix = [52 5a 49 44];
 			checksum = <1>;
 		};

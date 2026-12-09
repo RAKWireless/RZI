@@ -5,6 +5,11 @@ zephyr_sources_ifdef(CONFIG_RZI_MCUBOOT_DOUBLE_RESET
   ${ZEPHYR_CURRENT_MODULE_DIR}/src/boot/mcuboot_double_reset.c
 )
 
+if(CONFIG_RZI_MCUBOOT_FUOTA_RESULT)
+  zephyr_include_directories(${ZEPHYR_CURRENT_MODULE_DIR}/include)
+  zephyr_sources(${ZEPHYR_CURRENT_MODULE_DIR}/src/boot/fuota_handoff.c)
+endif()
+
 if(CONFIG_RZI AND CONFIG_RZI_MCUBOOT AND NOT SYSBUILD)
   message(FATAL_ERROR
     "CONFIG_RZI_MCUBOOT requires sysbuild so MCUboot is built and merged. "

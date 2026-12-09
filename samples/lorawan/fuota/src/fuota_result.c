@@ -79,6 +79,11 @@ enum fuota_attempt_phase fuota_result_phase(void)
 	return journal.stage;
 }
 
+uint32_t fuota_result_active_id(void)
+{
+	return journal.active;
+}
+
 unsigned int fuota_result_match(const uint8_t digest[DIGEST_LEN])
 {
 	unsigned int match = MATCH_NONE;

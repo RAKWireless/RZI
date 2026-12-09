@@ -30,6 +30,7 @@ struct fuota_pending_result {
 int fuota_result_load(void);
 int fuota_result_flush(void);
 enum fuota_attempt_phase fuota_result_phase(void);
+uint32_t fuota_result_active_id(void);
 unsigned int fuota_result_match(const uint8_t digest[DIGEST_LEN]);
 int fuota_result_begin(const uint8_t source[DIGEST_LEN], const uint8_t target[DIGEST_LEN],
 		       enum fuota_attempt_phase phase);
