@@ -153,7 +153,10 @@ AT+APPKEY=00112233445566778899AABBCCDDEEFF
 
 ### Join
 
-`AT+JOIN` and `AT+JOIN=1` start activation. The RUI3 form
+The application must successfully call `rzi_lorawan_init(region)` before
+`AT+JOIN` or `AT+JOIN=1` can start activation. A start command received
+while the service is stopped or initializing returns `AT_ERROR`. The host
+must send a new command once the service is ready. The RUI3 form
 `AT+JOIN=<start>:<auto_join>:<interval>:<attempts>` also accepts optional
 trailing fields. Only `start` affects the operation. On USP, a value of
 `0` cancels pending activation or leaves an active session.
@@ -169,8 +172,7 @@ A successful command returns `OK`. `+EVT:JOINED` signals successful
 activation or an already joined session. `+EVT:JOIN_FAILED_RX_TIMEOUT`
 reports an individual failed attempt using the RUI3 event name. It can
 repeat before `+EVT:JOINED`. On USP, LBM schedules further attempts using
-its regional backoff. The same AT event is also emitted if startup or
-submission of a deferred join request fails. If applying the selected class
+its regional backoff. If applying the selected class
 fails after a successful join, RZI emits `+EVT:JOINED` followed by the
 RZI-specific `+EVT:CLASS_SET_FAILED`. The session remains joined.
 A second start while a join is in progress returns `AT_BUSY_ERROR`.

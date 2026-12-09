@@ -13,6 +13,10 @@
 
 ### Changed
 
+- Applications using `AT+JOIN` must initialize LoRaWAN with
+  `rzi_lorawan_init()` first. Until then the command returns `AT_ERROR`.
+  The AT package no longer allocates a dedicated 4 KiB initialization stack.
+
 - RAK3172 and RAK3372-F follow the RAK19007 LED aliases, with `led0` for
   green (PA0) and `led1` for blue (PA1). RAK3372-F also uses the labels
   `Green LED` and `Blue LED` and retains the `&led1` and `&led2` node labels.

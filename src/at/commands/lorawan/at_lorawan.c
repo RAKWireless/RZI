@@ -184,13 +184,9 @@ int rzi_at_lorawan_region_to_band(enum rzi_lorawan_region region)
 	}
 }
 
-/* Serializes startup, join requests, and the AT class selection. */
+/* Serializes join requests and the AT class selection. */
 static K_MUTEX_DEFINE(join_request_lock);
-static K_SEM_DEFINE(init_request, 0, 1);
-static bool init_running;
-static bool join_pending;
 static atomic_t join_completion_pending;
-static enum rzi_lorawan_region init_region;
 static bool class_selected;
 static enum rzi_lorawan_class selected_class = RZI_LORAWAN_CLASS_A;
 
@@ -255,82 +251,20 @@ int rzi_at_lorawan_set_class(enum rzi_lorawan_class device_class)
 
 int rzi_at_lorawan_set_region(enum rzi_lorawan_region region)
 {
-	int rc;
+	int rc = rzi_lorawan_set_region(region);
 
-	k_mutex_lock(&join_request_lock, K_FOREVER);
-	if (init_running) {
-		rc = -RZI_ERR_BUSY;
-	} else {
-		rc = rzi_lorawan_set_region(region);
-		if (rc == -RZI_ERR_INVALID_STATE) {
-			rc = -RZI_ERR_BUSY;
-		}
-	}
-	k_mutex_unlock(&join_request_lock);
-	return rc;
+	return rc == -RZI_ERR_INVALID_STATE ? -RZI_ERR_BUSY : rc;
 }
-
-static void init_thread_fn(void *unused1, void *unused2, void *unused3)
-{
-	ARG_UNUSED(unused1);
-	ARG_UNUSED(unused2);
-	ARG_UNUSED(unused3);
-	for (;;) {
-		bool failed = false;
-		int rc;
-
-		k_sem_take(&init_request, K_FOREVER);
-		rc = rzi_lorawan_init(init_region);
-
-		k_mutex_lock(&join_request_lock, K_FOREVER);
-		if (join_pending) {
-			if (rc == 0) {
-				rc = submit_join();
-			}
-			failed = rc != 0;
-		}
-		join_pending = false;
-		init_running = false;
-		k_mutex_unlock(&join_request_lock);
-
-		if (failed) {
-			at_event("JOIN_FAILED_RX_TIMEOUT");
-		}
-	}
-}
-
-K_THREAD_DEFINE(rzi_at_lorawan_init, 4096, init_thread_fn, NULL, NULL, NULL,
-		K_LOWEST_APPLICATION_THREAD_PRIO, 0, 0);
 
 int rzi_at_lorawan_join_start(void)
 {
-	bool joined = false;
+	bool joined;
 	int rc = 0;
 
 	k_mutex_lock(&join_request_lock, K_FOREVER);
-	if (init_running) {
-		join_pending = true;
-	} else if (get_service_state() == RZI_LORAWAN_STATE_NOT_READY) {
-		bool busy;
-
-		/* Only a stopped service can be initialized by the AT worker. */
-		rc = rzi_lorawan_is_busy(&busy);
-		if (rc == 0 && busy) {
-			rc = -RZI_ERR_NOT_READY;
-		}
-		if (rc == 0) {
-			rc = rzi_lorawan_get_region(&init_region);
-		}
-		if (rc == 0) {
-			join_pending = true;
-			init_running = true;
-			k_sem_give(&init_request);
-		}
-	} else {
-		joined = rzi_at_lorawan_is_joined();
-		if (!joined) {
-			rc = submit_join();
-		}
+	joined = rzi_at_lorawan_is_joined();
+	if (!joined) {
+		rc = submit_join();
 	}
 	k_mutex_unlock(&join_request_lock);
 
@@ -343,14 +277,6 @@ int rzi_at_lorawan_join_start(void)
 int rzi_at_lorawan_join_stop(void)
 {
 	int rc;
-
-	k_mutex_lock(&join_request_lock, K_FOREVER);
-	if (init_running) {
-		join_pending = false;
-		k_mutex_unlock(&join_request_lock);
-		return 0;
-	}
-	k_mutex_unlock(&join_request_lock);
 
 	/* Leave handles both submitted activation and an active session. */
 	rc = rzi_lorawan_leave();

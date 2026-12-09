@@ -56,7 +56,13 @@ through devicetree, following the standard Zephyr convention:
   including one on external SPI flash.
 
 Boards without either definition fail at build time instead of writing to a
-wrong address at runtime. ``AT+JOIN`` accepts the RUI3 format. Only ``start``
+wrong address at runtime. In LoRaWAN mode the sample initializes the stored
+region on the main thread before publishing the boot event. Wait for that
+event before sending ``AT+JOIN``. An early join returns ``AT_ERROR``.
+With both command packages enabled, set ``AT+BAND`` in P2P mode before
+switching back to LoRaWAN. A running LoRaWAN service rejects band writes.
+
+``AT+JOIN`` accepts the RUI3 format. Only ``start``
 affects the operation. The backend controls retries. OTAA and ABP are supported;
 select ABP with ``AT+NJM=0`` and provision DevAddr, NwkSKey and AppSKey.
 
@@ -142,6 +148,7 @@ type:
    OK
    AT+APPKEY=01020AFBA1CD4D20010230405A6B7F88
    OK
+   AT+BAND=?
    AT+BAND=4
    OK
    AT+JOIN

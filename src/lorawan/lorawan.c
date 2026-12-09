@@ -48,7 +48,13 @@ static enum rzi_lorawan_region configured_region = RZI_LORAWAN_REGION_EU_868;
 static enum rzi_lorawan_class configured_class = RZI_LORAWAN_CLASS_A;
 static bool configured_join_backoff_bypass;
 static atomic_t service_state = ATOMIC_INIT(RZI_LORAWAN_PHASE_STOPPED);
-static atomic_t backend_active;
+/* Accept backend events during init, but only allow JOIN after service setup. */
+enum backend_state {
+	BACKEND_STOPPED,
+	BACKEND_INITIALIZING,
+	BACKEND_STARTED,
+};
+static atomic_t backend_state = ATOMIC_INIT(BACKEND_STOPPED);
 static atomic_t overflow;
 static atomic_t dropped_events;
 static atomic_t join_generation;
@@ -132,7 +138,7 @@ static void submit_event(const struct rzi_lorawan_backend_event *event)
 	struct rzi_lorawan_backend_event stamped;
 
 	/* State notifications also cover startup and teardown of the backend. */
-	if (event->type != RZI_LORAWAN_BACKEND_STATE_CHANGED && !atomic_get(&backend_active)) {
+	if (event->type != RZI_LORAWAN_BACKEND_STATE_CHANGED && !atomic_get(&backend_state)) {
 		return;
 	}
 	if (event->type == RZI_LORAWAN_BACKEND_JOINED) {
@@ -515,7 +521,7 @@ static void dispatch(const struct rzi_lorawan_backend_event *event)
 	size_t attached_count;
 	bool deliver;
 	bool abort_uplink = event->type == RZI_LORAWAN_BACKEND_RESET && event->reset_aborted_uplink;
-	bool active = atomic_get(&backend_active) != 0;
+	bool active = atomic_get(&backend_state) != 0;
 	bool deliver_source = active || event->type != RZI_LORAWAN_BACKEND_RESET;
 
 	if (!active && !abort_uplink && event->type != RZI_LORAWAN_BACKEND_STATE_CHANGED &&
@@ -665,7 +671,7 @@ int rzi_lorawan_check_ready(void)
 		return rc;
 	}
 	state = get_service_state();
-	if (!atomic_get(&backend_active) || state == RZI_LORAWAN_PHASE_STOPPED ||
+	if (!atomic_get(&backend_state) || state == RZI_LORAWAN_PHASE_STOPPED ||
 	    state == RZI_LORAWAN_PHASE_STARTING) {
 		return -RZI_ERR_NOT_READY;
 	}
@@ -676,6 +682,10 @@ int rzi_lorawan_get_state(enum rzi_lorawan_state *state)
 {
 	if (state == NULL) {
 		return -RZI_ERR_INVALID;
+	}
+	if (atomic_get(&backend_state) == BACKEND_INITIALIZING) {
+		*state = RZI_LORAWAN_STATE_NOT_READY;
+		return 0;
 	}
 	switch (get_service_state()) {
 	case RZI_LORAWAN_PHASE_STOPPED:
@@ -800,7 +810,7 @@ int rzi_lorawan_set_region(enum rzi_lorawan_region region)
 	}
 
 	k_mutex_lock(&config_lock, K_FOREVER);
-	if (get_service_state() != RZI_LORAWAN_PHASE_STOPPED || atomic_get(&backend_active)) {
+	if (get_service_state() != RZI_LORAWAN_PHASE_STOPPED || atomic_get(&backend_state)) {
 		rc = -RZI_ERR_INVALID_STATE;
 	} else {
 		rc = rzi_lorawan_config_set_region(region);
@@ -821,7 +831,7 @@ int rzi_lorawan_set_join_backoff_bypass(bool enabled)
 	}
 
 	k_mutex_lock(&config_lock, K_FOREVER);
-	if (get_service_state() != RZI_LORAWAN_PHASE_STOPPED || atomic_get(&backend_active)) {
+	if (get_service_state() != RZI_LORAWAN_PHASE_STOPPED || atomic_get(&backend_state)) {
 		rc = -RZI_ERR_INVALID_STATE;
 	} else {
 		configured_join_backoff_bypass = enabled;
@@ -874,7 +884,7 @@ int rzi_lorawan_init(enum rzi_lorawan_region region)
 	check_backend_contract();
 	k_mutex_lock(&lifecycle_lock, K_FOREVER);
 	k_mutex_lock(&config_lock, K_FOREVER);
-	if (atomic_get(&backend_active) ||
+	if (atomic_get(&backend_state) ||
 	    !atomic_cas(&service_state, RZI_LORAWAN_PHASE_STOPPED, RZI_LORAWAN_PHASE_STARTING)) {
 		k_mutex_unlock(&config_lock);
 		k_mutex_unlock(&lifecycle_lock);
@@ -892,11 +902,11 @@ int rzi_lorawan_init(enum rzi_lorawan_region region)
 	bypass = configured_join_backoff_bypass;
 	k_mutex_unlock(&config_lock);
 
-	atomic_set(&backend_active, 1);
+	atomic_set(&backend_state, BACKEND_INITIALIZING);
 	/* The backend blocks until it is configured, or fails. */
 	rc = rzi_lorawan_backend.base.init(region, bypass, submit_event);
 	if (rc != 0) {
-		atomic_clear(&backend_active);
+		atomic_clear(&backend_state);
 		transition_state(RZI_LORAWAN_PHASE_STOPPED);
 	} else {
 		const struct rzi_lorawan_service *attached[SERVICE_MAX];
@@ -924,6 +934,7 @@ int rzi_lorawan_init(enum rzi_lorawan_region region)
 				attached[i]->on_initialized();
 			}
 		}
+		atomic_set(&backend_state, BACKEND_STARTED);
 	}
 	k_mutex_unlock(&lifecycle_lock);
 	return rc;
@@ -943,7 +954,7 @@ static int stop_locked(void)
 	k_mutex_unlock(&services_lock);
 	/* Freeze dispatcher callbacks and optional-service event handling. */
 	k_mutex_lock(&dispatch_lock, K_FOREVER);
-	if (atomic_get(&backend_active)) {
+	if (atomic_get(&backend_state)) {
 		if (rzi_lorawan_backend.base.stop == NULL) {
 			rc = -RZI_ERR_NOT_SUPPORTED;
 			goto out_unlock_dispatch;
@@ -959,7 +970,7 @@ static int stop_locked(void)
 		k_mutex_lock(&join_lock, K_FOREVER);
 		rc = rzi_lorawan_backend.base.stop();
 		if (rc == 0) {
-			atomic_clear(&backend_active);
+			atomic_clear(&backend_state);
 			atomic_inc(&join_generation);
 			prejoin.requested = 0;
 			prejoin_result.requested = 0;
@@ -1079,7 +1090,7 @@ int rzi_lorawan_join(void)
 	}
 
 	k_mutex_lock(&join_lock, K_FOREVER);
-	rc = check_context();
+	rc = atomic_get(&backend_state) == BACKEND_STARTED ? check_context() : -RZI_ERR_NOT_READY;
 	if (rc == 0 && get_service_state() != RZI_LORAWAN_PHASE_READY) {
 		rc = -RZI_ERR_BUSY;
 	}
@@ -1137,7 +1148,7 @@ int rzi_lorawan_cancel_join(void)
 
 	k_mutex_lock(&dispatch_lock, K_FOREVER);
 	k_mutex_lock(&join_lock, K_FOREVER);
-	if (atomic_get(&backend_active) && get_service_state() == RZI_LORAWAN_PHASE_JOINING) {
+	if (atomic_get(&backend_state) && get_service_state() == RZI_LORAWAN_PHASE_JOINING) {
 		rc = rzi_lorawan_backend.base.is_joined(&joined);
 		if (rc == 0) {
 			rc = joined ? -RZI_ERR_ALREADY : leave_network();
