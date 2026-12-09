@@ -80,7 +80,7 @@ These boundaries are independent of call order.
 | Service | Owns | Dependencies and limits |
 | --- | --- | --- |
 | LoRaWAN | Lifecycle, credentials, region, channels. | The backend schedules join retries. Session ops read DevAddr/keys. Frame counters remain in the stack. USP lacks DevNonce/NetID reads; NetID uses the stored fallback. |
-| Raw LoRa / FSK | Modulation, configuration, activity, callbacks. | Selected radio backend; no LoRaWAN dispatcher. |
+| Raw LoRa / FSK | Modulation, configuration, activity, callbacks. | USP RAC handles packets independently of the LoRaWAN dispatcher. |
 | Network Mode | Persistent working mode. | No service lifecycle or radio arbitration. |
 | Storage | Namespaced values, records, serialization. | Calling services own schemas/migration. Namespaces do not reserve capacity. |
 | Power | System-PM switch and constraint references. | Zephyr, SoC, drivers, constraints determine reachable states. |

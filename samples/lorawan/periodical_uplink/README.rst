@@ -11,7 +11,7 @@ This sample joins with OTAA and sends an unconfirmed counter on port 101.
 It uses a single event callback, like the USP example.
 
 1. Configure the device in ``main()``. Supply the activation credentials and
-   initialize LoRaWAN. In the default USP build, the sample then enables ADR
+   initialize LoRaWAN. In the default build, the sample then enables ADR
    and selects Class A.
 2. Call ``rzi_lorawan_join()`` once to start activation. If the request is
    rejected, log the error and return.
@@ -57,7 +57,7 @@ The event sequence follows the LBM lifecycle:
    * - ``JOINFAIL``
      - Log this attempt and the current backoff while LBM continues joining.
 
-``main()`` uses the same setters before activation with either backend.
+``main()`` configures the session before requesting activation.
 RZI applies supported settings before delivering ``JOINED``. A fixed
 uplink data rate applies to the session and leaves the Join-Request rate
 unchanged.
@@ -276,7 +276,7 @@ Expected output
 ***************
 
 Open the console UART (``zephyr,console`` in the board devicetree) at 115200
-baud. A default USP build in EU868 prints the following after reset. The
+baud. A default build in EU868 prints the following after reset. The
 example omits timestamps.
 
 .. code-block:: console

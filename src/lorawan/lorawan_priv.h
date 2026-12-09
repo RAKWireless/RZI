@@ -24,21 +24,8 @@ struct rzi_lorawan_join_otaa {
 	uint8_t join_eui[8];
 	/** LoRaWAN 1.0.x AppKey or 1.1 NwkKey. */
 	uint8_t network_key[16];
-	/**
-	 * LoRaWAN 1.0.x GenAppKey or 1.1 AppKey.
-	 *
-	 * USP/LBM uses this as GenAppKey. The Zephyr LoRaWAN API maps it to
-	 * join app_key, so LoRaWAN 1.0.x applications must set both keys to
-	 * AppKey unless the backend documents separate GenAppKey support.
-	 */
+	/** LoRaWAN 1.0.x GenAppKey or 1.1 AppKey. Defaults to the network key. */
 	uint8_t application_key[16];
-	/**
-	 * Device nonce used by backends that do not persist DevNonce
-	 * themselves.
-	 *
-	 * Zero means the backend should increment its own stored value.
-	 */
-	uint16_t dev_nonce;
 };
 
 /** ABP session parameters. A backend may report this mode as unsupported. */

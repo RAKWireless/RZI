@@ -16,7 +16,7 @@ Problems discovered during calls return directly. Later results use defined serv
 | --- | --- | --- |
 | RZI | Argument/state/resource errors. | Services with events report runtime failures, e.g. ERROR/OVERFLOW. |
 | USP | rzi_usp_result converts modem codes. | Backend converts modem events to JOINFAIL/TXDONE etc. |
-| Zephyr | Backend/foundation maps negative errno. | Workers/drivers publish public results such as TXDONE/NOT_SENT. |
+| Zephyr | RZI maps negative driver and settings errno values. | Delivery depends on the service. |
 
 Storage uses returns rather than invented events. Applications handle RZI codes/events, not vendor codes/errno. Each declaration defines its error set.
 
@@ -78,7 +78,8 @@ int rzi_usp_result(smtc_modem_return_code_t rc)
 
 The private platform layer converts synchronous USP results.
 
-The [Zephyr adapter](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/zephyr/lorawan_backend_zephyr_priv.h) maps ENETDOWN to NOT_JOINED and other codes through [rzi_err_from_errno](https://github.com/RAKWireless/RZI/blob/main/src/common/common_err.c). Storage/Raw LoRa also use the generic converter. Native errno must not leak.
+The storage service converts Zephyr errors with
+[`rzi_err_from_errno()`](https://github.com/RAKWireless/RZI/blob/main/src/common/common_err.c).
 
 <a id="recovery-policy"></a>
 

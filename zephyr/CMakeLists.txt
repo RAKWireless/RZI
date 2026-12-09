@@ -8,9 +8,9 @@ if(CONFIG_RZI AND CONFIG_RZI_MCUBOOT AND NOT SYSBUILD)
     "Flash the merged image from the build directory, not zephyr.hex.")
 endif()
 
-if(CONFIG_RZI_LORAWAN_BACKEND_USP AND (CONFIG_LORA OR CONFIG_LORAWAN))
+if(CONFIG_RZI_USP AND (CONFIG_LORA OR CONFIG_LORAWAN))
   message(FATAL_ERROR
-    "CONFIG_RZI_LORAWAN_BACKEND_USP cannot share the radio with "
+    "CONFIG_RZI_USP cannot share the radio with "
     "CONFIG_LORA or CONFIG_LORAWAN. Keep both off in prj.conf.")
 endif()
 

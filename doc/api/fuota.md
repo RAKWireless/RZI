@@ -3,12 +3,10 @@
 Status: implemented
 
 RZI owns update state, image read, and optional MCUboot installation. Clock
-Synchronization, Remote Multicast Setup, and Fragmentation stay in the
-selected backend. Independent GenAppKey multicast is complete only on
-USP/LBM.
+Synchronization, Remote Multicast Setup, and Fragmentation run in LoRa
+Basics Modem, which supports a separate GenAppKey for multicast.
 
 See also: [lorawan-backends.md](backends.md),
-[lorawan-backend-zephyr.md](zephyr-backend.md),
 [boot.md](../architecture/boot.md).
 
 `CONFIG_RZI_LORAWAN_FUOTA` depends on `CONFIG_RZI_MCUBOOT_DUAL_SLOT` when

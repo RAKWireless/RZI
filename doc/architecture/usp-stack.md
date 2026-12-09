@@ -60,7 +60,7 @@ RAC users that queue in the same radio planner.
 | Layer | Repository | Example functions | Owns |
 |---|---|---|---|
 | AT commands | rzi | `handle_psend()` | Parsing, `OK` / `ERROR` replies |
-| Services | rzi | `rzi_lorawan_send()`, `rzi_lora_send()` | Validation and state; backend-agnostic (USP, Zephyr, test) |
+| Services | rzi | `rzi_lorawan_send()`, `rzi_lora_send()` | Service validation and state for USP and test backends |
 | Backends | rzi | `usp_send()`, `submit()` | Mapping RZI semantics to Semtech APIs, locking |
 | Platform | rzi | `rzi_usp_lock()`, `modem_event_callback()` | USP init, mutual exclusion with the USP thread, LBM event dispatch |
 | LBM | usp | `smtc_modem_request_uplink()` → `lr1mac_core_payload_send()` | LoRaWAN MAC |

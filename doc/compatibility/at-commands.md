@@ -138,7 +138,7 @@ AT+APPKEY=00112233445566778899AABBCCDDEEFF
 ### Activation and class
 
 - `AT+NJM` is compatible with limits. OTAA (`1`) and ABP (`0`) are accepted
-  by the USP and Zephyr backends as baseline operations. `AT+NJM` saves
+  by the USP backend. `AT+NJM` saves
   activation mode; it does not initiate activation or probe an ABP flag.
 - `AT+NJS=?` is compatible and returns `AT+NJS=0` or `AT+NJS=1`.
 - `AT+CLASS` is compatible with limits. `A` is accepted. `B` and `C` are
@@ -156,10 +156,7 @@ AT+APPKEY=00112233445566778899AABBCCDDEEFF
 `AT+JOIN` and `AT+JOIN=1` start activation. The RUI3 form
 `AT+JOIN=<start>:<auto_join>:<interval>:<attempts>` also accepts optional
 trailing fields. Only `start` affects the operation. On USP, a value of
-`0` cancels pending activation or leaves an active session. The optional
-[Zephyr backend](../api/zephyr-backend.md) can cancel scheduled retries.
-While its join work runs, `AT+JOIN=0` returns `AT_BUSY_ERROR` and the
-activation sequence continues.
+`0` cancels pending activation or leaves an active session.
 
 `auto_join` (0 or 1), `interval` (7 through 255), and `attempts` (0 through
 255) are validated for RUI3 syntax compatibility. These values are ignored
@@ -230,8 +227,7 @@ region (LoRa Basics Modem: `smtc_modem_get_enabled_datarates()`).
 `AT+DCS` enables or disables the regional duty-cycle limit. On USP, disabling
 calls `smtc_modem_debug_set_duty_cycle_state(false)`. Enabling returns
 `AT_ERROR` until the regional bands exist. A query reports the limit as off
-while the modem has fully disabled it or suspended it internally. Zephyr
-returns `AT_ERROR`.
+while the modem has fully disabled it or suspended it internally.
 
 The following commands stay registered for RUI3 command-set compatibility but
 always return `AT_ERROR` (`-RZI_ERR_NOT_SUPPORTED`) on every current backend.
@@ -241,8 +237,8 @@ MAC commands and has no application override:
 - `AT+TXP`
 - `AT+RX1DL`, `AT+RX2DL`, `AT+RX2DR`, `AT+RX2FQ`, `AT+JN1DL`, `AT+JN2DL`
 
-`AT+MASK`, `AT+CHE` and `AT+CHS` follow RUI3 for US915 and AU915 on both
-backends. They return `AT_ERROR` for every other band, including CN470. LBM's
+`AT+MASK`, `AT+CHE` and `AT+CHS` follow RUI3 for US915 and AU915.
+They return `AT_ERROR` for every other band, including CN470. LBM's
 CN470 is the RP002 plan, which switches between four sub-plans of 48 or 64
 channels, so RUI3's 96-channel numbering does not apply. The commands work
 before `AT+JOIN`, are stored, and take effect at the next join. A channel mask

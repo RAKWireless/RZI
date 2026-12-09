@@ -8,7 +8,6 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 #include <rzi/lora/lora.h>
-#include <rzi/lorawan/lorawan.h>
 
 LOG_MODULE_REGISTER(rzi_rf_certification, LOG_LEVEL_INF);
 
@@ -149,23 +148,6 @@ static bool wait_for(struct k_sem *sem, uint32_t timeout_ms)
 	return false;
 }
 
-/* The USP raw LoRa backend runs on the LoRa Basics Modem test API, so the
- * modem must be initialized, but not joined, before rzi_lora_init().
- */
-static int start_radio(void)
-{
-	int rc = rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868);
-	if (rc != 0) {
-		LOG_ERR("LoRaWAN init failed: %s", rzi_err_str(rc));
-		return rc;
-	}
-	rc = rzi_lora_register_callbacks(&lora_callbacks);
-	if (rc != 0) {
-		LOG_ERR("LoRa callback registration failed: %s", rzi_err_str(rc));
-	}
-	return rc;
-}
-
 static void log_step(size_t index)
 {
 	static const uint16_t bw_khz[] = {125, 250, 500};
@@ -173,8 +155,8 @@ static void log_step(size_t index)
 	uint32_t f = step->frequency_hz;
 
 	if (step->modulation == RZI_LORA_MOD_FSK) {
-		LOG_INF("%2zu  FSK   %3u.%03u MHz  50 kbps     %2d dBm  %3u B", index + 1U,
-			f / 1000000U, (f / 1000U) % 1000U, step->power_dbm, step->payload_size);
+		LOG_INF("%2zu  FSK   %3u.%03u MHz  %2d dBm  %3u B", index + 1U, f / 1000000U,
+			(f / 1000U) % 1000U, step->power_dbm, step->payload_size);
 	} else if (step->hop_channels != 0U) {
 		LOG_INF("%2zu  LoRa  hop %2u ch from %3u.%03u MHz  SF%-2u BW%u  %2d dBm  %3u B",
 			index + 1U, step->hop_channels, f / 1000000U, (f / 1000U) % 1000U,
@@ -310,8 +292,9 @@ int main(void)
 	for (size_t i = 0; i < ARRAY_SIZE(steps); ++i) {
 		log_step(i);
 	}
-	rc = start_radio();
+	rc = rzi_lora_register_callbacks(&lora_callbacks);
 	if (rc != 0) {
+		LOG_ERR("LoRa callback registration failed: %s", rzi_err_str(rc));
 		return rc;
 	}
 	if (CONFIG_APP_RF_CERT_ONLY_STEP != 0) {

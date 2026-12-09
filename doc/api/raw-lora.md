@@ -13,7 +13,7 @@ See also: [error-codes.md](error-codes.md),
 
 `rzi_lora_*` owns raw radio operation that is not a LoRaWAN session.
 Applications and the AT package share this API. Public types do not expose
-USP, LoRa Basics Modem, or Zephyr LoRa driver types.
+USP or LoRa Basics Modem types.
 
 A return value of zero from `rzi_lora_send()` or `rzi_lora_receive()` means
 the request was accepted. Completion is `tx_done` / `rx_done`.
@@ -30,19 +30,9 @@ ready.
 
 ## Completion model
 
-Raw LoRa does not use a LoRaWAN-style service worker. Completion follows the
-selected backend:
-
-- Zephyr: `lora_send()` / `lora_recv()` block the caller; callbacks publish
-  from that thread after the driver returns.
-- USP: RAC completes asynchronously; application callbacks are delivered from
-  `rzi_lora_poll()` in the caller thread.
-- Test: same-thread software publish.
-
-A unified Raw LoRa async dispatcher would only hide Zephyr blocking behind
-another thread, add queue latency on every P2P path, and blur ownership with
-the LoRaWAN dispatcher. Keep backend-native completion until a product need
-requires a driver-level async API.
+USP schedules radio work asynchronously through RAC. Call
+`rzi_lora_poll()` to deliver completions in the calling thread. The host
+test backend delivers software loopback callbacks directly.
 
 ## P2P low-power policy
 
@@ -50,8 +40,8 @@ Status: implemented for USP; hardware acceptance pending.
 
 P2P LoRa and FSK follow activity-based power ownership:
 
-- RX enabled (timed or continuous): prevent system STOP for the complete
-  receive operation, including intervals between packets in continuous RX.
+- During timed or continuous RX, the service holds a PM reference while
+  listening unless `CONFIG_RZI_LORA_USP_RX_IRQ_WAKE` is enabled.
 - TX in flight: prevent system STOP until completion, timeout, or cancellation.
 - Neither RX nor TX active: permit low power when other system constraints allow.
 
@@ -97,8 +87,7 @@ the current raw-radio API does not own a dispatcher thread.
 | Kconfig | Radio |
 |---|---|
 | `CONFIG_RZI_LORA_BACKEND_USP` | USP radio access controller (RAC); LBM test mode for certification tests |
-| `CONFIG_RZI_LORA_BACKEND_ZEPHYR` | Zephyr `<zephyr/drivers/lora.h>` |
-| `CONFIG_RZI_LORA_BACKEND_TEST` | Software loopback |
+| `CONFIG_RZI_LORA_BACKEND_TEST` | Software loopback for Ztest only |
 
 With USP, P2P send and receive run as RAC transactions at
 `RAC_LOW_PRIORITY` (TX) and `RAC_VERY_LOW_PRIORITY` (RX), below every LoRaWAN

@@ -3,8 +3,5 @@
 
 cmake_minimum_required(VERSION 3.20.0)
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
-project(rzi_lorawan_backend_zephyr)
-
-target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../src/lorawan)
+project(rzi_lora_usp_standalone)
 target_sources(app PRIVATE src/main.c)
-zephyr_link_libraries(-Wl,--wrap=lorawan_join)

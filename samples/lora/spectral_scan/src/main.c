@@ -6,7 +6,6 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/util.h>
 #include <rzi/lora/lora.h>
-#include <rzi/lorawan/lorawan.h>
 
 LOG_MODULE_REGISTER(rzi_spectral_scan, LOG_LEVEL_INF);
 
@@ -16,23 +15,6 @@ LOG_MODULE_REGISTER(rzi_spectral_scan, LOG_LEVEL_INF);
 #define BAR_FLOOR_DBM   (-130)
 #define BAR_CEILING_DBM (-30)
 #define BAR_WIDTH       25
-
-/* The USP raw LoRa backend runs on the LoRa Basics Modem test API, so the
- * modem must be initialized, but not joined, before rzi_lora_init().
- */
-static int start_radio(void)
-{
-	int rc = rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868);
-	if (rc != 0) {
-		LOG_ERR("LoRaWAN init failed: %s", rzi_err_str(rc));
-		return rc;
-	}
-	rc = rzi_lora_init(RZI_LORA_MOD_LORA);
-	if (rc != 0) {
-		LOG_ERR("LoRa init failed: %s", rzi_err_str(rc));
-	}
-	return rc;
-}
 
 static int measure(uint32_t frequency_hz, int16_t *rssi_dbm)
 {
@@ -108,8 +90,9 @@ int main(void)
 	LOG_INF("RZI spectral scan: %d channels from %d Hz, %d Hz apart, %d samples each",
 		CONFIG_APP_SCAN_CHANNELS, CONFIG_APP_SCAN_START_HZ, CONFIG_APP_SCAN_STEP_HZ,
 		CONFIG_APP_SCAN_SAMPLES);
-	rc = start_radio();
+	rc = rzi_lora_init(RZI_LORA_MOD_LORA);
 	if (rc != 0) {
+		LOG_ERR("LoRa init failed: %s", rzi_err_str(rc));
 		return rc;
 	}
 	for (;;) {

@@ -5,7 +5,6 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <rzi/lora/lora.h>
-#include <rzi/lorawan/lorawan.h>
 
 LOG_MODULE_REGISTER(rzi_ping_pong, LOG_LEVEL_INF);
 
@@ -86,17 +85,10 @@ static int configure_radio(void)
 	return rzi_lora_set_config(&config);
 }
 
-/* The USP raw LoRa backend runs on the LoRa Basics Modem test API, so the
- * modem must be initialized, but not joined, before rzi_lora_init().
- */
 static int start_radio(void)
 {
-	int rc = rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868);
-	if (rc != 0) {
-		LOG_ERR("LoRaWAN init failed: %s", rzi_err_str(rc));
-		return rc;
-	}
-	rc = rzi_lora_register_callbacks(&lora_callbacks);
+	int rc = rzi_lora_register_callbacks(&lora_callbacks);
+
 	if (rc != 0) {
 		LOG_ERR("LoRa callback registration failed: %s", rzi_err_str(rc));
 		return rc;

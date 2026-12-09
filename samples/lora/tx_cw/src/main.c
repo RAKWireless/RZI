@@ -4,26 +4,8 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <rzi/lora/lora.h>
-#include <rzi/lorawan/lorawan.h>
 
 LOG_MODULE_REGISTER(rzi_tx_cw, LOG_LEVEL_INF);
-
-/* The USP raw LoRa backend runs on the LoRa Basics Modem test API, so the
- * modem must be initialized, but not joined, before rzi_lora_init().
- */
-static int start_radio(void)
-{
-	int rc = rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868);
-	if (rc != 0) {
-		LOG_ERR("LoRaWAN init failed: %s", rzi_err_str(rc));
-		return rc;
-	}
-	rc = rzi_lora_init(RZI_LORA_MOD_LORA);
-	if (rc != 0) {
-		LOG_ERR("LoRa init failed: %s", rzi_err_str(rc));
-	}
-	return rc;
-}
 
 int main(void)
 {
@@ -32,8 +14,9 @@ int main(void)
 
 	LOG_INF("RZI continuous-wave test: %d Hz, %d dBm", CONFIG_APP_TX_CW_FREQUENCY_HZ,
 		CONFIG_APP_TX_CW_POWER_DBM);
-	rc = start_radio();
+	rc = rzi_lora_init(RZI_LORA_MOD_LORA);
 	if (rc != 0) {
+		LOG_ERR("LoRa init failed: %s", rzi_err_str(rc));
 		return rc;
 	}
 	rc = rzi_lora_test_cw(CONFIG_APP_TX_CW_FREQUENCY_HZ, CONFIG_APP_TX_CW_POWER_DBM,
