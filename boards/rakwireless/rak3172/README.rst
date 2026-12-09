@@ -15,9 +15,9 @@ The compatibility baseline is the validated ``rzi_rak3372`` board at
 commit ``a2b11db``. RF control, clocks, peripheral defaults, and partitions
 are preserved explicitly where the upstream defaults differ.
 
-The upstream 32 MHz HSE crystal / 48 MHz PLL clock tree and LSE timer
-are retained. No ``hse-tcxo`` or ``dio3-tcxo-voltage`` is selected:
-programming a TCXO voltage is not appropriate for the standard module.
+The upstream 32 MHz HSE crystal / 48 MHz PLL clock tree is retained.
+No ``hse-tcxo`` or ``dio3-tcxo-voltage`` is selected: programming a TCXO
+voltage is not appropriate for the standard module.
 RAK's module datasheet distinguishes the standard, T, and F versions:
 https://docs.rakwireless.com/product-categories/wisduo/rak3172-module/datasheet/
 
@@ -32,10 +32,13 @@ The RF switch truth table is implemented in RAK RUI3's
 The variant selects LPUART1 on PA2/PA3 at 115200 baud for console and AT,
 and disables USART2 because it uses the same pins. USART1 on PB6/PB7
 remains available. External I2C2 and SPI1 are disabled until the application
-needs them. The inherited LPTIM1 and RTC continue to use LSE.
-The board keeps ``led0`` on the green LED (PA0). The customer example
+needs them. SysTick is the default system timer. With system PM enabled,
+the board allows STOP1 and STOP2. The LSE-clocked RTC keeps time and wakes
+the MCU from either state. LPTIM1 is disabled.
+The RAK19007 LED aliases are ``led0`` for green (PA0) and ``led1`` for blue (PA1).
+The customer example
 selects its blue/green aliases in its application overlay. These LEDs
-require the corresponding carrier wiring. RTC, AES, and the watchdog are
+require the corresponding carrier wiring. AES and the watchdog are
 disabled by default; applications can enable the peripherals they use.
 
 Boot and storage

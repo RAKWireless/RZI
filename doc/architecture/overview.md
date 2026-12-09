@@ -519,9 +519,9 @@ service PM locks own paired native lock references. Device runtime PM and
 ordinary CPU idle remain independent of this switch. Kernel timeouts and
 the LoRaWAN backend provide scheduling; RZI adds no separate PM event.
 
-The periodic-uplink board configs enable `CONFIG_PM` on STM32WLE5, where
-Zephyr may select STOP0/1/2. Current nRF52840 and nRF54L15 configurations
-use ordinary CPU idle without system PM.
+The periodic-uplink sample enables `CONFIG_PM` on RAK3172 and RAK3172-F.
+Both boards expose STOP1 and STOP2 to Zephyr. Current nRF52840 and nRF54L15
+configurations use ordinary CPU idle without system PM.
 
 The backend remains responsible for protocol timing. RZI does not calculate or
 delay LoRaWAN RX windows in application code. That matches Semtech USP
