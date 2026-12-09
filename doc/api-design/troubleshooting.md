@@ -16,7 +16,7 @@ Distinguish rejection, known failure, and unknown outcomes. These are applicatio
 | init returns -RZI_ERR_TIMEOUT or a startup error | Startup ERROR, backend wiring, `CONFIG_RZI_LORAWAN_INIT_TIMEOUT_MS`. | A failed init releases the backend; correct the cause and call init again. |
 | Join rejected | Negative return from `rzi_lorawan_join()`. | Address the return code before submitting another request. |
 | JOINFAIL repeats | Effective keys, region, channel mask, and gateway coverage. | The backend schedules further attempts. Cancel the pending sequence before restarting with corrected settings. |
-| Cancel returns BUSY on Zephyr | The join work is still running. | Observe its result. If it fails, retry cancellation while the next attempt is scheduled. |
+| Cancel returns ALREADY | The modem joined while RZI was delivering the result. | Use `rzi_lorawan_leave()` to end the session. |
 | send BUSY | Prior outstanding send. | Wait for its result; use unknown-outcome handling if missing. |
 | Other send error | NOT_JOINED/NOT_READY/arguments. | Restore activation or correct input. This request was rejected. |
 | TXDONE | Status and error. | SENT means transmitted with no ACK reported. CONFIRMED means ACK received. Retry per policy. ACK does not prove application-server processing. |

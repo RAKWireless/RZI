@@ -6,7 +6,7 @@
 
 ### Added
 
-- USP and Zephyr accept one-shot ADR, fixed uplink DR and supported Class
+- USP accepts one-shot ADR, fixed uplink DR and supported Class
   settings before OTAA or ABP. USP also supports ADR profiles, NbTrans and
   Class B ping-slot periodicity in capable builds. The JOINED callback can
   read per-setting results with `rzi_lorawan_get_prejoin_result()`.
@@ -41,3 +41,7 @@
 ### Known issues
 
 ### Upgrade notes
+
+- Product LoRaWAN and raw LoRa builds use USP. Applications that selected
+  the Zephyr radio backends must remove those selections and use the board's
+  USP transceiver binding. See the [backend migration guide](doc/api/backends.md#migrating-an-existing-zephyr-backend-build).

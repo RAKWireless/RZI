@@ -23,7 +23,9 @@ LoRaWAN has one embedded base table and seven optional domain tables. Assignment
 | [certification](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/ops/lorawan_certification_ops.h) | Mode/port | 4 / 4 | Requires CERTIFICATION; no separate capability bit. |
 | [fuota](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/ops/lorawan_fuota_ops.h) | Sync, images, reboot | 4 / 4 | Requires RZI_LORAWAN_FUOTA; backend owns packages. |
 | **LoRaWAN total** | Eight groups | **69 / 76** | Maximum assigned union; seven absent members. |
-| [Raw LoRa](https://github.com/RAKWireless/RZI/blob/main/src/lora/backend/lora_backend_usp.c) | RAC traffic, configuration, tests, poll | 14 / 14 | 7 assignments without TEST_MODE; separate from LoRaWAN total. |
+| [Raw LoRa](https://github.com/RAKWireless/RZI/blob/main/src/lora/backend/lora_backend_usp.c) | RAC traffic, configuration, tests, poll | 15 / 15 | 8 assignments without TEST_MODE; separate from LoRaWAN total. |
+
+USP also supplies the top-level `prejoin_region_rates` hook outside these eight groups.
 
 Credentials, masks, and schemas belong to the service and enter the backend through join config; no separate credential/channel ops. Class C uses a bit and base.set_class.
 
@@ -48,7 +50,7 @@ Kconfig selects features, CMake selects sources, and the linker retains code/dat
 | Configuration | Effect |
 | --- | --- |
 | `CONFIG_RZI`, `CONFIG_RZI_LORAWAN`, `CONFIG_RZI_LORAWAN_BACKEND_USP` | Foundation, service, USP backend; facades compile per service rather than per ops group. |
-| `CONFIG_RZI_LORA`, `CONFIG_RZI_LORA_BACKEND_USP` | Raw LoRa facades/RAC; current USP P2P depends on LoRaWAN USP. |
+| `CONFIG_RZI_LORA`, `CONFIG_RZI_LORA_BACKEND_USP` | Raw LoRa facades and USP RAC. Raw LoRa can enable the shared USP platform independently of the RZI LoRaWAN service. |
 | `CONFIG_LORA_BASICS_MODEM_CLASS_B`, `CONFIG_LORA_BASICS_MODEM_CLASS_C` | Class B ops/capability and Class C capability respectively; declarations remain. |
 | `CONFIG_LORA_BASICS_MODEM_MULTICAST`, `CONFIG_LORA_BASICS_MODEM_CSMA` | Multicast ops and four CSMA members respectively. |
 | `CONFIG_LORA_BASICS_MODEM_CERTIFICATION`, `CONFIG_LORA_BASICS_MODEM_TEST_MODE` | LoRaWAN certification ops/package and Raw LoRa radio-test ops/API respectively (both default `y`). |

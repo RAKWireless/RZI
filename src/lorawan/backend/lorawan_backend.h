@@ -167,12 +167,10 @@ typedef void (*rzi_lorawan_event_sink_t)(const struct rzi_lorawan_backend_event 
  * return from join() or send() means accepted; completion is asynchronous
  * through the event sink. Only get_class() may be NULL.
  *
- * The contract follows LoRa Basics Modem semantics; other backends emulate
- * them. join() starts an activation sequence and the backend schedules
- * retries, publishing JOINFAIL for each reported failure. leave()
- * stops future retries on success. A backend with a synchronous join may
- * return -RZI_ERR_BUSY while an attempt cannot be canceled. The stack owns
- * runtime state such as busy and the current data rate.
+ * The contract follows LoRa Basics Modem semantics. join() starts an
+ * activation sequence. The backend schedules retries and publishes JOINFAIL
+ * for each reported failure. A successful leave() stops future retries.
+ * The stack owns runtime state such as busy and the current data rate.
  */
 struct rzi_lorawan_base_ops {
 	/**

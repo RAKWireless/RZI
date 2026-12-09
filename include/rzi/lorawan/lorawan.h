@@ -263,7 +263,7 @@ enum rzi_lorawan_rx_window {
 
 /** The network has more downlink data pending (FPending bit). */
 #define RZI_LORAWAN_DOWNLINK_FPENDING     (1U << 0)
-/** The downlink updated the network time (DeviceTimeAns). */
+/** Reserved downlink flag. USP reports DeviceTime via RZI_LORAWAN_EVENT_LORAWAN_MAC_TIME. */
 #define RZI_LORAWAN_DOWNLINK_TIME_UPDATED (1U << 1)
 /** The downlink was received on a multicast session; see multicast_group. */
 #define RZI_LORAWAN_DOWNLINK_MULTICAST    (1U << 2)
@@ -802,7 +802,6 @@ __must_check int rzi_lorawan_get_gen_app_key(uint8_t *key, size_t len);
 /**
  * @brief Store the GenAppKey used by the next OTAA join.
  *
- * USP/LBM uses this as GenAppKey. The Zephyr backend maps it to join app_key.
  * Leave it unset to reuse the AppKey.
  *
  * @param key 16-byte key copied before this function returns.
@@ -1010,12 +1009,10 @@ __must_check int rzi_lorawan_join(void);
  *
  * If activation has already succeeded, use rzi_lorawan_leave() to leave
  * the network. An attempt result already queued may still be delivered.
- * The Zephyr backend leaves the activation sequence active when its join
- * work is running and cannot be canceled.
  *
  * @retval 0 Cancellation accepted or there was no pending join.
  * @retval -RZI_ERR_ALREADY Activation succeeded and its completion is pending.
- * @retval -RZI_ERR_BUSY The backend is running join work that cannot be canceled.
+ * @retval -RZI_ERR_BUSY The modem is busy.
  * @retval -RZI_ERR_ISR Called from an ISR.
  * @retval -RZI_ERR_IO The backend operation failed.
  *
@@ -1034,7 +1031,7 @@ __must_check int rzi_lorawan_cancel_join(void);
  *
  * @retval 0 Leave request accepted.
  * @retval -RZI_ERR_NOT_READY The service or backend is not ready.
- * @retval -RZI_ERR_BUSY An uplink is outstanding or running join work cannot be canceled.
+ * @retval -RZI_ERR_BUSY An uplink is outstanding or the modem is busy.
  * @retval -RZI_ERR_INVALID The backend rejected the current session state.
  * @retval -RZI_ERR_NOT_SUPPORTED The selected backend cannot leave a session.
  * @retval -RZI_ERR_IO The backend operation failed.
@@ -1374,7 +1371,6 @@ __must_check int rzi_lorawan_set_tx_power(uint8_t tx_power);
  *
  * @note Thread context only. USP reads the modem state. A temporary internal
  *       suspension, such as during certification, is reported as disabled.
- *       Zephyr returns -RZI_ERR_NOT_SUPPORTED.
  */
 __must_check int rzi_lorawan_get_duty_cycle(bool *enabled);
 
@@ -1391,8 +1387,7 @@ __must_check int rzi_lorawan_get_duty_cycle(bool *enabled);
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
  * @note Thread context only. USP can disable the limit before bands exist.
- *       Enabling waits until the regional bands are configured. Zephyr returns
- *       -RZI_ERR_NOT_SUPPORTED.
+ *       Enabling waits until the regional bands are configured.
  */
 __must_check int rzi_lorawan_set_duty_cycle(bool enabled);
 
@@ -2279,7 +2274,7 @@ __must_check int rzi_lorawan_get_net_id(uint32_t *net_id);
  * @retval 0 Value stored.
  * @retval -RZI_ERR_INVALID dev_nonce is NULL.
  * @retval -RZI_ERR_NOT_READY The service is not active.
- * @retval -RZI_ERR_NOT_SUPPORTED The backend does not expose DevNonce.
+ * @retval -RZI_ERR_NOT_SUPPORTED USP manages DevNonce internally.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
  * @note Thread context only.
@@ -2293,7 +2288,7 @@ __must_check int rzi_lorawan_get_dev_nonce(uint16_t *dev_nonce);
  *
  * @retval 0 Value stored.
  * @retval -RZI_ERR_NOT_READY The service is not active.
- * @retval -RZI_ERR_NOT_SUPPORTED The backend manages DevNonce itself.
+ * @retval -RZI_ERR_NOT_SUPPORTED USP manages DevNonce internally.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
  * @note Thread context only.

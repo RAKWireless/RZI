@@ -2,7 +2,7 @@
 
 Status: normative
 
-Public C contract between applications and the selected protocol backend.
+Public C contract for the RZI LoRaWAN service on USP/LBM.
 The precise ABI is `include/rzi/lorawan/lorawan.h` (group 0.1.0) plus
 `multicast.h`, `certification.h`, and `fuota.h`.
 
@@ -15,8 +15,7 @@ See also: [error-codes.md](error-codes.md),
 The RZI LoRaWAN API is the stable C interface between applications and a
 concrete protocol stack. Public interfaces follow these rules:
 
-- Operation shape stays close to the Zephyr LoRaWAN API so Zephyr developers
-  can migrate with low cost;
+- Join, uplink and modem events follow the USP/LBM lifecycle;
 - Asynchronous results use RUI3-style callbacks instead of making the
   application poll an internal queue;
 - Public types do not expose USP, LoRa Basics Modem, or other backend types;
@@ -77,10 +76,7 @@ dependency gives `-RZI_ERR_INVALID_STATE`. Independent settings still run.
 A failed or canceled join preserves the batch. Completing the application
 attempt consumes it, including any failures. Stop or reboot clears queued
 settings. Leaving a session invalidates its result. A session with no
-batch returns `-RZI_ERR_NO_DATA`. The Zephyr backend shares this lifecycle
-and result query for ADR, fixed uplink DR and Class A/C. The fixed DR applies
-after activation so that it does not change the Join-Request rate.
-ADR profiles, NbTrans, Class B and ping-slot periodicity are unsupported on Zephyr.
+batch returns `-RZI_ERR_NO_DATA`.
 Session getters report actual values. Sending, issuing MAC requests and
 starting multicast still require their respective active sessions. Both
 uplink APIs return BUSY while an established session awaits its batch.
@@ -221,7 +217,7 @@ joining. USP/LBM reports the remaining join-backoff restriction in seconds,
 using LBM's seconds clock. An expired deadline, a joined session, or an
 active bypass/certification mode returns zero. Query failures leave the
 output unchanged. Backends without this operation return
-`-RZI_ERR_NOT_SUPPORTED`; the Zephyr backend currently has no implementation.
+`-RZI_ERR_NOT_SUPPORTED`.
 
 The value is a snapshot, not a scheduled transmit time. It excludes random
 join delay, regional channel duty cycle, radio arbitration, and application
@@ -244,7 +240,6 @@ backend still receives one private join configuration:
 - OTAA: DevEUI, AppEUI (JoinEUI), and AppKey. AppKey is both the LoRaWAN
   1.0.x AppKey and the NwkKey. `rzi_lorawan_set_gen_app_key()` stores the
   USP/LBM GenAppKey; when it is unset, join copies AppKey into that field.
-  The Zephyr backend maps GenAppKey to its join `app_key`;
 - ABP: `dev_addr`, NwkSKey, and AppSKey.
 
 `rzi_lorawan_get_dev_addr()`, `rzi_lorawan_get_nwk_skey()`, and
@@ -266,18 +261,12 @@ has already joined and RZI is dispatching the result, cancellation may return
 `-RZI_ERR_ALREADY`.
 
 `rzi_lorawan_set_join_backoff_bypass()` bypasses the LBM restriction for test
-setups. The alternate [Zephyr backend](zephyr-backend.md) schedules its own
-retries with an eight-second delay. Cancellation can remove a scheduled
-retry. If join work is running, it returns `-RZI_ERR_BUSY` and the
-activation sequence continues. Observe its result and retry cancellation
-while the next attempt is scheduled. This backend returns
-`-RZI_ERR_NOT_SUPPORTED` when asked to leave an active session.
+setups.
 
-The public API can express OTAA and ABP. USP and Zephyr both accept either
-mode. USP ABP join writes DevAddr, NwkSKey, and AppSKey and becomes joined
+USP ABP join writes DevAddr, NwkSKey, and AppSKey and becomes joined
 without a Join-Request. The next OTAA join restores OTAA inside the USP
-backend, because leaving the network does not. OTAA and ABP are baseline
-operations for supported backends. `set_activation()` validates and saves the
+backend, because leaving the network does not. USP supports OTAA and ABP as baseline
+operations. `set_activation()` validates and saves the
 mode; it does not probe a backend-specific ABP support flag.
 `rzi_lorawan_get_capabilities()` reports the optional packages compiled into
 the selected backend. It follows the LoRa Basics Modem switches and does not
@@ -287,7 +276,6 @@ advertise baseline operations. Typical applications call the API and handle
 | Backend | Capability bits | With `CONFIG_RZI_LORAWAN_FUOTA` |
 |---|---|---|
 | USP | Class B, Class C, and multicast when the matching `CONFIG_LORA_BASICS_MODEM_*` option is enabled | Adds FUOTA, which also selects Class B, Class C, multicast, and ALCSync |
-| Zephyr | Class C | Adds FUOTA |
 
 `AT+APPKEY` stores one AppKey. Native C callers that need a separate
 ChirpStack GenAppKey call `rzi_lorawan_set_gen_app_key()`. The AT package
@@ -344,8 +332,8 @@ reports: `window` (`RX1`, `RX2`, `RXC`, `RXB`, or `UNKNOWN`), `data_rate`,
 `frequency_hz`, and `flags`:
 
 - `RZI_LORAWAN_DOWNLINK_FPENDING`: the network has more data queued;
-- `RZI_LORAWAN_DOWNLINK_TIME_UPDATED`: the frame carried a time update
-  (Zephyr backend only);
+- `RZI_LORAWAN_DOWNLINK_TIME_UPDATED`: reserved downlink flag. USP reports DeviceTime through
+  `RZI_LORAWAN_EVENT_LORAWAN_MAC_TIME`;
 - `RZI_LORAWAN_DOWNLINK_MULTICAST`: received in a multicast window;
   `multicast_group` holds the group index.
 
@@ -367,7 +355,7 @@ result uses `RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED` or
 - `RZI_LORAWAN_EVENT_LINK_CHECK` uses `event->link_check.status`. The remaining
   `link_check` fields are valid when the network answered. If
   USP/LBM reports an answer whose data cannot be read, RZI reports
-  `RZI_LORAWAN_EVENT_ERROR`. The Zephyr backend reports answered results only.
+  `RZI_LORAWAN_EVENT_ERROR`.
 - After joining, `rzi_lorawan_request_ping_slot_info()` submits a one-shot
   PingSlotInfo request on USP builds with Class B enabled. A zero return
   means the modem accepted the request. An active backend without this
@@ -389,18 +377,18 @@ Backend or queue event loss continues to use the existing overflow event.
 
 The RZI names in the middle column omit the RZI_LORAWAN_EVENT_ prefix.
 
-| USP/LBM source | RZI LoRaWAN event | Delivery and Zephyr backend differences |
+| USP/LBM source | RZI LoRaWAN event | Delivery |
 | --- | --- | --- |
 | SMTC_MODEM_EVENT_RESET | RESET | USP reports each delivered reset with its original counter. RZI reconfigures the modem first and publishes RESET afterwards, so the state is `NOT_JOINED` (or `JOINED` if the modem kept its session) when the callback runs. |
 | SMTC_MODEM_EVENT_TEST_MODE | TEST_MODE | USP radio test status. TX_DONE indicates a repetition remains, while TX_COMPLETED marks the final packet. |
-| SMTC_MODEM_EVENT_JOINED | JOINED | Both backends report successful activation. |
+| SMTC_MODEM_EVENT_JOINED | JOINED | The modem reports successful activation. |
 | SMTC_MODEM_EVENT_JOINFAIL | JOINFAIL | USP reports each failed attempt with `error = 0` because LBM supplies no reason. LBM controls the retries. |
-| SMTC_MODEM_EVENT_TXDONE | TXDONE | The USP result maps to SENT, CONFIRMED, or NOT_SENT. The alternate backend maps its own send result to the same RZI status contract. |
-| SMTC_MODEM_EVENT_DOWNDATA | DOWNDATA | USP drains available frames. The Zephyr backend supplies the metadata available from its downlink hook. |
-| SMTC_MODEM_EVENT_LINK_CHECK | LINK_CHECK | `link_check` carries the answer data when available. Unreadable answer data is reported as ERROR. The Zephyr backend only reports answered results where it supports LinkCheck. |
-| SMTC_MODEM_EVENT_LORAWAN_MAC_TIME | LORAWAN_MAC_TIME | Zephyr can signal a successful DeviceTime update from its downlink flags. |
-| SMTC_MODEM_EVENT_CLASS_B_PING_SLOT_INFO | CLASS_B_PING_SLOT_INFO | Separate USP result. The alternate Zephyr backend does not provide this event. |
-| SMTC_MODEM_EVENT_CLASS_B_STATUS | CLASS_B_STATUS | USP maps LBM READY to ACTIVE and NOT_READY to IDLE and reports only changes. Selecting Class B does not emit a progress event; the queried state remains IDLE until ready. Switching from ready Class B to A or C, including via `stop_class_b()`, reports IDLE. The intermediate enum values are retained for compatibility but USP does not emit them. Zephyr does not support Class B. |
+| SMTC_MODEM_EVENT_TXDONE | TXDONE | The USP result maps to SENT, CONFIRMED, or NOT_SENT. |
+| SMTC_MODEM_EVENT_DOWNDATA | DOWNDATA | USP drains available frames. |
+| SMTC_MODEM_EVENT_LINK_CHECK | LINK_CHECK | `link_check` carries the answer data when available. Unreadable answer data is reported as ERROR. |
+| SMTC_MODEM_EVENT_LORAWAN_MAC_TIME | LORAWAN_MAC_TIME | The modem reports the DeviceTime answer status. |
+| SMTC_MODEM_EVENT_CLASS_B_PING_SLOT_INFO | CLASS_B_PING_SLOT_INFO | The modem reports the PingSlotInfo answer status. |
+| SMTC_MODEM_EVENT_CLASS_B_STATUS | CLASS_B_STATUS | USP maps LBM READY to ACTIVE and NOT_READY to IDLE and reports only changes. Selecting Class B does not emit a progress event; the queried state remains IDLE until ready. Switching from ready Class B to A or C, including via `stop_class_b()`, reports IDLE. The intermediate enum values are retained for compatibility but USP does not emit them. |
 | SMTC_MODEM_EVENT_REGIONAL_DUTY_CYCLE / SMTC_MODEM_EVENT_NO_DOWNLINK_THRESHOLD | REGIONAL_DUTY_CYCLE / NO_DOWNLINK_THRESHOLD | USP reports the modem status or threshold reasons. |
 | Event loss or backend failure | ERROR | RZI reports source or queue overflow and backend errors. Unknown USP DeviceTime or TXDONE statuses produce `-RZI_ERR_BAD_MESSAGE`. |
 | RZI dispatcher queue overflow | ERROR (`-RZI_ERR_OVERFLOW`) | `rzi_lorawan_get_dropped_event_mask()` returns and clears the affected public event types as bits. The mask does not reconstruct dropped results. |
@@ -428,7 +416,7 @@ without the control returns `-RZI_ERR_NOT_SUPPORTED`.
   limit through `smtc_modem_debug_set_duty_cycle_state()`. Enabling returns
   `-RZI_ERR_NOT_READY` before the region has duty-cycle bands. The getter
   reports only the enforcing state; a temporary internal suspension is
-  reported as disabled. Zephyr returns `-RZI_ERR_NOT_SUPPORTED`;
+  reported as disabled;
 - `rzi_lorawan_get_duty_cycle_status()`: remaining regional duty-cycle budget
   in milliseconds (negative while blocked);
 - `rzi_lorawan_set_csma()` / `rzi_lorawan_set_csma_params()`: LBM CSMA,
