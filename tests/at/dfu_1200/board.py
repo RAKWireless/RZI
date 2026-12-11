@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless
 # SPDX-License-Identifier: Apache-2.0
 """Check physical UART DFU entry on USB-UART boards without uploading an image."""
+
 import argparse
 import base64
 import binascii
@@ -108,10 +109,13 @@ def run(port_name, application, enter_only):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("port")
     parser.add_argument("--app", choices=["at", "blinky"], default="at")
-    parser.add_argument("--enter-only", action="store_true",
-                        help="request recovery, verify the SMP reply and release the port")
+    parser.add_argument(
+        "--enter-only",
+        action="store_true",
+        help="request recovery, verify the SMP reply and release the port",
+    )
     args = parser.parse_args()
     run(args.port, args.app, args.enter_only)

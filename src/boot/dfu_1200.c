@@ -90,6 +90,10 @@ static void rx_edge(const struct device *dev, struct gpio_callback *cb, gpio_por
 
 static int dfu_1200_init(void)
 {
+	const bool stm32_uart_rx = IS_ENABLED(CONFIG_SOC_SERIES_STM32WLX) &&
+				   IS_ENABLED(CONFIG_UART_STM32) &&
+				   (DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(lpuart1)) ||
+				    DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(usart2)));
 	int rc;
 
 	if (!gpio_is_ready_dt(&rx)) {
@@ -98,11 +102,7 @@ static int dfu_1200_init(void)
 	/* Preserve STM32 alternate-function mode while EXTI observes the pin.
 	 * Nordic UARTE uses PSEL independently of the GPIO input buffer.
 	 */
-#if defined(CONFIG_SOC_SERIES_STM32WLX)
-	if (!IS_ENABLED(CONFIG_UART_STM32) || !(DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(lpuart1)) ||
-						DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(usart2))))
-#endif
-	{
+	if (!stm32_uart_rx) {
 		rc = gpio_pin_configure_dt(&rx, GPIO_INPUT | GPIO_PULL_UP);
 		if (rc != 0) {
 			return rc;

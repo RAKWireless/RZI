@@ -7,7 +7,8 @@
 #include "../../../src/boot/dfu_1200_frame.h"
 
 static const uint8_t request[] = "RZI-DFU";
-#define REQUEST_SIZE (sizeof(request) - 1)
+#define REQUEST_SIZE      (sizeof(request) - 1)
+#define ARRAY_SIZE(array) (sizeof(array) / sizeof((array)[0]))
 
 /* Replay wire edges, checking the stop sample even if more bytes follow. */
 static bool send_bytes(struct dfu_frame *frame, uint64_t start_us, const uint8_t *bytes,
@@ -61,7 +62,7 @@ int main(void)
 			assert(matches(request, REQUEST_SIZE, baud, skew));
 		}
 	}
-	for (size_t i = 0; i < sizeof(speeds) / sizeof(speeds[0]); i++) {
+	for (size_t i = 0; i < ARRAY_SIZE(speeds); i++) {
 		assert(matches(request, REQUEST_SIZE, speeds[i], 0) == (speeds[i] == 1200));
 		assert(!matches(query, sizeof(query) - 1, speeds[i], 0));
 		assert(!matches(old_request, sizeof(old_request) - 1, speeds[i], 0));
