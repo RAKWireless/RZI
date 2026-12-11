@@ -1,0 +1,33 @@
+diff --git a/subsys/usb/device_next/class/usbd_cdc_acm.c b/subsys/usb/device_next/class/usbd_cdc_acm.c
+--- a/subsys/usb/device_next/class/usbd_cdc_acm.c
++++ b/subsys/usb/device_next/class/usbd_cdc_acm.c
+@@ -567,8 +567,12 @@
+ 
+ 	return NULL;
+ }
+ 
++#ifdef CONFIG_RZI_DFU_1200_CDC
++extern void rzi_dfu_cdc_line_coding(const struct device *dev, uint32_t previous, uint32_t current);
++#endif
++
+ static int usbd_cdc_acm_ctd(struct usbd_class_data *const c_data,
+ 			    const struct usb_setup_packet *const setup,
+ 			    const struct net_buf *const buf)
+ {
+@@ -588,10 +592,16 @@
+ 			/* Data OUT can be received */
+ 			return 0;
+ 		}
+ 
++#ifdef CONFIG_RZI_DFU_1200_CDC
++		uint32_t previous = data->uart_cfg.baudrate;
++#endif
+ 		memcpy(&data->line_coding, buf->data, len);
+ 		cdc_acm_update_uart_cfg(data);
++#ifdef CONFIG_RZI_DFU_1200_CDC
++		rzi_dfu_cdc_line_coding(dev, previous, data->uart_cfg.baudrate);
++#endif
+ 		usbd_msg_pub_device(uds_ctx, USBD_MSG_CDC_ACM_LINE_CODING, dev);
+ 		return 0;
+ 
+ 	case SET_CONTROL_LINE_STATE:

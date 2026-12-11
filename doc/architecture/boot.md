@@ -23,7 +23,7 @@ See also: [fuota.md](../api/fuota.md).
    **slot1** (`image-1`), then use `rzi_fuota_apply()` (LoRaWAN FUOTA).
    RZI uses partition names, not a board-specific absolute address.
    Single-slot boards (3372) have no `image-1`, so they do not support
-   FUOTA. Reflash the merged image.
+   FUOTA. Serial recovery can replace the primary image directly.
 
 Partition tables live on the product board, not in RZI module Kconfig.
 Adding a board only adds that board's DTS and flash notes.
@@ -113,9 +113,25 @@ On RAK3372-F, the STM32WLE5 on-chip SUBGHZ radio
 (`st,stm32wl-subghz-radio`) uses the USP driver patch
 `zephyr/patches/usp_zephyr/0005-stm32wl-subghz-radio.patch`.
 
-This is **not** compatible with RUI3 / factory Arduino boot: no `AT+BOOT`,
-`nrfutil`, or UF2. Moving to RZI is a one-time SWD boot change, the same
-class as RAK swapping 4631 versus 4631-R boot.
+### Serial recovery from a running application
+
+With MCUboot enabled, sysbuild enables the 1200-baud trigger on RAK3372,
+RAK3372-F and RAK4631. The application and MCUboot share a retained boot-mode
+record. The application writes it when its board trigger fires and requests a
+warm reset. MCUboot consumes the request on the next boot. Set
+`SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=n` to build without serial recovery.
+
+RAK4631 enters recovery when the host changes its native USB CDC port from
+another baud rate to 1200. This requires no payload or DTR change.
+RAK3372 and RAK3372-F use LPUART1 and require the seven ASCII bytes
+`RZI-DFU` at 1200 baud. The physical UART detector
+observes the RX pin without reconfiguring the application baud rate and
+holds a power-management lock for accurate edge timing. See the
+[AT sample instructions](../../samples/at/README.rst#mcuboot-serial-dfu)
+for the wire format, ports, and single-slot upload behavior.
+
+Moving from the factory Arduino or RUI3 bootloader to MCUboot requires an
+initial SWD installation of the merged HEX.
 
 Development builds use the MCUBoot default key. Production must switch to
 your own signing key (this repository does not yet wire CI signing).
@@ -159,6 +175,15 @@ The artifact is `build/rzi-periodical-uplink-3372/merged_rak3172_stm32wle5xx_rzi
 There is no slot1, so FUOTA is not available.
 
 ## RAK3372-F (external secondary slot)
+
+The AT sample can also use [MCUboot serial DFU](../../samples/at/README.rst#mcuboot-serial-dfu)
+to upload a signed image to the external secondary slot over LPUART1.
+
+With serial DFU enabled, MCUboot saves the Zephyr hwinfo reset flags in SRAM
+before clearing the hardware flags. Applications can read the saved bitmask
+with `rzi_boot_get_reset_cause()` from `<rzi/boot.h>`.
+Each hardware RESET follows the normal MCUboot boot path. For serial recovery
+from a running application, use the 1200-baud request described above.
 
 ```bash
 west build -p always --sysbuild \

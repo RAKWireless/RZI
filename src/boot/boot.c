@@ -9,6 +9,10 @@
 
 #include <rzi/boot.h>
 
+#if defined(CONFIG_RZI_BOOT_RESET_CAUSE)
+#include <zephyr/retention/retention.h>
+#endif
+
 #if defined(CONFIG_MCUBOOT_IMG_MANAGER)
 #include <zephyr/dfu/mcuboot.h>
 /* boot_swap_type_multi() uses this for a trailer read failure. It is not a negative errno. */
@@ -87,6 +91,30 @@ int rzi_boot_get_status(struct rzi_boot_status *status)
 	status->confirmed = boot_is_img_confirmed();
 	status->next_swap = next_swap;
 	status->state = rzi_boot_classify(next_swap, status->confirmed);
+	return 0;
+#else
+	return -RZI_ERR_NOT_SUPPORTED;
+#endif
+}
+
+int rzi_boot_get_reset_cause(uint32_t *cause)
+{
+	if (cause == NULL) {
+		return -RZI_ERR_INVALID;
+	}
+#if defined(CONFIG_RZI_BOOT_RESET_CAUSE)
+	const struct device *snapshot = DEVICE_DT_GET(DT_NODELABEL(rzi_reset_cause));
+	uint32_t value;
+	int rc = retention_is_valid(snapshot);
+
+	if (rc <= 0) {
+		return rc == 0 ? -RZI_ERR_NO_DATA : rzi_err_from_errno(rc);
+	}
+	rc = retention_read(snapshot, 0, (uint8_t *)&value, sizeof(value));
+	if (rc != 0) {
+		return rzi_err_from_errno(rc);
+	}
+	*cause = value;
 	return 0;
 #else
 	return -RZI_ERR_NOT_SUPPORTED;

@@ -1,6 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless
 # SPDX-License-Identifier: Apache-2.0
 
+zephyr_sources_ifdef(CONFIG_RZI_MCUBOOT_RESET_CAUSE
+  ${ZEPHYR_CURRENT_MODULE_DIR}/src/boot/mcuboot_reset_cause.c
+)
+
+zephyr_sources_ifdef(CONFIG_RZI_DFU_1200 ${ZEPHYR_CURRENT_MODULE_DIR}/src/boot/dfu_1200.c)
+
 if(CONFIG_RZI AND CONFIG_RZI_MCUBOOT AND NOT SYSBUILD)
   message(FATAL_ERROR
     "CONFIG_RZI_MCUBOOT requires sysbuild so MCUboot is built and merged. "

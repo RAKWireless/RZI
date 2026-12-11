@@ -43,6 +43,8 @@ int rzi_at_parser_feed(uint8_t byte);
 void rzi_at_parser_reset(void);
 int rzi_at_builtin_register(void);
 int rzi_at_write_raw(const char *text);
+/** Write one help entry, including status framing for a single-command query. */
+int rzi_at_write_command_help(const struct rzi_at_command *command, bool standalone);
 
 /** Write help for every registered command, then OK. */
 int rzi_at_registry_write_all_help(void);

@@ -127,6 +127,87 @@ value as ``AT+VER``:
 For RAK3372, use ``-b rak3172/stm32wle5xx/rzi``. The AT port is lpuart1
 (PA2/PA3). This sample turns the console off.
 
+MCUboot serial DFU
+==================
+
+Sysbuild enables serial recovery by default on RAK3372, RAK3372-F and RAK4631
+when MCUboot is selected. Flash the matching merged HEX over SWD for the
+first installation. The running application recognizes the request in AT and
+non-AT builds. A hardware reset follows the normal boot path.
+
+On RAK4631, change the native USB CDC port from another baud rate (for
+example, 115200) to 1200. The host line-coding change triggers recovery
+without sending any bytes. The blue LED stays on during recovery. Reopen
+the MCUboot port after USB re-enumeration.
+
+On this port, AT and MCUboot wait up to 250 ms for space in a full USB
+transmit buffer. If the host stops reading for longer, the device drops
+outgoing bytes until space becomes available. Resume reading and repeat
+a query such as ``AT?`` if its reply was incomplete.
+
+On RAK3372 and RAK3372-F, set the host port to 1200 baud, 8N1.
+Leave it idle for at least 12 ms and
+send the seven ASCII bytes ``RZI-DFU`` in one write, with line endings off.
+The bytes in hex are ``52 5A 49 2D 44 46 55``.
+
+Both boards use LPUART1 on PA2/PA3. On RAK3372-F, LED2 stays on in
+recovery. The physical UART monitors require the processor to stay out of
+deep sleep. Switch the bridge to 115200 baud for SMP.
+
+On the single-slot RAK3372, upload the signed binary to the primary slot
+with ``mcumgr ... image upload <signed.bin>`` and then reset. This replaces
+the running image directly. The staging and trial example below is for
+RAK3372-F. RAK4631 uses overwrite-only upgrades.
+
+SMP upload
+~~~~~~~~~~
+
+Prepare the signed image and an SMP client before entering recovery. With Go
+installed, you can install the ``mcumgr`` CLI with:
+
+.. code-block:: console
+
+   go install github.com/apache/mynewt-mcumgr-cli/mcumgr@latest
+
+Close the AT terminal to free the USB-to-UART port (LPUART1, PA2/PA3).
+On a running application with the 1200-baud monitor enabled, send the
+recovery request described above. LED2 stays on during recovery. After
+30 seconds of inactivity, MCUboot resets if a bootable application is
+available. To re-enter recovery, send the request again.
+
+In PowerShell, replace ``COM17`` with the board's port:
+
+.. code-block:: powershell
+
+   $serial = 'dev=COM17,baud=115200,mtu=512'
+   $image = 'build/at/zephyr/zephyr.signed.bin'
+   mcumgr --conntype serial --connstring $serial image list
+   mcumgr --conntype serial --connstring $serial image upload -n 2 $image
+   mcumgr --conntype serial --connstring $serial image list
+
+Check the first list for an existing update before writing. The ``-n 2``
+upload replaces any image in slot1 and preserves the application in slot0.
+Verify that the upload reaches 100% and that the final list shows the
+expected version and hash for ``slot=1``.
+
+Trial boot and verify
+---------------------
+
+Use a signed update with a different hash from slot0. Copy its slot1 hash
+from the final image list:
+
+.. code-block:: powershell
+
+   $slot1Hash = 'replace-with-slot1-hash'
+   mcumgr --conntype serial --connstring $serial image test $slot1Hash
+   mcumgr --conntype serial --connstring $serial reset
+
+After MCUboot swaps the images, reopen the AT terminal and check that
+``AT`` returns ``OK`` and ``AT+VER=?`` reports the expected firmware.
+The AT sample does not confirm a trial image automatically. MCUboot reverts
+an unconfirmed trial image on the next reset. To verify only the upload,
+run ``reset`` without marking the image for test.
+
 Example session
 ***************
 

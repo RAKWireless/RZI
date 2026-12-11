@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless
+# SPDX-License-Identifier: Apache-2.0
+
+config RZI_MCUBOOT_SERIAL_DFU_SUPPORTED
+	bool
+	help
+	  Enabled by boards that provide the MCUboot serial recovery configuration.
+
+config RZI_MCUBOOT_SERIAL_DFU
+	bool "MCUboot serial DFU recovery"
+	default y
+	depends on BOOTLOADER_MCUBOOT && RZI_MCUBOOT_SERIAL_DFU_SUPPORTED
+	help
+	  Enable MCUboot SMP serial recovery using the selected board's
+	  transport, recovery entry, and indication settings.

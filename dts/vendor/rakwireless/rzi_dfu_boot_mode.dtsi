@@ -1,0 +1,23 @@
+/* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/ {
+	chosen {
+		zephyr,boot-mode = &dfu_boot_mode;
+	};
+};
+
+&dfu_memory {
+	retainedmem {
+		compatible = "zephyr,retained-ram";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		dfu_boot_mode: retention@0 {
+			compatible = "zephyr,retention";
+			reg = <0 16>;
+			prefix = [52 5a 49 44];
+			checksum = <1>;
+		};
+	};
+};

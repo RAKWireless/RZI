@@ -191,3 +191,27 @@ patches:
       cannot yield. Matches upstream
       https://github.com/zephyrproject-rtos/zephyr/pull/122312.
       Drop this patch once the pinned Zephyr revision contains it.
+
+  - path: zephyr/0014-cdc-acm-observe-dfu-request.patch
+    sha256sum: 9699dd05398f441293e79e0b9dd24e874275d8de9fbd82fac344f1e45b87c018
+    module: zephyr
+    author: rzi
+    email: patches@rzi.local
+    date: 2026-12-11
+    upstreamable: false
+    apply-command: git apply
+    comments: |
+      Notify RZI after SET_LINE_CODING so its native USB application port can
+      request MCUboot recovery when the host switches to 1200 baud.
+
+  - path: zephyr/0015-cdc-acm-bound-poll-out-on-stalled-host.patch
+    sha256sum: 31ff1c9b2930cf11f3b250d34e3df2fbfd9d4704a4ba01fff78e65d87cd4007a
+    module: zephyr
+    author: rzi
+    email: patches@rzi.local
+    date: 2026-12-11
+    upstreamable: true
+    apply-command: git apply
+    comments: |
+      Bound polling TX backpressure on selected CDC ACM ports so a stopped
+      host cannot stall AT event delivery or the MCUboot recovery loop.
