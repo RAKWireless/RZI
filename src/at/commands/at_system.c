@@ -33,7 +33,7 @@
 #if defined(CONFIG_RZI_POWER)
 #include <rzi/power/power.h>
 #endif
-#if defined(CONFIG_BT)
+#if defined(CONFIG_BT) && defined(CONFIG_BT_HCI_HOST)
 #include <zephyr/bluetooth/bluetooth.h>
 #endif
 
@@ -457,7 +457,7 @@ static int handle_blemac(const struct rzi_at_request *request, void *user_data)
 {
 	ARG_UNUSED(request);
 	ARG_UNUSED(user_data);
-#if defined(CONFIG_BT)
+#if defined(CONFIG_BT) && defined(CONFIG_BT_HCI_HOST)
 	bt_addr_le_t addrs[CONFIG_BT_ID_MAX];
 	size_t count = ARRAY_SIZE(addrs);
 
