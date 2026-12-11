@@ -117,9 +117,9 @@ library include path so backends write `#include "usp_platform.h"`.
 
 - `rzi_usp_init()` validates the radio and modem and runs platform, RAC, and
   modem initialization once; failed initialization remains retryable;
-- `rzi_usp_acquire()` / `rzi_usp_release()` reference-count LoRaWAN and raw
-  LoRa users. The final release sleeps the radio and parks the USP engine;
-  the next acquire resumes it without repeating vendor initialization;
+- stopping or deinitializing a service releases only its own resources. The
+  initialized engine continues to wait for events and deadlines, even when
+  neither service is active; a later service start needs no resume operation;
 - `rzi_usp_lock()` / `rzi_usp_unlock()` take the recursive `rac_api_mutex`;
   unlock wakes the USP thread so queued requests run promptly;
 - `rzi_usp_set_event_handler()` routes LBM events to the LoRaWAN backend. An

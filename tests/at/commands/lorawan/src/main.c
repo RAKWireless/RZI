@@ -333,6 +333,8 @@ ZTEST(rzi_at_lorawan_command, test_rui3_compatible_otaa_workflow)
 	send_command_until("AT+DEVEUI=?\r", "AT+DEVEUI=1122334455667788");
 	send_command_until("AT+APPEUI=0102030405060708\r", "\r\nOK\r\n");
 	send_command_until("AT+APPKEY=00112233445566778899AABBCCDDEEFF\r", "\r\nOK\r\n");
+	send_command_until("AT+NWKKEY=?\r", "AT+NWKKEY=00112233445566778899AABBCCDDEEFF");
+	send_command_until("AT+GENAPPKEY=00112233445566778899AABBCCDDEEAA\r", "\r\nOK\r\n");
 	send_command_until("AT+JOIN=1:0:6:1\r", "AT_PARAM_ERROR");
 	send_command_until("AT+JOIN=0:1:7:2\r", "\r\nOK\r\n");
 	send_command_until("AT+JOIN=?\r", "AT+JOIN=1:0:8:0");
@@ -387,7 +389,8 @@ ZTEST(rzi_at_lorawan_command, test_rui3_compatible_otaa_workflow)
 	zassert_mem_equal(received_join_config.otaa.join_eui, expected_join_eui,
 			  sizeof(expected_join_eui));
 	zassert_mem_equal(received_join_config.otaa.application_key, expected_app_key,
-			  sizeof(expected_app_key));
+			  sizeof(expected_app_key) - 1);
+	zassert_equal(received_join_config.otaa.application_key[15], 0xaa);
 	zassert_mem_equal(received_join_config.otaa.network_key, expected_app_key,
 			  sizeof(expected_app_key));
 

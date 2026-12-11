@@ -28,7 +28,7 @@ config RZI_LORA_BACKEND_USP
 	  Run P2P send and receive as USP radio access controller (RAC)
 	  transactions below LoRaWAN priority, so P2P and LoRaWAN share the
 	  radio. Radio certification tests (CW, PER, RSSI) use the LoRa Basics
-	  Modem test mode, which suspends LoRaWAN until rzi_lora_stop().
+	  Modem test mode. Finish an exclusive test with rzi_lora_test_stop().
 
 endchoice
 

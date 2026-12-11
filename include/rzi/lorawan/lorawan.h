@@ -784,6 +784,18 @@ __must_check int rzi_lorawan_get_app_key(uint8_t *key, size_t len);
 __must_check int rzi_lorawan_set_app_key(const uint8_t *key, size_t len);
 
 /**
+ * @copydoc rzi_lorawan_get_app_key
+ * @note Reads the network root key from the same slot as @ref rzi_lorawan_get_app_key.
+ */
+__must_check int rzi_lorawan_get_nwk_key(uint8_t *key, size_t len);
+
+/**
+ * @copydoc rzi_lorawan_set_app_key
+ * @note Stores the network root key in the same slot as @ref rzi_lorawan_set_app_key.
+ */
+__must_check int rzi_lorawan_set_nwk_key(const uint8_t *key, size_t len);
+
+/**
  * @brief Read the stored GenAppKey.
  *
  * @param[out] key Destination for the 16-byte key.

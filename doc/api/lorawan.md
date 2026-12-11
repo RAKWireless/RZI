@@ -277,9 +277,9 @@ advertise baseline operations. Typical applications call the API and handle
 |---|---|---|
 | USP | Class B, Class C, and multicast when the matching `CONFIG_LORA_BASICS_MODEM_*` option is enabled | Adds FUOTA, which also selects Class B, Class C, multicast, and ALCSync |
 
-`AT+APPKEY` stores one AppKey. Native C callers that need a separate
-ChirpStack GenAppKey call `rzi_lorawan_set_gen_app_key()`. The AT package
-does not expose that key.
+`AT+APPKEY` and `AT+NWKKEY` address the same network root key.
+Use `AT+GENAPPKEY` or `rzi_lorawan_set_gen_app_key()` to provision an
+independent ChirpStack GenAppKey before join.
 
 Credential setters copy their input before returning. A return of `0` from
 `rzi_lorawan_join()` only means the backend accepted the request.

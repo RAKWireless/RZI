@@ -25,10 +25,11 @@ The sample enables both command packages:
    ``AT+PRECV`` and the ``AT+P*`` parameters) and radio tests (``AT+TTX``,
    ``AT+TRX``, ``AT+TRSSI``, ``AT+CW`` and others).
 
-``AT+NWM`` switches between them: ``0`` is P2P LoRa, ``1`` is LoRaWAN (the
-default) and ``2`` is P2P FSK. The mode is stored in flash and the board
-reboots into it. P2P and radio-test commands return ``AT_BUSY_ERROR`` in
-LoRaWAN mode.
+Both services share the radio. The default NWM preference (1) permits ordinary
+LoRa P2P alongside LoRaWAN. Select 0 for P2P LoRa or 2 for P2P FSK. A write
+takes effect on the current connection and preserves the LoRaWAN session.
+Hosts that previously waited for a boot event should wait for the command
+response. The configured preference survives reboot when AT NVM is enabled.
 
 Remove either package from ``prj.conf`` for a LoRaWAN-only or P2P-only
 modem; ``main.c`` does not change.
@@ -158,16 +159,19 @@ type:
    OK
    +EVT:TX_DONE
 
-To switch to P2P LoRa, set the mode and reconnect after the reboot.
-``AT+PSEND`` then transmits with the current ``AT+P2P`` settings:
+On the same connection, send an ordinary LoRa P2P packet with the default
+preference. Check its payload at the peer, then continue on the joined session:
 
 .. code-block:: text
 
-   AT+NWM=0
-   OK
    AT+PSEND=112233
    OK
    +EVT:TXP2P DONE
+   AT+NJS=?
+   AT+NJS=1
+   OK
+   AT+SEND=2:44
+   OK
 
 Troubleshooting
 ***************

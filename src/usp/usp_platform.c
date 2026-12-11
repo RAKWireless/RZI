@@ -21,17 +21,17 @@
 LOG_MODULE_DECLARE(usp, CONFIG_USP_LOG_LEVEL);
 BUILD_ASSERT(CONFIG_USP_THREADS_MUTEXES, "RZI needs USP serialization");
 
-/* Protected by rac_api_mutex. */
+/* Take usp_lifecycle_lock before rac_api_mutex when both are needed. */
+static K_MUTEX_DEFINE(usp_lifecycle_lock);
 static bool initialized;
-static bool reset_seen;
-static bool reset_pending;
-static smtc_modem_event_t pending_reset;
-static rzi_usp_event_handler_t handler;
-static K_MUTEX_DEFINE(init_lock);
-static unsigned int users;
-static bool engine_suspended;
-extern const k_tid_t lbm_main_thread_id;
 
+/* Event delivery and handler registration are serialized by rac_api_mutex. */
+static bool has_seen_reset;
+static bool has_buffered_reset;
+static smtc_modem_event_t buffered_reset_event;
+static rzi_usp_event_handler_t handler;
+
+/* Tests override this check to exercise initialization with an unavailable radio. */
 __weak bool rzi_usp_radio_is_ready(const struct device *radio)
 {
 	return device_is_ready(radio);
@@ -41,7 +41,7 @@ int rzi_usp_result(smtc_modem_return_code_t rc)
 {
 	switch (rc) {
 	case SMTC_MODEM_RC_OK:
-		return 0;
+		return RZI_SUCCESS;
 	case SMTC_MODEM_RC_NOT_INIT:
 		return -RZI_ERR_NOT_READY;
 	case SMTC_MODEM_RC_INVALID:
@@ -58,6 +58,18 @@ int rzi_usp_result(smtc_modem_return_code_t rc)
 	}
 }
 
+void rzi_usp_lock(void)
+{
+	k_mutex_lock(&rac_api_mutex, K_FOREVER);
+}
+
+void rzi_usp_unlock(void)
+{
+	k_mutex_unlock(&rac_api_mutex);
+	smtc_modem_hal_wake_up();
+}
+
+/* Drain the modem queue; a single notification can cover several events. */
 static void modem_event_callback(void)
 {
 	smtc_modem_event_t event;
@@ -76,10 +88,11 @@ static void modem_event_callback(void)
 			break;
 		}
 		if (event.event_type == SMTC_MODEM_EVENT_RESET) {
-			reset_seen = true;
+			has_seen_reset = true;
 			if (handler == NULL) {
-				pending_reset = event;
-				reset_pending = true;
+				/* RESET can arrive before the LoRaWAN backend attaches. */
+				buffered_reset_event = event;
+				has_buffered_reset = true;
 			}
 		}
 		if (handler != NULL) {
@@ -88,17 +101,22 @@ static void modem_event_callback(void)
 	} while (pending > 0);
 }
 
-void rzi_usp_lock(void)
+bool rzi_usp_set_event_handler(rzi_usp_event_handler_t next)
 {
-	k_mutex_lock(&rac_api_mutex, K_FOREVER);
+	handler = next;
+	if (handler == NULL) {
+		return false;
+	}
+	if (has_buffered_reset) {
+		has_buffered_reset = false;
+		handler(&buffered_reset_event, 0);
+		return false;
+	}
+	/* No replay: tell the backend whether the modem has already reset. */
+	return has_seen_reset;
 }
 
-void rzi_usp_unlock(void)
-{
-	k_mutex_unlock(&rac_api_mutex);
-	smtc_modem_hal_wake_up();
-}
-
+/* Platform lifetime: initialize once, then share the engine across backend users. */
 int rzi_usp_init(void)
 {
 	const struct device *radio = DEVICE_DT_GET(DT_CHOSEN(zephyr_lorawan_transceiver));
@@ -112,12 +130,12 @@ int rzi_usp_init(void)
 		return -RZI_ERR_NO_DEVICE;
 	}
 
-	k_mutex_lock(&init_lock, K_FOREVER);
+	k_mutex_lock(&usp_lifecycle_lock, K_FOREVER);
 	if (!initialized) {
 		SMTC_SW_PLATFORM_INIT();
 		rzi_usp_lock();
-		reset_seen = false;
-		reset_pending = false;
+		has_seen_reset = false;
+		has_buffered_reset = false;
 		smtc_rac_init();
 		smtc_modem_init(modem_event_callback);
 		if (!smtc_is_modem_initialized()) {
@@ -127,72 +145,10 @@ int rzi_usp_init(void)
 		}
 		initialized = rc == 0;
 		if (rc != 0) {
-			reset_seen = false;
+			has_seen_reset = false;
 		}
 		rzi_usp_unlock();
 	}
-	k_mutex_unlock(&init_lock);
+	k_mutex_unlock(&usp_lifecycle_lock);
 	return rc;
-}
-
-int rzi_usp_acquire(void)
-{
-	int rc = rzi_usp_init();
-
-	if (rc != 0) {
-		return rc;
-	}
-	k_mutex_lock(&init_lock, K_FOREVER);
-	if (engine_suspended) {
-		k_thread_resume(lbm_main_thread_id);
-		engine_suspended = false;
-	}
-	users++;
-	k_mutex_unlock(&init_lock);
-	return 0;
-}
-
-int rzi_usp_release(void)
-{
-	int rc = 0;
-
-	if (k_is_in_isr()) {
-		return -RZI_ERR_ISR;
-	}
-	if (k_current_get() == lbm_main_thread_id) {
-		return -RZI_ERR_DENIED;
-	}
-	k_mutex_lock(&init_lock, K_FOREVER);
-	if (users == 0U) {
-		rc = -RZI_ERR_INVALID_STATE;
-	} else if (users > 1U) {
-		users--;
-	} else {
-		rzi_usp_lock();
-		if (ral_set_sleep(&smtc_rac_get_radio()->ral, true) != RAL_STATUS_OK) {
-			rc = -RZI_ERR_IO;
-		} else {
-			/* The mutex proves the engine is outside vendor code when parked. */
-			k_thread_suspend(lbm_main_thread_id);
-			engine_suspended = true;
-			users = 0U;
-		}
-		rzi_usp_unlock();
-	}
-	k_mutex_unlock(&init_lock);
-	return rc;
-}
-
-bool rzi_usp_set_event_handler(rzi_usp_event_handler_t next)
-{
-	handler = next;
-	if (handler == NULL) {
-		return false;
-	}
-	if (reset_pending) {
-		reset_pending = false;
-		handler(&pending_reset, 0);
-		return false;
-	}
-	return reset_seen;
 }

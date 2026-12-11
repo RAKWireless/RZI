@@ -94,14 +94,15 @@ With USP, P2P send and receive run as RAC transactions at
 radio task. They share the radio with a running LoRaWAN session: LoRaWAN
 preempts them, an aborted transmission completes with `-RZI_ERR_BUSY`, and
 continuous or timed receive is rescheduled after the preemption until its
-deadline. Certification tests (`rzi_lora_test_*`, CW, RSSI) use LoRa Basics
-Modem test mode, which suspends LoRaWAN until `rzi_lora_stop()` or the next
-P2P request. The FSK format in test mode is fixed by LBM (24-bit sync word
-`C1 94 C1`, 40-bit preamble, inverted CCITT CRC, whitening).
+deadline. Shared test receive uses the same RAC path. Exclusive CW, RSSI
+and packet transmit tests require an idle LoRaWAN session. A dual-service
+device returns busy for ordinary P2P while an exclusive test is active.
+Call `rzi_lora_test_stop()` to end the test and release the radio.
 
-The AT package still separates the modes with `AT+NWM` (the production path
-reboots). Encryption is XOR of the payload with the stored key and IV, not
-RUI3 AES-CTR.
+The dual-service AT package starts LoRa P2P on demand with the default
+preference. Select FSK with `AT+NWM=2`. See the
+[AT command reference](../compatibility/at-commands.md#implemented-p2p-and-radio-test-commands).
+Payload encryption uses XOR with the stored key and IV.
 
 ## Limits
 

@@ -306,7 +306,7 @@ Choose helper verbs according to their behavior:
   `select_channel()`. Keep selection separate from applying
   the result when they are separate operations.
 - `update_<noun>()` synchronizes or changes existing state, for example
-  `update_class_c_power_locked()`.
+  `update_class_b_readiness()`.
 - `acquire_<noun>()` and `release_<noun>()` name paired resource or
   constraint operations.
 - `init_<noun>()` initializes state. The noun may be omitted when the file

@@ -46,11 +46,10 @@ rzi_lorawan_init(region)                         [src/lorawan/lorawan.c]
 ├─ check_backend_contract()
 ├─ rzi_lorawan_config_set_region(region)
 ├─ rzi_lorawan_backend.base.init(..., submit_event) → usp_init()
-│  ├─ rzi_usp_acquire()                          [first backend reference]
-│  │  └─ rzi_usp_init()                          [src/usp/usp_platform.c]
-│  │     ├─ SMTC_SW_PLATFORM_INIT()              [first platform init only]
-│  │     ├─ smtc_rac_init()
-│  │     └─ smtc_modem_init(modem_event_callback)
+│  ├─ rzi_usp_init()                             [src/usp/usp_platform.c]
+│  │  ├─ SMTC_SW_PLATFORM_INIT()                 [first platform init only]
+│  │  ├─ smtc_rac_init()
+│  │  └─ smtc_modem_init(modem_event_callback)
 │  └─ rzi_usp_set_event_handler(handle_event)
 │     ├─ [saved RESET] invoke handle_event() during registration
 │     └─ [RESET already delivered] usp_init() calls configure_after_reset()

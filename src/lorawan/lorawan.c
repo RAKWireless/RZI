@@ -11,10 +11,7 @@
 #include <zephyr/sys/util.h>
 #include <rzi/lorawan/lorawan.h>
 
-#if defined(CONFIG_RZI_POWER)
-#include <rzi/power/power.h>
-#endif
-
+#include "../power/power_priv.h"
 #include "backend/lorawan_backend.h"
 #include "lorawan_priv.h"
 #include "lorawan_service.h"
@@ -85,27 +82,6 @@ static struct deferred_lifecycle_events deferred_lifecycle;
 static bool last_downlink_valid;
 static int16_t last_rssi_dbm;
 static int8_t last_snr_quarter_db;
-#if defined(CONFIG_RZI_POWER)
-static bool power_class_c_held;
-#endif
-
-/* Caller holds config_lock across the class update and lock reference. */
-#if defined(CONFIG_RZI_POWER)
-static void update_class_c_power_locked(bool class_c)
-{
-	if (class_c && !power_class_c_held && rzi_power_lock_get(RZI_POWER_LOCK_LORAWAN) == 0) {
-		power_class_c_held = true;
-	} else if (!class_c && power_class_c_held &&
-		   rzi_power_lock_put(RZI_POWER_LOCK_LORAWAN) == 0) {
-		power_class_c_held = false;
-	}
-}
-#else
-static void update_class_c_power_locked(bool class_c)
-{
-	ARG_UNUSED(class_c);
-}
-#endif
 
 static bool event_from_backend(const struct rzi_lorawan_backend_event *event,
 			       struct rzi_lorawan_event *out);
@@ -179,6 +155,13 @@ static void publish_state(enum rzi_lorawan_phase state)
 static enum rzi_lorawan_phase get_service_state(void)
 {
 	return (enum rzi_lorawan_phase)atomic_get(&service_state);
+}
+
+bool rzi_lorawan_owns_session(void)
+{
+	enum rzi_lorawan_phase phase = get_service_state();
+
+	return phase == RZI_LORAWAN_PHASE_JOINING || phase == RZI_LORAWAN_PHASE_JOINED;
 }
 
 static void transition_state(enum rzi_lorawan_phase next)
@@ -723,7 +706,7 @@ void rzi_lorawan_note_class(enum rzi_lorawan_class device_class)
 {
 	k_mutex_lock(&config_lock, K_FOREVER);
 	configured_class = device_class;
-	update_class_c_power_locked(device_class == RZI_LORAWAN_CLASS_C);
+	rzi_power_set_class_c_active(device_class == RZI_LORAWAN_CLASS_C);
 	k_mutex_unlock(&config_lock);
 }
 
@@ -982,7 +965,7 @@ static int stop_locked(void)
 	}
 	rzi_lorawan_credentials_set_join_active(false);
 	k_mutex_lock(&config_lock, K_FOREVER);
-	update_class_c_power_locked(false);
+	rzi_power_set_class_c_active(false);
 	configured_class = RZI_LORAWAN_CLASS_A;
 	last_downlink_valid = false;
 	k_mutex_unlock(&config_lock);
@@ -1130,7 +1113,7 @@ static int leave_network(void)
 		atomic_inc(&join_generation);
 		rzi_lorawan_credentials_set_join_active(false);
 		k_mutex_lock(&config_lock, K_FOREVER);
-		update_class_c_power_locked(false);
+		rzi_power_set_class_c_active(false);
 		k_mutex_unlock(&config_lock);
 		transition_state(RZI_LORAWAN_PHASE_READY);
 	}

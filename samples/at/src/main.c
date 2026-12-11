@@ -10,7 +10,6 @@
 #include <rzi/at/uart.h>
 #include <rzi/err.h>
 #include <rzi/lorawan/lorawan.h>
-#include <rzi/network_mode.h>
 #include <rzi/version.h>
 
 #define AT_UART_NODE DT_ALIAS(rzi_at_uart)
@@ -27,17 +26,6 @@ static int init_lorawan(void)
 	enum rzi_lorawan_region region;
 	int rc;
 
-#if defined(CONFIG_RZI_AT_NVM)
-	enum rzi_network_mode mode;
-
-	rc = rzi_get_network_mode(&mode);
-	if (rc == 0 && mode != RZI_NETWORK_MODE_LORAWAN) {
-		return 0;
-	}
-	if (rc != 0 && rc != -RZI_ERR_NOT_FOUND) {
-		return rc;
-	}
-#endif
 	rc = rzi_lorawan_get_region(&region);
 	return rc != 0 ? rc : rzi_lorawan_init(region);
 }

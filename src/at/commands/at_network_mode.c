@@ -9,7 +9,6 @@
 #include <stdlib.h>
 
 #include <zephyr/kernel.h>
-#include <zephyr/sys/reboot.h>
 #include <zephyr/sys/util.h>
 
 #include "../at_priv.h"
@@ -124,34 +123,25 @@ static int handle_nwm(const struct rzi_at_request *request, void *user_data)
 	if ((enum rzi_network_mode)parsed == network_mode) {
 		return rzi_at_respond_status(RZI_AT_STATUS_OK);
 	}
-	/*
-	 * Start or stop the radio before persisting. A fault during USP init
-	 * must not leave P2P mode in flash, or every later boot faults too.
-	 */
-	{
-		enum rzi_network_mode previous = network_mode;
+	enum rzi_network_mode next = (enum rzi_network_mode)parsed;
 
-		network_mode = (enum rzi_network_mode)parsed;
-		rc = notify_listeners(network_mode);
-		if (rc == 0) {
-			rc = save_mode(network_mode);
-		}
-		if (rc != 0) {
-			network_mode = previous;
-			(void)notify_listeners(network_mode);
-			return rc;
-		}
+	rc = notify_listeners(next);
+	if (rc != 0) {
+		return rc;
 	}
-	rc = rzi_at_respond_status(RZI_AT_STATUS_OK);
-	if (IS_ENABLED(CONFIG_RZI_AT_COMMAND_LORAWAN) && !IS_ENABLED(CONFIG_ZTEST)) {
-		sys_reboot(SYS_REBOOT_COLD);
+	rc = save_mode(next);
+	if (rc != 0) {
+		int restore = notify_listeners(network_mode);
+
+		return restore != 0 ? restore : rc;
 	}
-	return rc;
+	network_mode = next;
+	return rzi_at_respond_status(RZI_AT_STATUS_OK);
 }
 
 static const struct rzi_at_command nwm_command = {
 	.name = RZI_ATCMD_NWM,
-	.help = "get or set the network working mode (0 = P2P_LORA, 1 = LoRaWAN, 2 = P2P_FSK)",
+	.help = "get or set radio preference (0 = P2P LoRa, 1 = LoRaWAN default, 2 = P2P FSK)",
 	.allowed_operations = RZI_AT_ALLOW_READ | RZI_AT_ALLOW_WRITE,
 	.handler = handle_nwm,
 };

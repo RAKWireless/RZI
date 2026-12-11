@@ -43,6 +43,8 @@ EXPORT_SYMBOL(rzi_lorawan_get_app_eui);
 EXPORT_SYMBOL(rzi_lorawan_set_app_eui);
 EXPORT_SYMBOL(rzi_lorawan_get_app_key);
 EXPORT_SYMBOL(rzi_lorawan_set_app_key);
+EXPORT_SYMBOL(rzi_lorawan_get_nwk_key);
+EXPORT_SYMBOL(rzi_lorawan_set_nwk_key);
 EXPORT_SYMBOL(rzi_lorawan_get_gen_app_key);
 EXPORT_SYMBOL(rzi_lorawan_set_gen_app_key);
 EXPORT_SYMBOL(rzi_lorawan_get_dev_addr);

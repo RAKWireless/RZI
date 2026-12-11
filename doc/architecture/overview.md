@@ -285,9 +285,9 @@ The state is updated before `STATE_CHANGED` is dispatched, and
 
 Service lifecycle uses `init` / `stop` / `deinit`: `stop` drains callbacks and
 retains configuration and subscribers for restart; `deinit` additionally
-releases backend references and application callback tables. The USP platform
-reference-counts LoRaWAN and raw LoRa users, sleeping the radio and parking its
-engine after the final release.
+releases service-specific backend resources and application callback tables.
+The shared USP platform stays initialized after both services exit. The modem
+and RAC schedule radio activity; the engine waits between events and deadlines.
 
 AT and FUOTA subscribe through the same dispatcher. Applications may
 register additional subscribers. Queue overflow is reported with

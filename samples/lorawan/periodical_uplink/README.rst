@@ -231,8 +231,8 @@ Low-power variant
 The board configurations for RAK3172, RAK3172-F and RAK3362 also apply to
 the normal build, so progress logs and periodic reporting remain available:
 
-* RAK3172 and RAK3172-F explicitly enable ``CONFIG_PM=y`` in their sample
-  board configurations. Zephyr's native policy selects the STOP substate.
+* RAK3172 and RAK3172-F enable system PM by default for applications and
+  provide a 512-byte idle stack. Zephyr's native policy selects the STOP substate.
   They use SysTick while running and an LSE-clocked RTC
   counter as the low-power companion in STOP2. RTC subseconds provide a
   16384 Hz tick. Both boards supply this timer configuration and disable LPTIM1.

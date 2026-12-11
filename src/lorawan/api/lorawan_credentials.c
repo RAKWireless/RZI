@@ -278,6 +278,16 @@ int rzi_lorawan_set_app_key(const uint8_t *key, size_t len)
 			 sizeof(credentials.app_key));
 }
 
+int rzi_lorawan_get_nwk_key(uint8_t *key, size_t len)
+{
+	return rzi_lorawan_get_app_key(key, len);
+}
+
+int rzi_lorawan_set_nwk_key(const uint8_t *key, size_t len)
+{
+	return rzi_lorawan_set_app_key(key, len);
+}
+
 int rzi_lorawan_get_gen_app_key(uint8_t *key, size_t len)
 {
 	return get_bytes(credentials.gen_app_key, &credentials.gen_app_key_set, key, len,

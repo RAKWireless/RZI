@@ -110,9 +110,10 @@ Values are hexadecimal, MSB first.
 - `AT+DEVEUI`: read or write the 8-byte DevEUI.
 - `AT+APPEUI`: read or write the 8-byte JoinEUI. The `APPEUI` name is retained
   for RUI3 compatibility.
-- `AT+APPKEY`: read or write the 16-byte AppKey. Join copies that value into
-  both `network_key` (1.0.x AppKey) and `application_key` (also AppKey, so
-  there is no separate GenAppKey on the AT path).
+- `AT+APPKEY` and `AT+NWKKEY`: read or write the same 16-byte root key
+  (1.0.x AppKey / 1.1 NwkKey), not the ABP network session key.
+- `AT+GENAPPKEY`: provision the separate root key for multicast derivation.
+  If never set, the next OTAA join uses APPKEY for both slots.
 
 Example:
 
@@ -124,10 +125,13 @@ AT+APPKEY=00112233445566778899AABBCCDDEEFF
 
 ### Network mode and region
 
-- `AT+NWM` is compatible with limits. `0` = P2P LoRa, `1` = LoRaWAN, `2` =
-  P2P FSK. P2P values require `CONFIG_RZI_AT_COMMAND_LORA=y`; otherwise the
-  write returns `AT_ERROR`. Changing the mode persists and reboots on
-  production images.
+- On dual-service firmware, `AT+NWM=0` selects LoRa for ordinary P2P,
+  `2` selects FSK, and the default `1` permits LoRa P2P on demand.
+  LoRaWAN remains available with each preference. Changing modulation or returning
+  to 1 ends the previous receive window. Existing scripts should wait for the command
+  response and continue on the same connection. The board stays running.
+  With AT NVM enabled, the preference survives reboot. A LoRaWAN-only image
+  rejects a P2P selection with `AT_ERROR`.
 - `AT+BAND` is compatible with limits. RZI accepts RUI3 band numbers 1 through
   11: CN470, RU864, IN865, EU868, US915, AU915, KR920, and AS923 groups 1
   through 4. EU433 (`0`) and LA915 (`12`) are not exposed by the current RZI
@@ -263,7 +267,7 @@ does not enable `CONFIG_LORA_BASICS_MODEM_CLASS_B`, `_CLASS_C`, or
 ## Implemented P2P and radio-test commands
 
 These commands require `CONFIG_RZI_AT_COMMAND_LORA=y` and call `rzi_lora_*`.
-They return `AT_BUSY_ERROR` while `AT+NWM=1`.
+On dual-service firmware, ordinary P2P commands work before and after LoRaWAN join.
 
 ### Compatible with limits
 
@@ -274,11 +278,19 @@ They return `AT_BUSY_ERROR` while `AT+NWM=1`.
 - `AT+TRSSI`, `AT+TTONE`, `AT+TTX`, `AT+TRX`, `AT+TCONF`, `AT+TTH`, `AT+TRTH`,
   `AT+TOFF`, `AT+CW`
 
-P2P events are `+EVT:TXP2P DONE` and `+EVT:RXP2P:<rssi>:<snr>:<hex>`.
-Encryption XORs the payload with the stored key and IV. `AT+TCONF` uses the
-same six-field form as `AT+P2P`, not the longer RUI3 test-config list.
-`AT+TTH` / `AT+TRTH` accept `start:stop:hop:count` and transmit or receive
-`count` packets without changing frequency.
+After an accepted transmit request, wait for `+EVT:TXP2P DONE` or
+`+EVT:TXP2P ERROR`. Receive payloads arrive as `+EVT:RXP2P:<rssi>:<snr>:<hex>`.
+LoRaWAN has radio priority. A finite receive keeps its original deadline.
+Encryption XORs the payload with the stored key and IV.
+
+`TCONF` reads or writes the six P2P configuration fields. `TRX` and `TRTH`
+start shared continuous receive. `TRTH` accepts the legacy hop parameters
+and listens on the configured frequency. `TRSSI`, `TTONE`, `CW`, `TTX`
+and `TTH` use exclusive test mode when supported. An active join or joined
+session returns `AT_BUSY_ERROR`. To run one of these tests, explicitly leave
+with `AT+JOIN=0` first. During the test, JOIN and ordinary P2P requests
+return busy. `AT+TOFF` stops a test receiver or exits exclusive mode. On OK,
+a provisioned device can issue `AT+JOIN` immediately and wait for `+EVT:JOINED`.
 
 ## RUI3 commands not implemented
 

@@ -265,7 +265,7 @@ commands, RAK3172 `AT+UID`, and transparent / binary API modes.
 | Credentials | `get_McRoot_key` | AT `MCROOTKEY` | AT-only | |
 | Join / send | `service_lora_join` | `rzi_lorawan_join` / `rzi_lorawan_cancel_join` | partial | Start and cancel use separate C APIs. The backend owns retry policy. |
 | Join / send | `get/set_njm`, `get_njs` | `rzi_lorawan_get/set_activation`; `rzi_lorawan_is_joined` | present | `AT+NJM` maps 0/1 onto the activation enum |
-| Join / send | `get/set_nwm` | `rzi_lora_init/stop`; AT `NWM` | AT-only | P2P vs LoRaWAN is not LoRaWAN ABI |
+| Join / send | `get/set_nwm` | `rzi_lora_init/stop`; AT `NWM` | AT-only | Dual-service preference selects P2P modulation and preserves the LoRaWAN session |
 | Join / send | `get/set_retry`, `get/set_cfm`, `get_cfs` | `rzi_lorawan_get/set_retries`, `get/set_confirmed`; AT `CFS` | limited | Shared persisted policy; CFS remains AT-owned |
 | Join / send | `get/set_join_start`, `auto_join*` | `rzi_lorawan_join` / `rzi_lorawan_cancel_join` | partial | AT keeps the input format. The three trailing policy fields are ignored. |
 | Join / send | `service_lora_send` | `rzi_lorawan_send` | present | Confirm flag comes from AT context |

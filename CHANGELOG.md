@@ -13,6 +13,12 @@
 
 ### Changed
 
+- Dual-service AT firmware can exchange ordinary LoRa or FSK P2P packets
+  between uplinks on one LoRaWAN session. NWM selects the P2P preference.
+  Scripts can continue after OK on the same serial connection. Exclusive
+  radio tests require the device to leave the network first. TOFF releases
+  exclusive mode so that the host can request JOIN immediately.
+
 - Applications using `AT+JOIN` must initialize LoRaWAN with
   `rzi_lorawan_init()` first. Until then the command returns `AT_ERROR`.
   The AT package no longer allocates a dedicated 4 KiB initialization stack.
@@ -22,7 +28,9 @@
   `Green LED` and `Blue LED` and retains the `&led1` and `&led2` node labels.
 - RAK3172 (RZI) and RAK3372-F default to SysTick as the system timer and
   the LSE-clocked RTC for low-power wakeup. Both boards disable LPTIM1 and
-  offer STOP1 and STOP2 to the system power policy.
+  offer STOP1 and STOP2 to the system power policy. Applications default to
+  system PM and a 512-byte idle stack. MCUboot keeps system PM off and the
+  Zephyr default 256-byte idle stack.
 - RAK3372-F defaults I2C2, SPI1 and the AES accelerator to disabled.
   Applications using these peripherals can enable them in a devicetree overlay.
 - RAK3172 and RAK3372-F use HSI16 and the receive FIFO on LPUART1 for

@@ -346,9 +346,11 @@ __must_check int rzi_lora_test_rx(uint32_t packet_count);
 __must_check int rzi_lora_test_cw(uint32_t frequency_hz, int8_t power_dbm, uint32_t duration_ms);
 
 /**
- * @brief Stop an ongoing radio test.
+ * @brief Stop a test receiver or exit exclusive radio test mode.
  *
- * @retval 0 Request accepted.
+ * @retval 0 The test has stopped. An ordinary receive window is preserved.
+ * @retval -RZI_ERR_BUSY Test receiver cancellation is still pending.
+ * @retval -RZI_ERR_IO The backend failed to stop the test.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not implement radio tests.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *

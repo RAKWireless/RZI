@@ -85,6 +85,8 @@ int rzi_lorawan_config_get_net_id(uint32_t *net_id);
 int rzi_lorawan_check_thread(void);
 /** Require an initialized backend; STARTING is not ready for service APIs. */
 int rzi_lorawan_check_ready(void);
+/** An accepted join or joined session prevents exclusive radio tests. Lock-free. */
+bool rzi_lorawan_owns_session(void);
 void rzi_lorawan_note_class(enum rzi_lorawan_class device_class);
 enum rzi_lorawan_uplink_mac_request {
 	RZI_LORAWAN_UPLINK_LINK_CHECK = 1U << 0,

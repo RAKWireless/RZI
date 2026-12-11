@@ -22,8 +22,6 @@ static bool modem_ready;
 static int platform_calls;
 static int modem_calls;
 static smtc_modem_return_code_t status_result = SMTC_MODEM_RC_OK;
-static ral_status_t sleep_result = RAL_STATUS_OK;
-static smtc_rac_radio_t radio;
 static void (*modem_event_callback)(void);
 static bool event_pending;
 static smtc_modem_event_t modem_event;
@@ -33,19 +31,19 @@ static unsigned int region_sets;
 static smtc_modem_class_t modem_class;
 static unsigned int reset_callbacks;
 static uint16_t observed_reset_count;
+static K_SEM_DEFINE(init_started, 0, 1);
+static K_THREAD_STACK_DEFINE(init_stack, 2048);
+static struct k_thread init_thread;
+static int concurrent_result;
 
-static void lbm_thread(void *unused1, void *unused2, void *unused3)
+static void concurrent_init(void *arg1, void *arg2, void *arg3)
 {
-	ARG_UNUSED(unused1);
-	ARG_UNUSED(unused2);
-	ARG_UNUSED(unused3);
-
-	for (;;) {
-		k_sleep(K_FOREVER);
-	}
+	ARG_UNUSED(arg1);
+	ARG_UNUSED(arg2);
+	ARG_UNUSED(arg3);
+	k_sem_take(&init_started, K_FOREVER);
+	concurrent_result = rzi_usp_init();
 }
-
-K_THREAD_DEFINE(lbm_main_thread_id, 1024, lbm_thread, NULL, NULL, NULL, K_PRIO_PREEMPT(1), 0, 0);
 
 bool rzi_usp_radio_is_ready(const struct device *dev)
 {
@@ -56,22 +54,13 @@ bool rzi_usp_radio_is_ready(const struct device *dev)
 void test_platform_init(void)
 {
 	platform_calls++;
+	if (modem_ready && status_result == SMTC_MODEM_RC_OK) {
+		k_sem_give(&init_started);
+	}
 }
 
 void smtc_rac_init(void)
 {
-}
-
-smtc_rac_radio_t *smtc_rac_get_radio(void)
-{
-	return &radio;
-}
-
-ral_status_t ral_set_sleep(ral_t *ral, bool retain_config)
-{
-	zassert_equal(ral, &radio.ral);
-	zassert_true(retain_config);
-	return sleep_result;
 }
 
 void smtc_modem_init(void (*callback)(void))
@@ -197,14 +186,17 @@ ZTEST(rzi_usp_platform, test_backend_initialization_failures_can_be_retried)
 	zassert_equal(rzi_usp_init(), -RZI_ERR_IO);
 	zassert_equal(modem_calls, 2);
 	status_result = SMTC_MODEM_RC_OK;
+	k_thread_create(&init_thread, init_stack, K_THREAD_STACK_SIZEOF(init_stack),
+			concurrent_init, NULL, NULL, NULL, K_PRIO_COOP(0), 0, K_NO_WAIT);
 	zassert_ok(rzi_usp_init());
+	zassert_ok(k_thread_join(&init_thread, K_SECONDS(1)));
+	zassert_ok(concurrent_result);
 	zassert_equal(modem_calls, 3);
 	zassert_ok(rzi_usp_init());
 	zassert_equal(modem_calls, 3);
 
 	/* The initial wait times out before the modem has reported any RESET. */
 	zassert_equal(start_backend(), -RZI_ERR_TIMEOUT);
-	zassert_equal(rzi_usp_release(), -RZI_ERR_INVALID_STATE);
 
 	inject_reset();
 	rzi_usp_lock();
@@ -217,20 +209,7 @@ ZTEST(rzi_usp_platform, test_backend_initialization_failures_can_be_retried)
 	zassert_false(rzi_usp_set_event_handler(NULL));
 	rzi_usp_unlock();
 
-	zassert_ok(rzi_usp_acquire());
-	zassert_ok(rzi_usp_acquire());
-	zassert_ok(rzi_usp_release());
-	zassert_ok(rzi_usp_release());
-	zassert_equal(rzi_usp_release(), -RZI_ERR_INVALID_STATE);
-
-	zassert_ok(rzi_usp_acquire());
-	sleep_result = RAL_STATUS_ERROR;
-	zassert_equal(rzi_usp_release(), -RZI_ERR_IO);
-	sleep_result = RAL_STATUS_OK;
-	zassert_ok(rzi_usp_release());
-
-	/* A failed first RESET must detach and release only the LoRaWAN reference. */
-	zassert_ok(rzi_usp_acquire());
+	/* A failed RESET must detach the service without resetting the platform. */
 	inject_reset();
 	region_result = SMTC_MODEM_RC_FAIL;
 	zassert_equal(start_backend(), -RZI_ERR_IO);
@@ -238,8 +217,6 @@ ZTEST(rzi_usp_platform, test_backend_initialization_failures_can_be_retried)
 	zassert_equal(region_sets, 1);
 	inject_reset();
 	zassert_equal(region_sets, 1);
-	zassert_ok(rzi_usp_release());
-	zassert_equal(rzi_usp_release(), -RZI_ERR_INVALID_STATE);
 
 	region_result = SMTC_MODEM_RC_OK;
 	zassert_ok(start_backend());
@@ -251,10 +228,10 @@ ZTEST(rzi_usp_platform, test_backend_initialization_failures_can_be_retried)
 	/* Reattaching after a previously delivered RESET can fail synchronously. */
 	region_result = SMTC_MODEM_RC_FAIL;
 	zassert_equal(start_backend(), -RZI_ERR_IO);
-	zassert_equal(rzi_usp_release(), -RZI_ERR_INVALID_STATE);
 	region_result = SMTC_MODEM_RC_OK;
 	zassert_ok(start_backend());
 	zassert_equal(mac_events, 1);
+	zassert_equal(modem_calls, 3);
 	stop_backend();
 }
 

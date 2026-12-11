@@ -15,6 +15,8 @@
 #define RZI_ATCMD_DEVEUI    "DEVEUI"
 #define RZI_ATCMD_APPEUI    "APPEUI"
 #define RZI_ATCMD_APPKEY    "APPKEY"
+#define RZI_ATCMD_NWKKEY    "NWKKEY"
+#define RZI_ATCMD_GENAPPKEY "GENAPPKEY"
 #define RZI_ATCMD_DEVADDR   "DEVADDR"
 #define RZI_ATCMD_NWKSKEY   "NWKSKEY"
 #define RZI_ATCMD_APPSKEY   "APPSKEY"
@@ -155,6 +157,20 @@ static struct key_command nwk_skey = {
 	.set = rzi_lorawan_set_nwk_skey,
 };
 
+static struct key_command nwk_key = {
+	.name = RZI_ATCMD_NWKKEY,
+	.size = 16,
+	.get = rzi_lorawan_get_nwk_key,
+	.set = rzi_lorawan_set_nwk_key,
+};
+
+static struct key_command gen_app_key = {
+	.name = RZI_ATCMD_GENAPPKEY,
+	.size = 16,
+	.get = rzi_lorawan_get_gen_app_key,
+	.set = rzi_lorawan_set_gen_app_key,
+};
+
 static struct key_command app_skey = {
 	.name = RZI_ATCMD_APPSKEY,
 	.size = 16,
@@ -183,6 +199,20 @@ static const struct rzi_at_command commands[] = {
 		.allowed_operations = RZI_AT_ALLOW_READ | RZI_AT_ALLOW_WRITE,
 		.handler = handle_key,
 		.user_data = &app_key,
+	},
+	{
+		.name = RZI_ATCMD_NWKKEY,
+		.help = "get or set the network root key (alias of APPKEY)",
+		.allowed_operations = RZI_AT_ALLOW_READ | RZI_AT_ALLOW_WRITE,
+		.handler = handle_key,
+		.user_data = &nwk_key,
+	},
+	{
+		.name = RZI_ATCMD_GENAPPKEY,
+		.help = "get or set the independent GenAppKey (16 bytes in hex)",
+		.allowed_operations = RZI_AT_ALLOW_READ | RZI_AT_ALLOW_WRITE,
+		.handler = handle_key,
+		.user_data = &gen_app_key,
 	},
 	{
 		.name = RZI_ATCMD_DEVADDR,

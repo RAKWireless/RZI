@@ -127,7 +127,7 @@ int rzi_lora_init(enum rzi_lora_modulation value)
 	return 0;
 }
 
-int rzi_lora_stop(void)
+static int stop_radio(int (*stop)(void))
 {
 	int rc = check_thread();
 
@@ -140,17 +140,29 @@ int rzi_lora_stop(void)
 		k_mutex_unlock(&lock);
 		return 0;
 	}
-	if (rzi_lora_backend.stop == NULL) {
+	if (stop == NULL) {
 		k_mutex_unlock(&lock);
 		return -RZI_ERR_NOT_SUPPORTED;
 	}
-	rc = rzi_lora_backend.stop();
+	rc = stop();
 	if (rc == 0) {
 		atomic_clear(&active);
 		atomic_clear(&rx_active);
 	}
 	k_mutex_unlock(&lock);
 	return rc;
+}
+
+int rzi_lora_stop(void)
+{
+	return stop_radio(rzi_lora_backend.stop);
+}
+
+int rzi_lora_stop_for_switch(void)
+{
+	return stop_radio(rzi_lora_backend.stop_for_switch != NULL
+				  ? rzi_lora_backend.stop_for_switch
+				  : rzi_lora_backend.stop);
 }
 
 bool rzi_lora_is_active(void)

@@ -31,12 +31,6 @@ int rzi_usp_init(void);
 /** Board readiness seam; weak default calls device_is_ready(). */
 bool rzi_usp_radio_is_ready(const struct device *radio);
 
-/** Initialize/resume the shared platform and retain one backend reference. */
-int rzi_usp_acquire(void);
-
-/** Release a reference; the last release sleeps the radio and parks the engine. */
-int rzi_usp_release(void);
-
 /** Serialize USP API calls with the USP engine thread. Recursive. */
 void rzi_usp_lock(void);
 
