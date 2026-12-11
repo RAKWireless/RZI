@@ -26,19 +26,19 @@
 		compatible = "gpio-leds";
 
 		blue_led: led_2 {
-			gpios = <&gpio1 4 GPIO_ACTIVE_LOW>;
+			gpios = <&gpio1 4 GPIO_ACTIVE_HIGH>;
 			label = "Blue LED";
 		};
 
 		green_led: led_1 {
-			gpios = <&gpio1 3 GPIO_ACTIVE_LOW>;
+			gpios = <&gpio1 3 GPIO_ACTIVE_HIGH>;
 			label = "Green LED";
 		};
 	};
 
 	aliases {
-		led0 = &blue_led;
-		led1 = &green_led;
+		led0 = &green_led;
+		led1 = &blue_led;
 		rzi-at-uart = &board_cdc_acm_uart;
 	};
 };

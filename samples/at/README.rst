@@ -131,7 +131,8 @@ non-AT builds. A hardware reset follows the normal boot path.
 
 On RAK4631, change the native USB CDC port from another baud rate (for
 example, 115200) to 1200. The host line-coding change triggers recovery
-without sending any bytes. Reopen the MCUboot port after USB re-enumeration.
+without sending any bytes. The blue LED stays on during recovery. Reopen
+the MCUboot port after USB re-enumeration.
 
 On RAK3372 and RAK3372-F, set the host port to 1200 baud, 8N1.
 Leave it idle for at least 12 ms and
