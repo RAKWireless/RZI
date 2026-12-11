@@ -637,7 +637,10 @@ int rzi_at_builtin_register(void)
 			char stored[9] = {0};
 
 			if (load_string("pword", stored, 8U) == 0 && stored[0] != '\0') {
-				(void)rzi_at_set_password(stored);
+				rc = rzi_at_set_password(stored);
+				if (rc != 0) {
+					return rc;
+				}
 			}
 		}
 	}

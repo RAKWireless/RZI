@@ -83,6 +83,11 @@ static void execute(char *input)
 		ignore_result(rzi_at_respond_status(RZI_AT_STATUS_OK));
 		return;
 	}
+	/* Refuse ATE, ATZ, ATR and AT? too: ATZ and ATR would end the lock without the password. */
+	if (rzi_at_is_locked() && ascii_casecmp_n(input, "AT+", 3) != 0) {
+		ignore_result(rzi_at_respond_status(RZI_AT_STATUS_ERROR));
+		return;
+	}
 	if (equals_ignore_case(input, "AT?")) {
 		ignore_result(rzi_at_registry_write_all_help());
 		return;

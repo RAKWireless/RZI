@@ -254,6 +254,21 @@ ZTEST(rzi_at_framework, test_api_lock_hides_password)
 	send_command_until("AT+PWORD=?\r", "AT+PWORD=hidden");
 }
 
+/*
+ * ATZ and ATR themselves are not sent: if this regressed they would reboot or
+ * factory-reset the test. Their help forms take the same path through the parser.
+ */
+ZTEST(rzi_at_framework, test_lock_refuses_bare_commands)
+{
+	rzi_at_set_locked(true);
+	send_command_until("AT\r", "\r\nOK\r\n");
+	send_command_until("ATE\r", "AT_ERROR");
+	send_command_until("AT?\r", "AT_ERROR");
+	send_command_until("ATZ?\r", "AT_ERROR");
+	send_command_until("ATR?\r", "AT_ERROR");
+	zassert_true(rzi_at_is_locked());
+}
+
 #if defined(CONFIG_RZI_AT_COMMAND_LORA)
 ZTEST(rzi_at_framework, test_p2p_and_radio_test_commands)
 {
@@ -313,4 +328,11 @@ ZTEST(rzi_at_framework, test_deferred_processing_without_next_uart_byte)
 	zassert_ok(k_sem_take(&deferred_done, K_SECONDS(1)));
 }
 
-ZTEST_SUITE(rzi_at_framework, NULL, setup, NULL, NULL, NULL);
+/* Unlock after every test, so that one failing while locked does not fail the rest. */
+static void after(void *fixture)
+{
+	ARG_UNUSED(fixture);
+	rzi_at_set_locked(false);
+}
+
+ZTEST_SUITE(rzi_at_framework, NULL, setup, NULL, after, NULL);

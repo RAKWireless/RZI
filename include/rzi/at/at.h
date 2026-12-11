@@ -218,8 +218,8 @@ __printf_like(1, 2) __must_check int rzi_at_publish_event(const char *format, ..
 /**
  * @brief Lock or unlock the AT port.
  *
- * While locked, the parser accepts only `AT+LOCK` and `AT+PWORD=<password>`,
- * which unlocks the port.
+ * While locked, the parser answers `AT_ERROR` to every command except `AT`,
+ * `AT+LOCK` and `AT+PWORD`. `AT+PWORD=<password>` unlocks the port.
  *
  * @param locked True to lock, false to unlock.
  *
@@ -241,7 +241,7 @@ bool rzi_at_is_locked(void);
  * @brief Set the password that unlocks the AT port.
  *
  * The password is kept in RAM only. `AT+PWORD` also stores it when
- * CONFIG_RZI_AT_NVM is enabled.
+ * CONFIG_RZI_AT_NVM is enabled. Until a password is set, it is `00000000`.
  *
  * @param password NUL-terminated password, 1 to 8 characters.
  *
@@ -250,7 +250,7 @@ bool rzi_at_is_locked(void);
  *
  * @note Thread context only. May be called before rzi_at_init().
  */
-int rzi_at_set_password(const char *password);
+__must_check int rzi_at_set_password(const char *password);
 
 /** @} */
 
