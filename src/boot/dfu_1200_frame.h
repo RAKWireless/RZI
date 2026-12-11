@@ -1,5 +1,10 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file
+ * @brief Recognize the 1200-baud DFU request from UART RX edge timings.
+ */
+
 #ifndef DFU_1200_FRAME_H
 #define DFU_1200_FRAME_H
 

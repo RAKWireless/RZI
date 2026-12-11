@@ -1,5 +1,10 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file
+ * @brief Request MCUboot serial recovery when a 1200-baud trigger is detected.
+ */
+
 #include <errno.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>

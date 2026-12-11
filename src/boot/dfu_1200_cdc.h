@@ -1,5 +1,9 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file
+ * @brief Detect a USB CDC line coding change to 1200 baud.
+ */
 
 #ifndef RZI_DFU_1200_CDC_H
 #define RZI_DFU_1200_CDC_H
