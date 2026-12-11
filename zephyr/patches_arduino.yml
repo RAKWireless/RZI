@@ -191,3 +191,15 @@ patches:
       cannot yield. Matches upstream
       https://github.com/zephyrproject-rtos/zephyr/pull/122312.
       Drop this patch once the pinned Zephyr revision contains it.
+
+  - path: zephyr/0014-cdc-acm-observe-dfu-request.patch
+    sha256sum: 4d4c86d8c9eb208392e27bcf8462f7eaa762b6b49743067bd697189021fe698f
+    module: zephyr
+    author: rzi
+    email: patches@rzi.local
+    date: 2026-12-11
+    upstreamable: false
+    apply-command: git apply
+    comments: |
+      Observe the DFU request on the application CDC port without claiming
+      the AT or console callback. Clear partial requests on USB control changes.

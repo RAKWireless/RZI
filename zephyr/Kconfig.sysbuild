@@ -8,6 +8,7 @@ config RZI_MCUBOOT_SERIAL_DFU_SUPPORTED
 
 config RZI_MCUBOOT_SERIAL_DFU
 	bool "MCUboot serial DFU recovery"
+	default y
 	depends on BOOTLOADER_MCUBOOT && RZI_MCUBOOT_SERIAL_DFU_SUPPORTED
 	help
 	  Enable MCUboot SMP serial recovery using the selected board's

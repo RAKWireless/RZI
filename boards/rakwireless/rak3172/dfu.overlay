@@ -1,0 +1,20 @@
+/* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/* Reserve the last KiB of application SRAM across a warm reset. */
+&sram0 {
+	reg = <0x20000000 0xfc00>;
+};
+
+/ {
+	zephyr,user {
+		rzi-dfu-rx-gpios = <&gpioa 3 GPIO_ACTIVE_HIGH>;
+	};
+
+	dfu_memory: memory@2000fc00 {
+		compatible = "mmio-sram";
+		reg = <0x2000fc00 0x400>;
+	};
+};
+
+#include <rakwireless/rzi_dfu_boot_mode.dtsi>

@@ -1,13 +1,30 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless
 # SPDX-License-Identifier: Apache-2.0
 
-config RZI_MCUBOOT_DOUBLE_RESET
-	bool "Enter MCUboot serial recovery after a double reset"
+config RZI_MCUBOOT_RESET_CAUSE
+	bool "Preserve the RAK3372-F reset cause in MCUboot"
 	depends on BOARD_RAK3372_F && BOOT_SERIAL_BOOT_MODE
 	select HWINFO
 	help
-	  On RAK3372-F, enter MCUboot serial recovery when RESET is pressed
-	  twice within 500 ms. Requires retained boot-mode memory in SRAM1.
+	  Save the reset flags in retained SRAM for the application and honor
+	  its one-shot recovery request on a software reset.
+
+config RZI_DFU_1200
+	bool "Enter MCUboot serial recovery on the 1200-baud DFU request"
+	default y
+	depends on !MCUBOOT && $(dt_nodelabel_enabled,dfu_boot_mode)
+	select CORTEX_M_SYSTICK_64BIT_CYCLE_COUNTER if CORTEX_M_SYSTICK
+	select REBOOT
+	select GPIO
+	select RETAINED_MEM
+	select RETENTION
+	select RETENTION_BOOT_MODE
+	help
+	  Match the seven ASCII bytes RZI-DFU on the board update port.
+	  The physical UART monitor blocks deep sleep to measure bit timing.
+
+config RZI_DFU_1200_CDC
+	def_bool RZI_DFU_1200 && BOARD_RAK4631_NRF52840_RZI
 
 menuconfig RZI
 	bool "RAK RZI SDK"

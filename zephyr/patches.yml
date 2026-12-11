@@ -254,3 +254,15 @@ patches:
       leaves TXE and TEACK clear, so AT poll writes never return. On
       resume, clear the latched line errors and wait up to 1 ms for TX and RX
       acknowledge. wakeup_source exists only with CONFIG_PM.
+
+  - path: zephyr/0014-cdc-acm-observe-dfu-request.patch
+    sha256sum: 4d4c86d8c9eb208392e27bcf8462f7eaa762b6b49743067bd697189021fe698f
+    module: zephyr
+    author: rzi
+    email: patches@rzi.local
+    date: 2026-12-11
+    upstreamable: false
+    apply-command: git apply
+    comments: |
+      Observe the DFU request on the application CDC port without claiming
+      the AT or console callback. Clear partial requests on USB control changes.

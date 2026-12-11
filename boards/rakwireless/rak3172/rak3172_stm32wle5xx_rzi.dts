@@ -29,6 +29,9 @@
 };
 
 &lpuart1 {
+	/* Select a known kernel clock after a warm hand-off between images. */
+	clocks = <&rcc STM32_CLOCK(APB1_2, 0)>,
+		 <&rcc STM32_SRC_SYSCLK LPUART1_SEL(1)>;
 	pinctrl-0 = <&lpuart1_tx_pa2 &lpuart1_rx_pa3>;
 	pinctrl-names = "default";
 	current-speed = <115200>;

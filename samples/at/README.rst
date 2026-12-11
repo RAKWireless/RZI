@@ -121,24 +121,31 @@ value as ``AT+VER``:
 For RAK3372, use ``-b rak3172/stm32wle5xx/rzi``. The AT port is lpuart1
 (PA2/PA3). This sample turns the console off.
 
-RAK3372-F MCUboot serial DFU
-============================
+MCUboot serial DFU
+==================
 
-Serial DFU is disabled by default in the AT sample. To enable it, build
-from the workspace root:
+Sysbuild enables serial recovery by default on RAK3372, RAK3372-F and RAK4631
+when MCUboot is selected. Flash the matching merged HEX over SWD for the
+first installation. The running application recognizes the request in AT and
+non-AT builds. A hardware reset follows the normal boot path.
 
-.. code-block:: console
+Set the host port to 1200 baud, 8N1. Leave it idle for at least 12 ms and
+send the seven ASCII bytes ``RZI-DFU`` in one write, with line endings off.
+The bytes in hex are ``52 5A 49 2D 44 46 55``.
 
-   west build -p always -b rak3372_f/stm32wle5xx --sysbuild rzi/samples/at -- -DSB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=y
+* RAK4631 uses its native USB CDC port for both the request and MCUboot SMP.
+  Reopen the MCUboot USB serial port after the device re-enumerates.
+* RAK3372 and RAK3372-F use LPUART1 on PA2/PA3. On RAK3372-F, LED2
+  stays on in recovery. The physical UART monitors require the processor
+  to stay out of deep sleep. Switch the bridge to 115200 baud for SMP.
 
-To install a DFU-enabled bootloader, program
-``build/merged_rak3372_f_stm32wle5xx.hex`` over SWD (for example, with J-Link).
-For subsequent serial updates, use the signed application
-``build/at/zephyr/zephyr.signed.bin``. Build the update with DFU enabled and
-sign it with a key accepted by the installed MCUboot.
+On the single-slot RAK3372, upload the signed binary to the primary slot
+with ``mcumgr ... image upload <signed.bin>`` and then reset. This replaces
+the running image directly. The staging and trial example below is for
+RAK3372-F. RAK4631 uses overwrite-only upgrades.
 
-Enter recovery and upload
--------------------------
+SMP upload
+~~~~~~~~~~
 
 Prepare the signed image and an SMP client before entering recovery. With Go
 installed, you can install the ``mcumgr`` CLI with:
@@ -147,11 +154,11 @@ installed, you can install the ``mcumgr`` CLI with:
 
    go install github.com/apache/mynewt-mcumgr-cli/mcumgr@latest
 
-Close the AT terminal to free the USB-to-UART port (LPUART1, PA2/PA3). Press
-and release the physical RESET button twice within 500 ms. LED2 stays on
-while recovery is active. If recovery is idle for 30 seconds and a bootable
-application is available, MCUboot resets. If LED2 goes out between commands,
-double-tap RESET again.
+Close the AT terminal to free the USB-to-UART port (LPUART1, PA2/PA3).
+On a running application with the 1200-baud monitor enabled, send the
+recovery request described above. LED2 stays on during recovery. After
+30 seconds of inactivity, MCUboot resets if a bootable application is
+available. To re-enter recovery, send the request again.
 
 In PowerShell, replace ``COM17`` with the board's port:
 

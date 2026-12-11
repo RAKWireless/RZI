@@ -60,6 +60,9 @@
 };
 
 &lpuart1 {
+	/* The previous image may have selected a different kernel clock. */
+	clocks = <&rcc STM32_CLOCK(APB1_2, 0)>,
+		 <&rcc STM32_SRC_SYSCLK LPUART1_SEL(1)>;
 	status = "okay";
 };
 
