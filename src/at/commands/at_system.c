@@ -628,7 +628,7 @@ static int load_system_settings(void)
 	(void)load_string("alias", alias_name, ALIAS_MAX);
 	(void)load_string("sn", serial_number, SN_MAX);
 	if (load_string("pword", stored, 8U) == 0 && stored[0] != '\0') {
-		(void)rzi_at_set_password(stored);
+		ignore_result(rzi_at_set_password(stored));
 	}
 	return 0;
 }
