@@ -6,3 +6,9 @@
 		mcuboot-led0 = &blue_led;
 	};
 };
+
+/* Let MCUboot's polling writes wait for USB IN buffer space on long SMP replies. */
+&board_cdc_acm_uart {
+	hw-flow-control;
+	poll-out-timeout-ms = <250>;
+};

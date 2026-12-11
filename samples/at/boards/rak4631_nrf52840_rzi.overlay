@@ -1,0 +1,8 @@
+/* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/* Wait for USB IN buffer space when polling out long AT replies. */
+&board_cdc_acm_uart {
+	hw-flow-control;
+	poll-out-timeout-ms = <250>;
+};

@@ -134,6 +134,11 @@ example, 115200) to 1200. The host line-coding change triggers recovery
 without sending any bytes. The blue LED stays on during recovery. Reopen
 the MCUboot port after USB re-enumeration.
 
+On this port, AT and MCUboot wait up to 250 ms for space in a full USB
+transmit buffer. If the host stops reading for longer, the device drops
+outgoing bytes until space becomes available. Resume reading and repeat
+a query such as ``AT?`` if its reply was incomplete.
+
 On RAK3372 and RAK3372-F, set the host port to 1200 baud, 8N1.
 Leave it idle for at least 12 ms and
 send the seven ASCII bytes ``RZI-DFU`` in one write, with line endings off.
