@@ -31,18 +31,5 @@ if(CONFIG_RZI_LORAWAN_BACKEND_USP)
   )
   include(${CMAKE_CURRENT_LIST_DIR}/backend/usp/lbm_checks.cmake)
 endif()
-zephyr_library_sources_ifdef(
-  CONFIG_RZI_LORAWAN_BACKEND_ZEPHYR
-  backend/zephyr/lorawan_backend_zephyr.c
-  backend/zephyr/lorawan_backend_zephyr_features.c
-)
-
 zephyr_library_sources_ifdef(CONFIG_RZI_LORAWAN_FUOTA
   services/fuota/lorawan_fuota.c)
-
-if(CONFIG_RZI_LORAWAN_BACKEND_ZEPHYR)
-  set(RZI_ZEPHYR_MIB_C "${CMAKE_CURRENT_LIST_DIR}/backend/zephyr/lorawan_zephyr_mib.c")
-  cmake_language(EVAL CODE
-    "cmake_language(DEFER DIRECTORY \"${CMAKE_SOURCE_DIR}\" CALL target_sources loramac-node PRIVATE \"${RZI_ZEPHYR_MIB_C}\")"
-  )
-endif()

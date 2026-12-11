@@ -3,12 +3,10 @@
 Status: implemented
 
 RZI owns update state, image read, and optional MCUboot installation. Clock
-Synchronization, Remote Multicast Setup, and Fragmentation stay in the
-selected backend. Independent GenAppKey multicast is complete only on
-USP/LBM.
+Synchronization, Remote Multicast Setup, and Fragmentation run in LoRa
+Basics Modem, which supports a separate GenAppKey for multicast.
 
 See also: [lorawan-backends.md](backends.md),
-[lorawan-backend-zephyr.md](zephyr-backend.md),
 [boot.md](../architecture/boot.md).
 
 `CONFIG_RZI_LORAWAN_FUOTA` depends on `CONFIG_RZI_MCUBOOT_DUAL_SLOT` when
@@ -23,7 +21,7 @@ automatically when `CONFIG_RZI_LORAWAN_FUOTA=y`:
 
 ```text
 rzi_lorawan_init() -> automatic rzi_fuota_init()
-  -> READY -> application requests OTAA join -> JOINED
+  -> init returns -> application requests OTAA join -> JOINED
   -> start ALCSync and request MAC DeviceTime
   -> periodic uplink (ChirpStack advances unicast steps from this)
   -> FPort 202 / 200 / 201 handled transparently by the backend
@@ -31,6 +29,10 @@ rzi_lorawan_init() -> automatic rzi_fuota_init()
   -> record the image header; state becomes COMPLETE
   -> the application calls rzi_fuota_apply() to write slot1 and reboot
 ```
+
+The two time sources are intentional: LBM uses valid MAC DeviceTime for
+multicast scheduling when available and otherwise uses ALCSync time. RZI
+logs the two synchronization results separately.
 
 Provision AppKey with `rzi_lorawan_set_app_key()` and the separate
 ChirpStack Gen App Key with `rzi_lorawan_set_gen_app_key()`. On USP,

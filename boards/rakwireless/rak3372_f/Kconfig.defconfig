@@ -13,6 +13,13 @@ config IDLE_STACK_SIZE
 	default 2048
 endif
 
+# SysTick stops in STOP. The LSE-clocked RTC counts subseconds until wakeup.
+configdefault COUNTER
+	default y if PM
+
+configdefault COUNTER_RTC_STM32_SUBSECONDS
+	default y if PM
+
 config ARCH_HAS_CUSTOM_BUSY_WAIT
 	default y
 

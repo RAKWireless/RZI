@@ -24,6 +24,8 @@ BUILD_ASSERT(CONFIG_USP_THREADS_MUTEXES, "RZI needs USP serialization");
 /* Protected by rac_api_mutex. */
 static bool initialized;
 static bool reset_seen;
+static bool reset_pending;
+static smtc_modem_event_t pending_reset;
 static rzi_usp_event_handler_t handler;
 static K_MUTEX_DEFINE(init_lock);
 static unsigned int users;
@@ -75,6 +77,10 @@ static void modem_event_callback(void)
 		}
 		if (event.event_type == SMTC_MODEM_EVENT_RESET) {
 			reset_seen = true;
+			if (handler == NULL) {
+				pending_reset = event;
+				reset_pending = true;
+			}
 		}
 		if (handler != NULL) {
 			handler(&event, 0);
@@ -111,6 +117,7 @@ int rzi_usp_init(void)
 		SMTC_SW_PLATFORM_INIT();
 		rzi_usp_lock();
 		reset_seen = false;
+		reset_pending = false;
 		smtc_rac_init();
 		smtc_modem_init(modem_event_callback);
 		if (!smtc_is_modem_initialized()) {
@@ -176,14 +183,16 @@ int rzi_usp_release(void)
 	return rc;
 }
 
-void rzi_usp_set_event_handler(rzi_usp_event_handler_t next)
+bool rzi_usp_set_event_handler(rzi_usp_event_handler_t next)
 {
 	handler = next;
-	if (handler != NULL && reset_seen) {
-		const smtc_modem_event_t reset = {
-			.event_type = SMTC_MODEM_EVENT_RESET,
-		};
-
-		handler(&reset, 0);
+	if (handler == NULL) {
+		return false;
 	}
+	if (reset_pending) {
+		reset_pending = false;
+		handler(&pending_reset, 0);
+		return false;
+	}
+	return reset_seen;
 }

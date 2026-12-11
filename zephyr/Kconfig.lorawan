@@ -20,20 +20,7 @@ config RZI_LORAWAN_BACKEND_USP
 	  Use the Semtech USP and LoRa Basics Modem implementation. RZI owns
 	  the modem; applications must not call Semtech APIs directly. Keep
 	  CONFIG_LORA=n and CONFIG_LORAWAN=n so Zephyr does not drive the
-	  same radio. Do not depend on !LORA here: this choice also has a
-	  Zephyr option that selects LORA, and kconfiglib recurses.
-
-config RZI_LORAWAN_BACKEND_ZEPHYR
-	bool "Zephyr LoRaWAN API"
-	select LORA
-	select LORAWAN
-	help
-	  Use Zephyr's public <zephyr/lorawan/lorawan.h> stack. The LoRa
-	  module backend must be loramac-node; set
-	  CONFIG_LORA_MODULE_BACKEND_LORAMAC_NODE=y. Native and LoRa Basics
-	  Modem radio backends are not supported. RZI owns the stack;
-	  applications must not call lorawan_* APIs directly. This is not
-	  the planned Zephyr LBM LoRaWAN backend.
+	  same radio.
 
 config RZI_LORAWAN_BACKEND_TEST
 	bool "In-process test backend"
@@ -44,27 +31,15 @@ config RZI_LORAWAN_BACKEND_TEST
 
 endchoice
 
-if RZI_LORAWAN_BACKEND_ZEPHYR
-
-config RZI_LORAWAN_BACKEND_ZEPHYR_WORKER_STACK_SIZE
-	int "Zephyr backend worker stack size"
-	range 1024 8192
-	default 2048
-	help
-	  Stack for the thread that runs blocking Zephyr lorawan_join()
-	  and lorawan_send() calls.
-
-config RZI_LORAWAN_BACKEND_ZEPHYR_WORKER_PRIORITY
-	int "Zephyr backend worker preemptive priority"
-	range 0 15
-	default 11
-
-endif
-
 config RZI_LORAWAN_EVENT_QUEUE_SIZE
 	int "LoRaWAN event queue depth"
 	range 4 64
 	default 8
+
+config RZI_LORAWAN_INIT_TIMEOUT_MS
+	int "Maximum time rzi_lorawan_init() waits for backend readiness (ms)"
+	range 100 120000
+	default 10000
 
 config RZI_LORAWAN_MAX_CALLBACKS
 	int "Maximum LoRaWAN callback subscribers"
@@ -90,10 +65,6 @@ config RZI_LORAWAN_FUOTA
 	bool "LoRaWAN FUOTA coordination"
 	depends on RZI_MCUBOOT_DUAL_SLOT || !RZI_MCUBOOT
 	select LORA_BASICS_MODEM_FUOTA if RZI_LORAWAN_BACKEND_USP
-	imply LORAWAN_SERVICES if RZI_LORAWAN_BACKEND_ZEPHYR
-	imply LORAWAN_APP_CLOCK_SYNC if RZI_LORAWAN_BACKEND_ZEPHYR
-	imply LORAWAN_FRAG_TRANSPORT if RZI_LORAWAN_BACKEND_ZEPHYR
-	imply LORAWAN_REMOTE_MULTICAST if RZI_LORAWAN_BACKEND_ZEPHYR
 	help
 	  Enable backend-independent FUOTA coordination for ChirpStack and
 	  other LoRaWAN FUOTA servers. Clock Synchronization, Remote

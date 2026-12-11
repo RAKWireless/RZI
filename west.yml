@@ -1,13 +1,11 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless
 # SPDX-License-Identifier: Apache-2.0
-# West manifest for RZI and the default USP LoRaWAN backend.
+# West manifest for RZI and the USP radio backend.
 #
 # Applications import this file with "import: true" on the rzi project.
 # Projects defined in the application manifest take precedence over the ones
 # imported from here; an application that lists zephyr itself keeps its own
-# Zephyr revision, and this zephyr entry and its import are ignored. The
-# import can be filtered with a name-blocklist when another backend replaces
-# USP.
+# Zephyr revision, and this zephyr entry and its import are ignored.
 #
 # This file is also a standalone workspace manifest:
 #   west init -m https://github.com/RAKWireless/RZI rzi-ws  (or west init -l rzi)

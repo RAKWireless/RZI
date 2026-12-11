@@ -60,7 +60,7 @@ RAC users that queue in the same radio planner.
 | Layer | Repository | Example functions | Owns |
 |---|---|---|---|
 | AT commands | rzi | `handle_psend()` | Parsing, `OK` / `ERROR` replies |
-| Services | rzi | `rzi_lorawan_send()`, `rzi_lora_send()` | Validation and state; backend-agnostic (USP, Zephyr, test) |
+| Services | rzi | `rzi_lorawan_send()`, `rzi_lora_send()` | Service validation and state for USP and test backends |
 | Backends | rzi | `usp_send()`, `submit()` | Mapping RZI semantics to Semtech APIs, locking |
 | Platform | rzi | `rzi_usp_lock()`, `modem_event_callback()` | USP init, mutual exclusion with the USP thread, LBM event dispatch |
 | LBM | usp | `smtc_modem_request_uplink()` → `lr1mac_core_payload_send()` | LoRaWAN MAC |
@@ -135,8 +135,11 @@ processes newly queued work immediately instead of waiting for its next
 timeout.
 
 `modem_event_callback()` and the handler installed with
-`rzi_usp_set_event_handler()` run in the USP thread with the lock held. They
-must not block on anything that waits for the USP thread.
+`rzi_usp_set_event_handler()` normally run in the USP thread with the lock
+held. If LBM reported RESET before a handler was installed, registration
+delivers the saved event synchronously on the registering thread under the
+same lock. Neither path may wait for the USP thread. Public RZI callbacks
+run later on the dispatcher.
 
 ## Relation to the usp_zephyr samples
 

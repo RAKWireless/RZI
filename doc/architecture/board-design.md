@@ -48,7 +48,7 @@ Assign hardware facts and product choices to the correct layer before selecting 
 #### Examples and constraints
 
 - Reuse module definitions such as `arm/rakwireless/rak3172.dtsi`. RZI supplies missing modules such as `rzi_rak3172_f.dtsi` and `rzi_rak3162.dtsi`. Reference the existing `&lora` node.
-- Zephyr LoRa uses `DT_ALIAS(lora0)`; USP uses `DT_CHOSEN(zephyr_lorawan_transceiver)`. Product definitions provide those selections.
+- USP obtains the radio through `DT_CHOSEN(zephyr_lorawan_transceiver)` in the product board definition.
 - RZI variants remove inherited partitions and include the product layout. MCUboot and application share that definition.
 - RAK3372-F applications use MSI; MCUboot uses HSE PLL. MCUboot-specific configuration expresses this difference.
 - Check system and radio-reference clocks independently. Verify memory connections, capacity, JEDEC ID, and package-specific pinctrl against the hardware revision. See [3.2](#wl-comparison).
@@ -98,9 +98,9 @@ Bindings interpret properties by compatible; they are not extra overriding layer
 
 Chosen/alias properties merge individually. A later property replaces the same name; untouched properties remain. Reference existing nodes rather than redeclaring radios.
 
-The [RAK3172 sample overlay](https://github.com/RAKWireless/RZI/blob/main/samples/lorawan/periodical_uplink/boards/rak3172_stm32wle5xx_rzi.overlay) explicitly includes ../app.overlay. Do not assume automatic app.overlay stacking when a board-specific overlay is selected. Board selection chooses the board DTS; application overlays need not include it. Check selected overlay logs and final zephyr.dts.
+On both RAK3172 targets, the periodic-uplink sample loads [app.overlay](https://github.com/RAKWireless/RZI/blob/main/samples/lorawan/periodical_uplink/app.overlay) for its LoRaWAN credentials. The board supplies the console, system timer, RTC wakeup source, and STOP1/STOP2 states.
 
-RAK4631's semtech,sx1262-new binding comes from usp_zephyr. A switch to Zephyr LoRa requires coordinated compatible, properties, and Kconfig changes.
+RAK4631's semtech,sx1262-new binding comes from usp_zephyr.
 
 <a id="boards"></a>
 
@@ -117,7 +117,7 @@ RAK4631's semtech,sx1262-new binding comes from usp_zephyr. A switch to Zephyr L
 | rak3372_f/stm32wle5xx | Independent | rzi_rak3172_f.dtsi; configured STM32WLE5JC; module SPI NOR | External secondary slot, MCUboot-specific clocks. |
 | rak3362/nrf54l15/cpuapp | Independent | rzi_rak3162.dtsi; nRF54L15; SX1262 | UART20 console/AT, product partitions. |
 
-RAK4631 adapts semtech,sx1262 to semtech,sx1262-new. The standard RAK3172 variant removes TCXO/DIO2 properties inappropriate for that module or driver. Recheck bindings and Kconfig when switching backends.
+RAK4631 adapts semtech,sx1262 to semtech,sx1262-new. The standard RAK3172 variant removes TCXO/DIO2 properties inappropriate for that module or driver.
 
 <a id="wl-comparison"></a>
 

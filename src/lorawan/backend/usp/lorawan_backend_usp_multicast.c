@@ -40,6 +40,11 @@ static int usp_multicast_add(const struct rzi_lorawan_multicast_session *session
 	if (rc != 0) {
 		return rc;
 	}
+	for (size_t i = 0; i < MULTICAST_GROUPS; ++i) {
+		if (multicast_used[i] && multicast[i].dev_addr == session->dev_addr) {
+			return rzi_lorawan_usp_finish(-RZI_ERR_ALREADY);
+		}
+	}
 	group = allocate_group(session->group_id);
 	if (group < 0) {
 		return rzi_lorawan_usp_finish(-RZI_ERR_NO_RESOURCE);

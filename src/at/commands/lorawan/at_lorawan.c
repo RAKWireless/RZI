@@ -32,9 +32,7 @@
 #define AT_HAS_DT_DEFAULTS 1
 #endif
 
-struct rzi_at_lorawan_context rzi_at_lorawan_context = {
-	.device_class = RZI_LORAWAN_CLASS_A,
-};
+struct rzi_at_lorawan_context rzi_at_lorawan_context;
 
 static void ignore_result(int result)
 {
@@ -114,16 +112,6 @@ int rzi_at_lorawan_parse_bool(const char *argument, bool *value)
 	return -RZI_ERR_INVALID;
 }
 
-int rzi_at_lorawan_apply_class(void)
-{
-	struct rzi_at_lorawan_context *context = &rzi_at_lorawan_context;
-
-	if (!context->service_active || context->device_class == RZI_LORAWAN_CLASS_A) {
-		return 0;
-	}
-	return rzi_lorawan_set_class(context->device_class);
-}
-
 int rzi_at_lorawan_band_to_region(int band, enum rzi_lorawan_region *region)
 {
 	switch (band) {
@@ -196,70 +184,110 @@ int rzi_at_lorawan_region_to_band(enum rzi_lorawan_region region)
 	}
 }
 
+/* Serializes join requests and the AT class selection. */
+static K_MUTEX_DEFINE(join_request_lock);
+static atomic_t join_completion_pending;
+static bool class_selected;
+static enum rzi_lorawan_class selected_class = RZI_LORAWAN_CLASS_A;
+
+static enum rzi_lorawan_state get_service_state(void)
+{
+	enum rzi_lorawan_state state;
+
+	ignore_result(rzi_lorawan_get_state(&state));
+	return state;
+}
+
 bool rzi_at_lorawan_is_joined(void)
 {
 	bool joined = false;
 
-	if (!rzi_at_lorawan_context.service_active) {
-		return false;
-	}
-	return rzi_lorawan_is_joined(&joined) == 0 && joined;
+	return get_service_state() == RZI_LORAWAN_STATE_JOINED &&
+	       rzi_lorawan_is_joined(&joined) == 0 && joined &&
+	       !atomic_get(&join_completion_pending);
 }
 
-static int start_service(void)
+/* The AT JOINED callback completes the request after applying the selected class. */
+static int submit_join(void)
 {
-	struct rzi_at_lorawan_context *context = &rzi_at_lorawan_context;
-	enum rzi_lorawan_region region;
-	int rc;
+	atomic_val_t pending = atomic_set(&join_completion_pending, 1);
+	int rc = rzi_lorawan_join();
 
-	rc = rzi_lorawan_get_region(&region);
 	if (rc != 0) {
-		return rc;
+		atomic_set(&join_completion_pending, pending);
 	}
-	atomic_set(&context->join_pending, 1);
-	rc = rzi_lorawan_init(region);
-	if (rc != 0) {
-		atomic_clear(&context->join_pending);
-		return rc;
+	return rc;
+}
+
+int rzi_at_lorawan_get_class(enum rzi_lorawan_class *device_class)
+{
+	int rc = 0;
+
+	k_mutex_lock(&join_request_lock, K_FOREVER);
+	if (get_service_state() == RZI_LORAWAN_STATE_JOINED) {
+		rc = rzi_lorawan_get_class(device_class);
+	} else {
+		*device_class = selected_class;
 	}
-	context->service_active = true;
-	return 0;
+	k_mutex_unlock(&join_request_lock);
+	return rc;
+}
+
+int rzi_at_lorawan_set_class(enum rzi_lorawan_class device_class)
+{
+	int rc = 0;
+
+	k_mutex_lock(&join_request_lock, K_FOREVER);
+	if (get_service_state() == RZI_LORAWAN_STATE_JOINED) {
+		rc = rzi_lorawan_set_class(device_class);
+	}
+	if (rc == 0) {
+		selected_class = device_class;
+		class_selected = true;
+	}
+	k_mutex_unlock(&join_request_lock);
+	return rc;
+}
+
+int rzi_at_lorawan_set_region(enum rzi_lorawan_region region)
+{
+	int rc = rzi_lorawan_set_region(region);
+
+	return rc == -RZI_ERR_INVALID_STATE ? -RZI_ERR_BUSY : rc;
 }
 
 int rzi_at_lorawan_join_start(void)
 {
-	struct rzi_at_lorawan_context *context = &rzi_at_lorawan_context;
+	bool joined;
+	int rc = 0;
 
-	if (!context->service_active) {
-		return start_service();
+	k_mutex_lock(&join_request_lock, K_FOREVER);
+	joined = rzi_at_lorawan_is_joined();
+	if (!joined) {
+		rc = submit_join();
 	}
-	if (rzi_at_lorawan_is_joined()) {
+	k_mutex_unlock(&join_request_lock);
+
+	if (joined) {
 		at_event("JOINED");
-		return 0;
 	}
-	return rzi_lorawan_join(1, RZI_LORAWAN_JOIN_KEEP, RZI_LORAWAN_JOIN_KEEP,
-				RZI_LORAWAN_JOIN_KEEP);
+	return rc;
 }
 
 int rzi_at_lorawan_join_stop(void)
 {
-	struct rzi_at_lorawan_context *context = &rzi_at_lorawan_context;
+	int rc;
 
-	atomic_clear(&context->join_pending);
-	return context->service_active ? rzi_lorawan_leave() : 0;
-}
-
-static void continue_pending_join(void)
-{
-	struct rzi_at_lorawan_context *context = &rzi_at_lorawan_context;
-
-	if (atomic_cas(&context->join_pending, 1, 0)) {
-		if (rzi_at_lorawan_apply_class() != 0 ||
-		    rzi_lorawan_join(1, RZI_LORAWAN_JOIN_KEEP, RZI_LORAWAN_JOIN_KEEP,
-				     RZI_LORAWAN_JOIN_KEEP) != 0) {
-			at_event("JOIN_FAILED_RX_TIMEOUT");
-		}
+	/* Leave handles both submitted activation and an active session. */
+	rc = rzi_lorawan_leave();
+	if (rc == -RZI_ERR_NOT_SUPPORTED && get_service_state() == RZI_LORAWAN_STATE_NOT_JOINED) {
+		/* An idle service needs no cancellation; a pending join may reject it. */
+		return rzi_lorawan_cancel_join();
 	}
+	if (rc == -RZI_ERR_NOT_READY) {
+		return 0;
+	}
+	return rc;
 }
 
 static void on_event(const struct rzi_lorawan_event *event, void *user_data)
@@ -268,18 +296,23 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 
 	ARG_UNUSED(user_data);
 	switch (event->type) {
-	case RZI_LORAWAN_EVENT_READY:
-		continue_pending_join();
-		break;
-	case RZI_LORAWAN_EVENT_STATE_CHANGED:
-		if (event->state == RZI_LORAWAN_STATE_READY) {
-			continue_pending_join();
+	case RZI_LORAWAN_EVENT_JOINED: {
+		int rc = 0;
+
+		/* The modem must be joined before it accepts a class change. */
+		k_mutex_lock(&join_request_lock, K_FOREVER);
+		if (class_selected) {
+			rc = rzi_lorawan_set_class(selected_class);
+		}
+		atomic_clear(&join_completion_pending);
+		k_mutex_unlock(&join_request_lock);
+		at_event("JOINED");
+		if (rc != 0) {
+			at_event("CLASS_SET_FAILED");
 		}
 		break;
-	case RZI_LORAWAN_EVENT_JOINED:
-		at_event("JOINED");
-		break;
-	case RZI_LORAWAN_EVENT_JOIN_FAILED:
+	}
+	case RZI_LORAWAN_EVENT_JOINFAIL:
 		at_event("JOIN_FAILED_RX_TIMEOUT");
 		break;
 	case RZI_LORAWAN_EVENT_TXDONE:
@@ -321,7 +354,6 @@ static const struct rzi_lorawan_callbacks callbacks = {
 static int extension_init(void)
 {
 	struct rzi_at_lorawan_context *context = &rzi_at_lorawan_context;
-	int rc = 0;
 
 	k_mutex_init(&context->state_lock);
 #if defined(AT_HAS_DT_DEFAULTS)
@@ -330,6 +362,7 @@ static int extension_init(void)
 		static const uint8_t join_eui[] = DT_PROP(USER_NODE, user_lorawan_join_eui);
 		static const uint8_t app_key[] = DT_PROP(USER_NODE, user_lorawan_app_key);
 		uint8_t stored[16];
+		int rc = 0;
 
 		BUILD_ASSERT(sizeof(dev_eui) == 8);
 		BUILD_ASSERT(sizeof(join_eui) == 8);
@@ -350,23 +383,7 @@ static int extension_init(void)
 		}
 	}
 #endif
-	rc = rzi_lorawan_register_callbacks(&callbacks);
-	if (rc != 0) {
-		return rc;
-	}
-	rc = 0;
-	{
-		bool auto_join = false;
-
-		if (rc == 0) {
-			rc = rzi_lorawan_get_auto_join(&auto_join);
-		}
-		if (rc == 0 && auto_join && rzi_at_get_network_mode() == RZI_NETWORK_MODE_LORAWAN &&
-		    rzi_at_lorawan_join_start() != 0) {
-			at_event("JOIN_FAILED_RX_TIMEOUT");
-		}
-	}
-	return 0;
+	return rzi_lorawan_register_callbacks(&callbacks);
 }
 
 #if defined(CONFIG_RZI_AT_NVM)

@@ -56,13 +56,15 @@ device is missing. An adapter or service that is not active returns
 `RZI_ERR_NOT_READY`.
 
 Each public function documents the subset it actually returns. Asynchronous
-events use the same catalog: `JOIN_FAILED`, `ERROR`, and `LORAWAN_MAC_TIME` carry
-`0` or a negative `RZI_ERR_*` in `rzi_lorawan_event.error`; `TXDONE` stores
-that value in `rzi_lorawan_tx_result.error`.
+events use the same catalog. `ERROR` carries a negative `RZI_ERR_*`.
+For `JOINFAIL`, zero in `rzi_lorawan_event.error` means the
+failure reason was unavailable. For `LORAWAN_MAC_TIME` and `TXDONE`,
+zero means success and a negative value carries the corresponding error.
+`TXDONE` stores that code in `rzi_lorawan_tx_result.error`.
 
 ## Backend mapping
 
-USP, Zephyr LoRaWAN, flash, settings, and UART return values are converted
+USP, flash, settings, and UART return values are converted
 at the service or backend boundary. Public functions must not forward a
 vendor errno. Unknown vendor codes become `-RZI_ERR_IO`.
 
@@ -77,10 +79,8 @@ that helper maps both to `-RZI_ERR_NOT_READY`. ISR rejection stays
 becomes `-RZI_ERR_NO_RESOURCE`, and `ENETDOWN` becomes
 `-RZI_ERR_NOT_READY`.
 
-The generic mapper does not produce `-RZI_ERR_NOT_JOINED`. A LoRaWAN
-backend that knows the stack uses `ENETDOWN` for "no session" converts that
-value itself. The Zephyr LoRaWAN backend does this before calling
-`rzi_err_from_errno()`.
+The LoRaWAN service returns `-RZI_ERR_NOT_JOINED` when an operation
+requires an active network session.
 
 ## AT mapping
 

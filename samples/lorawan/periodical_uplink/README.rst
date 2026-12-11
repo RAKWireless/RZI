@@ -7,22 +7,32 @@
 Overview
 ********
 
-This sample starts the RZI LoRaWAN service, joins with OTAA and sends an
-unconfirmed uplink on port 101 right after joining and applying the class
-and data-rate settings. Each completed exchange (``TXDONE``) schedules the
-next uplink after 60 seconds. The payload is a 4-byte big-endian counter that
-starts at 0 on each boot and increments with every accepted uplink request.
-Acceptance and ``TXDONE`` do not guarantee delivery to the network server;
-these uplinks are unconfirmed. A rejected request or failed join is retried
-after 5 seconds. Regional backoff and duty-cycle limits still apply.
+This sample joins with OTAA and sends an unconfirmed counter on port 101.
+It uses a single event callback, like the USP example.
+
+1. Configure the device in ``main()``. Supply the activation credentials and
+   initialize LoRaWAN. In the default build, the sample then enables ADR
+   and selects Class A.
+2. Call ``rzi_lorawan_join()`` once to start activation. If the request is
+   rejected, log the error and return.
+3. On ``JOINED``, send the first counter. Each accepted uplink schedules
+   the next one five seconds later.
+   ``TXDONE`` reports the radio result.
+
+The payload is a four-byte big-endian counter. It starts at 0 on every boot
+and advances after each accepted request. Confirm reception on the network
+server when testing these unconfirmed uplinks.
+
+``LinkCheck request accepted`` means the request was queued. The later
+``LINK_CHECK`` event reports the demodulation margin and gateway count, or
+that no answer arrived. A rejected LinkCheck does not stop periodic uplinks.
 
 It is the RZI counterpart of the usp_zephyr ``lbm/periodical_uplink`` sample,
 without the user-button uplink on port 102.
 
-``main()`` stores credentials through RZI, registers the callback, and starts
-the LoRaWAN service. It then returns; RZI and Zephyr continue running the
-modem, event dispatcher, and delayed work. No application thread blocks
-waiting for a radio event. The sample uses only the RZI public API.
+``main()`` registers the callback, stores credentials, starts the LoRaWAN
+service, and requests activation. Once the request is accepted, ``main()``
+returns. The event callback and delayed work handle periodic uplinks.
 
 LBM lifecycle
 =============
@@ -36,47 +46,67 @@ The event sequence follows the LBM lifecycle:
      - Application action
    * - ``main()``
      - Store DevEUI, JoinEUI, keys, and OTAA activation; initialize the service.
-   * - ``READY``
-     - Schedule the first join request after backend setup completes.
+   * - ``RESET``
+     - Log the modem reset count.
+   * - Before requesting activation
+     - Set the session parameters and request activation.
    * - ``JOINED``
-     - Apply Class and ADR or fixed data rate, then schedule the first uplink.
+     - Start periodic uplinks.
    * - ``TXDONE``
-     - Log the result and schedule the next uplink after 60 seconds.
-   * - ``JOIN_FAILED``
-     - Schedule a new join request after 5 seconds.
+     - Log ``SENT``, ``CONFIRMED``, or ``NOT_SENT``.
+   * - ``JOINFAIL``
+     - Log this attempt and the current backoff while LBM continues joining.
 
-In the USP backend, RZI applies the stored credentials and region while
-handling LBM's ``RESET`` event, before publishing ``READY``. Thus the RZI
-credential setters in ``main()`` do not call an uninitialized LBM instance.
-LBM's ``smtc_modem_set_class()`` and ``smtc_modem_adr_set_profile()`` reject
-calls without a joined session. Class and ADR/data-rate settings therefore
-live in the ``JOINED`` case, including for subsequent join events. A failed
-setting is logged and prevents the first uplink from being scheduled.
-Callbacks must not sleep or wait for another modem event.
+``main()`` configures the session before requesting activation.
+RZI applies supported settings before delivering ``JOINED``. A fixed
+uplink data rate applies to the session and leaves the Join-Request rate
+unchanged.
 
 The reference sources in this workspace are
 ``modules/lib/usp/examples/main_examples/periodical_uplink_example/main_periodical_uplink.c``
 and ``modules/lib/usp/protocols/lbm_lib/smtc_modem_core/smtc_modem.c``.
 The LBM example uses its alarm API for periodic requests. This RZI sample
-uses Zephyr delayed work and starts the interval at ``TXDONE``, avoiding an
-application request while the previous exchange is still pending.
+uses Zephyr delayed work for the same independent cadence. The backend
+returns ``RZI_ERR_BUSY`` if an uplink is still pending.
 
 After a failed join, the sample queries
 ``rzi_lorawan_get_join_backoff(&backoff_s)``. When a restriction remains, it
 prints ``Join backoff remaining: N s``. This value is a snapshot of the
 remaining join-backoff restriction, not the time until the next transmission.
-It excludes LBM's random delay, other radio scheduling, and the application
-retry delay. An unsupported query is skipped; other query failures are
+It excludes LBM's random delay and other radio scheduling.
+An unsupported query is skipped; other query failures are
 logged. A zero value does not mean the next request transmits immediately.
 
-RZI requests one join attempt (``attempts = 0`` means no additional retries).
-``JOIN_FAILED`` is the end of that RZI join sequence; the service stops LBM's
-queued retry before delivering the event. The sample then schedules a new
-request. The 5-second delay is an application retry delay, not a promise
-that a Join-Request is transmitted every 5 seconds. Logs therefore report
-``retry scheduled`` without predicting the radio transmission time. LBM controls radio
-scheduling and regional backoff. Rejected uplink requests keep their counter
-and retry after the same application delay.
+A busy uplink submission is retried after 5 seconds. Rejected uplink requests
+keep their counter. Periodic work stops if the device loses its session.
+Restart the sample to join again after a runtime modem reset.
+
+Callback events
+===============
+
+The ``on_event()`` switch in ``src/main.c`` shows the LoRaWAN events used by
+this sample.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Purpose
+     - Events
+   * - Startup and lifecycle
+     - ``RESET``
+   * - Activation
+     - ``JOINED``, ``JOINFAIL``
+   * - Data
+     - ``TXDONE``, ``DOWNDATA``
+   * - Network and Class B diagnostics
+     - ``LINK_CHECK``, ``LORAWAN_MAC_TIME``,
+       ``CLASS_B_PING_SLOT_INFO``, ``CLASS_B_STATUS``
+   * - Radio diagnostics
+     - ``REGIONAL_DUTY_CYCLE``, ``NO_DOWNLINK_THRESHOLD``
+   * - Errors
+     - ``ERROR``
+
+See the `LoRaWAN event mapping <../../../doc/api/lorawan.md#lbm-to-rzi-event-mapping>`_.
 
 Requirements
 ************
@@ -114,29 +144,59 @@ same file. Set it to ``RZI_LORAWAN_CLASS_A``, ``RZI_LORAWAN_CLASS_B``, or
 The uplink interval, port and retry delay are ``UPLINK_INTERVAL_MS``,
 ``UPLINK_PORT`` and ``RETRY_DELAY_MS`` in the same file.
 
-``EU868_DUTY_CYCLE_CHECK`` is derived from ``LORAWAN_REGION``. Selecting
-``RZI_LORAWAN_REGION_EU_868`` automatically enables the application-side
-duty-cycle check and additional wait-time logging; selecting another region
-disables both. The region identifiers are C enum values, so this condition
-is evaluated in C rather than in a preprocessor ``#if``.
-For EU868, the sample queries the status before each uplink. If limited,
-it does not submit the uplink or increment the counter; instead, it schedules another check after
-the reported wait. Query failures are retried after ``RETRY_DELAY_MS``.
-The sample also logs the remaining wait when a limitation begins.
-This is a snapshot of the duty-cycle restriction, not a guarantee of
-immediate transmission after submission. An accepted uplink remains
-scheduled by LBM. Other regions retain the original sending behavior and
-the ``limited`` / ``clear`` event logs.
+The default ``prj.conf`` disables the LBM random transmit delay. The modem
+still controls radio scheduling.
+Use ``TXDONE`` timestamps to measure the actual transmit interval.
 
-``LORAWAN_CLASS``, ``LORAWAN_ADR`` and ``LORAWAN_DATA_RATE`` are applied after
-join, in the ``JOINED`` callback. The modem rejects those changes before
-the device has joined. Class A,
-B and C all use ``rzi_lorawan_set_class()``. With Class B, the modem requests
-network time and ping-slot information, then searches for a beacon.
-``CLASS_B: ACTIVE`` means the beacon is locked. With ``LORAWAN_ADR`` true,
-the network chooses the data rate. Set it to false to use
-``LORAWAN_DATA_RATE`` instead; that call disables ADR. EU868 accepts
-``RZI_LORAWAN_DR_0`` through ``RZI_LORAWAN_DR_5``.
+The sample logs ``REGIONAL_DUTY_CYCLE`` transitions as ``limited`` or
+``clear``. If the previous uplink is still pending, the next submission
+returns busy and the sample retries after ``RETRY_DELAY_MS``.
+
+To validate the first business frame, set ``user-lorawan-data-rate`` and
+``user-lorawan-join-dr`` in the local zephyr,user overlay. Select two legal
+rates for the region. Use gateway metadata to compare the Join-Request and
+first uplink rates with the two configured values.
+To test ``user-lorawan-nb-trans`` with USP, select a fixed uplink rate so
+the device controls the transmission count. Count transmissions with the
+same frame counter after the LinkCheck exchange.
+For Class B enable modem Class B, select class 1 in ``user-lorawan-class``
+and optionally set ``user-lorawan-ping-slot``. Wait for ``CLASS_B: READY``
+before scheduling the downlink. Class C uses class 2.
+
+RF bench configuration
+======================
+
+The USP build enables ``CONFIG_SAMPLE_LORAWAN_RF_TEST`` by default. For
+shielded or conducted tests in EU868 or RU864, this disables the regional
+duty-cycle limit before joining. ``prj_rf_test.conf`` sets the same option
+explicitly. To use the regional limit, set
+``CONFIG_SAMPLE_LORAWAN_RF_TEST=n`` in an extra configuration fragment.
+The RF test option is independent of the choice of ADR or fixed uplink rate.
+
+Optional ABP bench configuration
+================================
+
+OTAA is the default. Create a private ``prejoin-abp.overlay`` using the
+following template. Replace the address and both 16-byte placeholder keys
+with the registered ABP session values.
+
+.. code-block:: dts
+
+   / {
+       zephyr,user {
+           user-lorawan-dev-addr = <0>;
+           user-lorawan-nwk-skey = [00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00];
+           user-lorawan-app-skey = [00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00];
+           user-lorawan-data-rate = <5>;
+       };
+   };
+
+.. code-block:: console
+
+   west build --sysbuild -b rak4631/nrf52840/rzi -d build/prejoin-rak4631-abp rzi/samples/lorawan/periodical_uplink -- -Dperiodical_uplink_CONFIG_SAMPLE_LORAWAN_ABP=y "-Dperiodical_uplink_EXTRA_DTC_OVERLAY_FILE=$PWD/prejoin-abp.overlay"
+
+Check the device's JOINED event, the first uplink rate at the gateway and
+the matching counter on the network server.
 
 Building
 ********
@@ -175,8 +235,7 @@ the normal build, so progress logs and periodic reporting remain available:
   board configurations. Zephyr's native policy selects the STOP substate.
   They use SysTick while running and an LSE-clocked RTC
   counter as the low-power companion in STOP2. RTC subseconds provide a
-  16384 Hz tick. The sample disables LPTIM1 and enables RTC on both boards;
-  board defaults outside this sample retain their existing timer selection.
+  16384 Hz tick. Both boards supply this timer configuration and disable LPTIM1.
   Device PM suspends and resumes peripherals around system sleep.
 * RAK3362 routes radio DIO1 (P0.01) through GPIO PORT sense. Runtime device
   PM suspends SPI22 between transfers. Radio interrupts are handled by the
@@ -184,9 +243,9 @@ the normal build, so progress logs and periodic reporting remain available:
   output-only and uses runtime PM to release it after logging; console input
   is unavailable in this sample.
 
-Join requests and uplinks still use delayed work and the modem's own radio
-schedule. ``TXDONE`` starts the next uplink interval. The sample never masks
-interrupts or enters a permanent measurement loop. These settings use
+The main thread returns after submitting the join request. Uplinks use delayed work and
+the modem's own radio schedule. The interval starts when an uplink request is accepted. The sample
+never masks interrupts or enters a permanent measurement loop. These settings use
 RAM-retaining sleep, not System OFF or STANDBY.
 
 ``prj_lowpower.conf`` removes logging, ``printk`` and the UART driver. The
@@ -211,29 +270,31 @@ For example, build the silent RAK3172-F image with:
 
 Compare the normal and silent builds on hardware with the debugger
 disconnected. Verify repeated uplinks, RX1/RX2 downlinks and elapsed time
-across STOP2. The RTC companion is an alternative to the board's LPTIM
-system timer; RTC subseconds add power consumption, so lower current than
-LPTIM is not assumed. RAK4631 keeps its existing configuration.
+across STOP2. RTC subseconds add power consumption.
 
 Expected output
 ***************
 
 Open the console UART (``zephyr,console`` in the board devicetree) at 115200
-baud. After reset the sample prints, with timestamps omitted:
+baud. A default build in EU868 prints the following after reset. The
+example omits timestamps.
 
 .. code-block:: console
 
    *** Booting Zephyr OS build ... ***
-   <inf> rzi_periodical_uplink: RZI LoRaWAN periodical uplink (60 s) sample
-   <inf> rzi_periodical_uplink: Join request accepted; waiting for Join-Accept
+   <inf> rzi_periodical_uplink: RZI LoRaWAN periodical uplink (5000 ms) sample
+   <wrn> rzi_periodical_uplink: RF test: regional duty-cycle limiting disabled
+   <inf> rzi_periodical_uplink: Join request accepted
    <inf> rzi_periodical_uplink: Joined
    <inf> rzi_periodical_uplink: Uplink 0 accepted on port 101
-   <inf> rzi_periodical_uplink: TXDONE
+   <inf> rzi_periodical_uplink: TXDONE: SENT
    <inf> rzi_periodical_uplink: Uplink 1 accepted on port 101
-   <inf> rzi_periodical_uplink: TXDONE
+   <inf> rzi_periodical_uplink: TXDONE: SENT
 
-The next request is scheduled 60 seconds after ``TXDONE``; the server shows
-payloads ``00000000``, ``00000001`` and so on. When the network server queues
+For this unconfirmed uplink, ``SENT`` means the transmission completed
+without a network ACK. It does not confirm delivery.
+The next request is scheduled five seconds after acceptance. The server shows
+payloads such as ``00000000`` and ``00000001``. When the network server queues
 a downlink, the next uplink is followed by a line such as:
 
 .. code-block:: console
@@ -243,31 +304,46 @@ a downlink, the next uplink is followed by a line such as:
 MCUboot prints its own lines before the Zephyr banner. LoRa Basics Modem
 traces stay off unless ``CONFIG_USP_LOG_LEVEL_INF=y`` is set.
 
+Class B on hardware
+*******************
+
+With the USP backend, enable ``CONFIG_LORA_BASICS_MODEM_CLASS_B=y`` in the
+build configuration and set ``LORAWAN_CLASS`` to ``RZI_LORAWAN_CLASS_B``.
+LoRa Basics Modem handles the PingSlotInfo exchange internally when needed.
+
+* ``CLASS_B: READY``: The modem reports that Class B is ready.
+* ``CLASS_B: NOT_READY``: Class B is no longer ready or has been deselected.
+
+The sample does not log intermediate states. Periodic uplinks do not wait
+for Class B to become ready.
+
 Troubleshooting
 ***************
 
 Failed calls print an ``RZI_ERR_*`` name from ``include/rzi/err.h``.
 
-``Join attempt failed; retry scheduled`` repeats
-   The network server did not accept the join. Check that DevEUI, JoinEUI and
-   AppKey match the server byte for byte, that the region matches the gateway,
-   and that the gateway is online. The placeholder zero keys never join.
+``JOINFAIL`` repeats
+   LBM continues to schedule attempts. Check that DevEUI, JoinEUI and AppKey
+   match the server byte for byte, that the region matches the gateway, and
+   that the gateway is online. Replace the placeholder zero keys before testing.
 
 Configuration or initialization fails right after boot
-   Each failed call logs the setting it could not apply, such as
-   ``Device EUI configuration failed`` or ``AppKey configuration failed``.
-   Check property lengths in ``app.overlay`` and ``LORAWAN_REGION`` in
-   ``src/main.c`` for ``LoRaWAN init failed``.
+   The log identifies the failed API call and its RZI error. For
+   ``rzi_lorawan_set_dev_eui`` or ``rzi_lorawan_set_app_key``, check the
+   property lengths in ``app.overlay``. For ``rzi_lorawan_init``, check
+   ``LORAWAN_REGION`` in ``src/main.c``.
 
-``Class configuration failed`` after joining
-   The modem rejected the class change. It is accepted only after the device
-   has joined. For Class B, ``CLASS_B: ACTIVE`` means the beacon is locked.
-   A gateway that does not send beacons never prints that line.
+``CLASS_B: READY`` is missing after joining
+   Check that the gateway transmits beacons and that the device can receive them.
 
-``Uplink request rejected: RZI_ERR_*; retry scheduled``
-   The stack refused the request. The same counter is retried after 5 seconds.
-   A successful request is followed by ``TXDONE`` before the next interval
-   starts. A ``TXDONE`` error is logged; the next request uses the next counter.
+``Uplink request busy; retry scheduled``
+   The stack is still busy. The same counter is retried after 5 seconds.
+   Other request errors are logged and stop the periodic work until a
+   new session is ready.
+
+No ``TXDONE`` for an accepted request
+   The previous uplink outcome is unknown. The periodic work still runs at
+   its scheduled time with the next counter. Check server logs for receipt.
 
 No output at all
    The board was flashed with ``zephyr.hex`` instead of the merged image, the

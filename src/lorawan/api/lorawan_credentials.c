@@ -35,9 +35,6 @@ struct credential_store {
 	uint8_t app_skey[16];
 	bool app_skey_set;
 	enum rzi_lorawan_activation njm;
-	bool auto_join;
-	uint8_t join_interval;
-	uint8_t join_attempts;
 	uint16_t channel_mask[RZI_LORAWAN_CHANNEL_MASK_WORDS];
 	bool channel_mask_set;
 	bool join_active;
@@ -77,7 +74,6 @@ static int ensure_loaded_locked(void)
 {
 	struct credential_store candidate = {0};
 	uint8_t mode;
-	uint8_t policy[RZI_JOIN_POLICY_SIZE];
 	bool found;
 	int rc;
 
@@ -117,12 +113,6 @@ static int ensure_loaded_locked(void)
 	if (rc == 0) {
 		candidate.njm = mode == NJM_WIRE_ABP ? RZI_LORAWAN_ACTIVATION_ABP
 						     : RZI_LORAWAN_ACTIVATION_OTAA;
-		rc = load_bytes("join_policy", policy, sizeof(policy), &found);
-	}
-	if (rc == 0) {
-		candidate.auto_join = policy[RZI_JOIN_POLICY_AUTO] != 0U;
-		candidate.join_interval = policy[RZI_JOIN_POLICY_INTERVAL];
-		candidate.join_attempts = policy[RZI_JOIN_POLICY_ATTEMPTS];
 		rc = load_bytes("chmask", candidate.channel_mask, sizeof(candidate.channel_mask),
 				&candidate.channel_mask_set);
 		if (rc == 0 && candidate.channel_mask_set &&
@@ -475,100 +465,6 @@ int rzi_lorawan_set_activation(enum rzi_lorawan_activation mode)
 	return rc;
 }
 
-int rzi_lorawan_get_auto_join(bool *enabled)
-{
-	int rc = rzi_lorawan_check_thread();
-
-	if (rc != 0) {
-		return rc;
-	}
-	if (enabled == NULL) {
-		return -RZI_ERR_INVALID;
-	}
-
-	k_mutex_lock(&credential_lock, K_FOREVER);
-	rc = ensure_loaded_locked();
-	if (rc == 0) {
-		*enabled = credentials.auto_join;
-	}
-	k_mutex_unlock(&credential_lock);
-	return rc;
-}
-
-int rzi_lorawan_get_join_interval(uint8_t *interval_s)
-{
-	int rc = rzi_lorawan_check_thread();
-
-	if (rc != 0) {
-		return rc;
-	}
-	if (interval_s == NULL) {
-		return -RZI_ERR_INVALID;
-	}
-
-	k_mutex_lock(&credential_lock, K_FOREVER);
-	rc = ensure_loaded_locked();
-	if (rc == 0) {
-		*interval_s = credentials.join_interval;
-	}
-	k_mutex_unlock(&credential_lock);
-	return rc;
-}
-
-int rzi_lorawan_get_join_attempts(uint8_t *attempts)
-{
-	int rc = rzi_lorawan_check_thread();
-
-	if (rc != 0) {
-		return rc;
-	}
-	if (attempts == NULL) {
-		return -RZI_ERR_INVALID;
-	}
-
-	k_mutex_lock(&credential_lock, K_FOREVER);
-	rc = ensure_loaded_locked();
-	if (rc == 0) {
-		*attempts = credentials.join_attempts;
-	}
-	k_mutex_unlock(&credential_lock);
-	return rc;
-}
-
-int rzi_lorawan_credentials_update_policy(int32_t auto_join, int32_t interval, int32_t attempts)
-{
-	int rc = rzi_lorawan_check_thread();
-
-	if (rc != 0) {
-		return rc;
-	}
-	if ((auto_join != RZI_LORAWAN_JOIN_KEEP && auto_join != 0 && auto_join != 1) ||
-	    (interval != RZI_LORAWAN_JOIN_KEEP && (interval < RZI_LORAWAN_JOIN_INTERVAL_MIN ||
-						   interval > RZI_LORAWAN_JOIN_INTERVAL_MAX)) ||
-	    (attempts != RZI_LORAWAN_JOIN_KEEP && (attempts < 0 || attempts > UINT8_MAX))) {
-		return -RZI_ERR_INVALID;
-	}
-
-	k_mutex_lock(&credential_lock, K_FOREVER);
-	rc = ensure_loaded_locked();
-	if (rc == 0) {
-		uint8_t policy[RZI_JOIN_POLICY_SIZE] = {
-			auto_join == RZI_LORAWAN_JOIN_KEEP ? credentials.auto_join : auto_join,
-			interval == RZI_LORAWAN_JOIN_KEEP ? credentials.join_interval : interval,
-			attempts == RZI_LORAWAN_JOIN_KEEP ? credentials.join_attempts : attempts,
-		};
-
-		rc = persist("join_policy", policy, sizeof(policy));
-		if (rc == 0) {
-			credentials.auto_join = policy[RZI_JOIN_POLICY_AUTO] != 0U;
-			credentials.join_interval = policy[RZI_JOIN_POLICY_INTERVAL];
-			credentials.join_attempts = policy[RZI_JOIN_POLICY_ATTEMPTS];
-		}
-	}
-	k_mutex_unlock(&credential_lock);
-	return rc;
-}
-
 int rzi_lorawan_credentials_get_channel_mask(uint16_t *mask, bool *set)
 {
 	int rc;
@@ -634,7 +530,6 @@ int rzi_lorawan_credentials_build_config(struct rzi_lorawan_join_config *config)
 	if (rc == 0) {
 		memset(config, 0, sizeof(*config));
 		config->activation = credentials.njm;
-		config->retry_interval_s = credentials.join_interval;
 		if (credentials.channel_mask_set && rzi_lorawan_region_has_fixed_plan(region)) {
 			config->channel_mask_set = true;
 			memcpy(config->channel_mask, credentials.channel_mask,

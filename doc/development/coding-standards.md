@@ -77,7 +77,7 @@ LoRaWAN implementation is split by responsibility:
 ```text
 src/lorawan/
 ├── lorawan*.c      Public API, event dispatch, LinkCheck / DeviceTime / thin facades
-├── backend/        Private contract plus USP / Zephyr implementations
+├── backend/        Private contract and USP implementation
 └── services/fuota/ Optional FUOTA coordinator
 ```
 
@@ -348,8 +348,7 @@ These helper verbs and lock suffixes are RZI conventions; Zephyr's general
   per service (`storage`, `lorawan`, `lora`, `at`, `power`). The
   MCUboot contract lives in `zephyr/Kconfig.boot`. Child options keep
   the full parent prefix, for example `RZI_LORAWAN_FUOTA_*` under
-  `RZI_LORAWAN_FUOTA`, and `RZI_LORAWAN_BACKEND_ZEPHYR_*` under
-  `RZI_LORAWAN_BACKEND_ZEPHYR`.
+  `RZI_LORAWAN_FUOTA`.
 - Internal CMake variables should be uppercase `RZI_<NAME>`.
 - RZI-owned DTS properties use lowercase kebab-case. Bindings should carry
   an appropriate vendor prefix.

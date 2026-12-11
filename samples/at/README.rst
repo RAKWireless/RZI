@@ -44,8 +44,8 @@ Persistence
 With ``CONFIG_RZI_AT_NVM`` (enabled in this sample), AT-owned settings such as
 network mode, alias and password survive reboots. This also enables
 ``CONFIG_RZI_STORAGE``: the public LoRaWAN API owns persistent credentials,
-band, confirm mode, retry policy, configured NetID, channel mask and auto-join
-settings. AT and C API calls use the same values through Zephyr settings (NVS). ``ATR`` erases them and reboots, restoring the devicetree defaults.
+band, confirm mode, uplink retry settings, configured NetID, and channel mask.
+AT and C API calls use the same values through Zephyr settings (NVS). ``ATR`` erases them and reboots, restoring the devicetree defaults.
 
 RZI does not hardcode any flash address. The storage area is board-defined
 through devicetree, following the standard Zephyr convention:
@@ -56,8 +56,14 @@ through devicetree, following the standard Zephyr convention:
   including one on external SPI flash.
 
 Boards without either definition fail at build time instead of writing to a
-wrong address at runtime. ``AT+JOIN`` supports the RUI3 start, auto-join,
-retry-interval and retry-count parameters. OTAA and ABP are supported;
+wrong address at runtime. In LoRaWAN mode the sample initializes the stored
+region on the main thread before publishing the boot event. Wait for that
+event before sending ``AT+JOIN``. An early join returns ``AT_ERROR``.
+With both command packages enabled, set ``AT+BAND`` in P2P mode before
+switching back to LoRaWAN. A running LoRaWAN service rejects band writes.
+
+``AT+JOIN`` accepts the RUI3 format. Only ``start``
+affects the operation. The backend controls retries. OTAA and ABP are supported;
 select ABP with ``AT+NJM=0`` and provision DevAddr, NwkSKey and AppSKey.
 
 See ``doc/compatibility/at-commands.md`` for the complete command reference and
@@ -223,6 +229,7 @@ type:
    OK
    AT+APPKEY=01020AFBA1CD4D20010230405A6B7F88
    OK
+   AT+BAND=?
    AT+BAND=4
    OK
    AT+JOIN
@@ -255,5 +262,12 @@ No response to ``AT``
    console are disabled in this sample, so the port carries AT traffic only.
 
 ``+EVT:JOIN_FAILED_RX_TIMEOUT``
-   The network server did not answer. Check the keys, ``AT+BAND`` and gateway
-   coverage; see the troubleshooting section of ``samples/lorawan/periodical_uplink``.
+   A join attempt failed, or backend startup or join submission failed.
+   For failed attempts on USP, LBM schedules retries.
+   Check the keys, ``AT+BAND`` and gateway coverage. See the troubleshooting
+   section in ``samples/lorawan/periodical_uplink``.
+
+``+EVT:CLASS_SET_FAILED``
+   The device joined, but could not apply the class selected before joining.
+   Use ``AT+CLASS=?`` to read the current class. No new join is needed to
+   retry the class change.

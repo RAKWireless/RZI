@@ -12,6 +12,10 @@
 
 #include <rzi/lorawan/lorawan.h>
 
+/* Call after checking the setter's input and backend capability. */
+int rzi_lorawan_prejoin_set(enum rzi_lorawan_prejoin_setting setting, uint8_t value,
+			    const uint8_t *distribution);
+
 /** OTAA credentials copied into the backend before join returns. */
 struct rzi_lorawan_join_otaa {
 	/** Device EUI in network registration byte order. */
@@ -20,21 +24,8 @@ struct rzi_lorawan_join_otaa {
 	uint8_t join_eui[8];
 	/** LoRaWAN 1.0.x AppKey or 1.1 NwkKey. */
 	uint8_t network_key[16];
-	/**
-	 * LoRaWAN 1.0.x GenAppKey or 1.1 AppKey.
-	 *
-	 * USP/LBM uses this as GenAppKey. The Zephyr LoRaWAN API maps it to
-	 * join app_key, so LoRaWAN 1.0.x applications must set both keys to
-	 * AppKey unless the backend documents separate GenAppKey support.
-	 */
+	/** LoRaWAN 1.0.x GenAppKey or 1.1 AppKey. Defaults to the network key. */
 	uint8_t application_key[16];
-	/**
-	 * Device nonce used by backends that do not persist DevNonce
-	 * themselves.
-	 *
-	 * Zero means the backend should increment its own stored value.
-	 */
-	uint16_t dev_nonce;
 };
 
 /** ABP session parameters. A backend may report this mode as unsupported. */
@@ -51,11 +42,6 @@ struct rzi_lorawan_join_abp {
 struct rzi_lorawan_join_config {
 	/** Selects the active union member. */
 	enum rzi_lorawan_activation activation;
-	/**
-	 * Seconds between attempts for backends without their own join backoff.
-	 * USP ignores it and applies the LoRaWAN regional join duty cycle.
-	 */
-	uint8_t retry_interval_s;
 	/** True when channel_mask limits the uplink channels. */
 	bool channel_mask_set;
 	/**
@@ -100,10 +86,13 @@ int rzi_lorawan_check_thread(void);
 /** Require an initialized backend; STARTING is not ready for service APIs. */
 int rzi_lorawan_check_ready(void);
 void rzi_lorawan_note_class(enum rzi_lorawan_class device_class);
-void rzi_lorawan_mac_commands_on_uplink(void);
-/** Store join policy fields. @ref RZI_LORAWAN_JOIN_KEEP leaves a field unchanged. */
-int rzi_lorawan_credentials_update_policy(int32_t auto_join, int32_t interval, int32_t attempts);
+enum rzi_lorawan_uplink_mac_request {
+	RZI_LORAWAN_UPLINK_LINK_CHECK = 1U << 0,
+	RZI_LORAWAN_UPLINK_DEVICE_TIME = 1U << 1,
+};
 
+/** Read the optional MAC requests to schedule for an accepted uplink. */
+uint8_t rzi_lorawan_get_uplink_mac_requests(void);
 /** Fill one backend join configuration from the stored credentials. */
 int rzi_lorawan_credentials_build_config(struct rzi_lorawan_join_config *config);
 

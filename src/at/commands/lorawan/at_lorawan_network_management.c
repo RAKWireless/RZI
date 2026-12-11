@@ -106,8 +106,6 @@ static int handle_u32(const struct rzi_at_request *request, const char *name,
 
 static int handle_band(const struct rzi_at_request *request, void *user_data)
 {
-	struct rzi_at_lorawan_context *context = &rzi_at_lorawan_context;
-
 	ARG_UNUSED(user_data);
 	if (request->operation == RZI_AT_OP_READ) {
 		enum rzi_lorawan_region region;
@@ -117,10 +115,6 @@ static int handle_band(const struct rzi_at_request *request, void *user_data)
 			       : rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_BAND, "%d"),
 						      rzi_at_lorawan_region_to_band(region));
 	}
-	if (context->service_active) {
-		return -RZI_ERR_BUSY;
-	}
-
 	char *end = NULL;
 	long band = strtol(request->argument, &end, 10);
 	enum rzi_lorawan_region region;
@@ -135,7 +129,7 @@ static int handle_band(const struct rzi_at_request *request, void *user_data)
 	}
 
 	/* The core needs the region before init for the channel-mask commands. */
-	rc = rzi_lorawan_set_region(region);
+	rc = rzi_at_lorawan_set_region(region);
 	if (rc != 0) {
 		return rc;
 	}
@@ -144,21 +138,15 @@ static int handle_band(const struct rzi_at_request *request, void *user_data)
 
 static int handle_class(const struct rzi_at_request *request, void *user_data)
 {
-	struct rzi_at_lorawan_context *context = &rzi_at_lorawan_context;
 	enum rzi_lorawan_class device_class;
 	int rc;
 
 	ARG_UNUSED(user_data);
 	if (request->operation == RZI_AT_OP_READ) {
-		if (context->service_active) {
-			rc = rzi_lorawan_get_class(&device_class);
-			if (rc != 0) {
-				return rc;
-			}
-			context->device_class = device_class;
-		}
-		return rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_CLASS, "%c"),
-					    class_letter(context->device_class));
+		rc = rzi_at_lorawan_get_class(&device_class);
+		return rc != 0 ? rc
+			       : rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_CLASS, "%c"),
+						      class_letter(device_class));
 	}
 	if (strcmp(request->argument, "A") == 0) {
 		device_class = RZI_LORAWAN_CLASS_A;
@@ -173,14 +161,8 @@ static int handle_class(const struct rzi_at_request *request, void *user_data)
 	if (rc != 0) {
 		return rc;
 	}
-	if (context->service_active) {
-		rc = rzi_lorawan_set_class(device_class);
-		if (rc != 0) {
-			return rc;
-		}
-	}
-	context->device_class = device_class;
-	return rzi_at_respond_status(RZI_AT_STATUS_OK);
+	rc = rzi_at_lorawan_set_class(device_class);
+	return rc != 0 ? rc : rzi_at_respond_status(RZI_AT_STATUS_OK);
 }
 
 static int handle_adr(const struct rzi_at_request *request, void *user_data)

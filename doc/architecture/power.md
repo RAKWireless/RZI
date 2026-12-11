@@ -101,7 +101,6 @@ not `CONFIG_RZI_POWER`; it is separate from the named RZI power-lock mask.
 Native clients must continue to call `rzi_lora_poll()` until completions are
 drained, otherwise the reference deliberately remains held. The USP receive
 activity query now reads backend state, including timeout and one-shot endings.
-The blocking Zephyr backend is not changed by this implementation.
 
 ### STOP while receiving (`CONFIG_RZI_LORA_USP_RX_IRQ_WAKE`)
 

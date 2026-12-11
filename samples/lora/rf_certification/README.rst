@@ -21,8 +21,8 @@ The RZI boards have no user button, so the sample moves to the next step
 on a timer instead of a button press. It can also stay on a single step
 until reset.
 
-The USP raw LoRa backend runs on the LoRa Basics Modem test API. The sample
-therefore starts the LoRaWAN service to bring up the modem, but never joins.
+The raw LoRa service initializes USP and sends the test packets through
+the radio access controller (RAC).
 
 This sample helps you prepare for certification. It does not guarantee
 approval: the result depends on the board design and on accredited lab
@@ -50,8 +50,8 @@ ARIB, 9 steps at 9 dBm, 255-byte payload
    LoRa SF7 and SF12 at 125 kHz on 920.6, 922.0 and 923.4 MHz, then FSK on
    the same three frequencies.
 
-FSK uses the LoRaWAN FSK settings of the LoRa Basics Modem test mode:
-50 kbps with 25 kHz deviation.
+The FSK steps use the raw LoRa service defaults of 49,152 bit/s and
+5 kHz deviation.
 
 Differences from the USP example
 ================================
@@ -138,7 +138,7 @@ list shortened:
    <inf> rzi_rf_certification:  1  LoRa  863.100 MHz  SF7  BW125  14 dBm  255 B
    <inf> rzi_rf_certification:  2  LoRa  863.100 MHz  SF12 BW125  14 dBm  255 B
    ...
-   <inf> rzi_rf_certification: 15  FSK   869.900 MHz  50 kbps     14 dBm  255 B
+   <inf> rzi_rf_certification: 15  FSK   869.900 MHz  14 dBm  255 B
    <inf> rzi_rf_certification: Step 1 of 15:
    <inf> rzi_rf_certification:  1  LoRa  863.100 MHz  SF7  BW125  14 dBm  255 B
    <inf> rzi_rf_certification: Step 1: 23 packets
@@ -154,10 +154,6 @@ board to run the sequence again.
 Troubleshooting
 ***************
 
-``LoRaWAN ready timed out``
-   The radio did not answer. Check that the board target matches the
-   hardware.
-
 ``Step N setup failed``, ``Step N init failed`` or ``Packet N rejected``
    The line names the code from ``include/rzi/err.h``. ``RZI_ERR_INVALID``
    usually means the frequency or power is outside what the radio supports.
@@ -167,5 +163,5 @@ Troubleshooting
    wiring and supply.
 
 The FSK steps show the wrong deviation or bitrate
-   FSK parameters come from the LoRa Basics Modem test mode, not from
+   Check ``fsk_bitrate`` and ``fsk_deviation`` in
    ``struct rzi_lora_config``.

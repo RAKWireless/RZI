@@ -251,12 +251,11 @@ __must_check int rzi_lora_receive(uint32_t timeout_ms);
 bool rzi_lora_receive_active(void);
 
 /**
- * @brief Poll the backend for deferred receive and test results.
+ * @brief Deliver deferred P2P transmit and receive results.
  *
- * AT and other clients may call this from a thread. Backends that complete
- * operations synchronously may treat this as a no-op. The USP backend
- * delivers tx_done() and rx_done() only from this call, in the calling
- * thread, so call it periodically while waiting for them.
+ * USP delivers tx_done() and rx_done() from this call in the calling
+ * thread. Poll while waiting for completions. The AT service handles
+ * polling for its own operations.
  *
  * @note Thread context only.
  */

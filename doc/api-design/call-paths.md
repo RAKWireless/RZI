@@ -45,33 +45,40 @@ rzi_init()                                      [src/common/common_init.c]
 rzi_lorawan_init(region)                         [src/lorawan/lorawan.c]
 ├─ check_backend_contract()
 ├─ rzi_lorawan_config_set_region(region)
-├─ rzi_lorawan_backend.base.init → usp_init()     [backend/usp/lorawan_backend_usp.c]
+├─ rzi_lorawan_backend.base.init(..., submit_event) → usp_init()
 │  ├─ rzi_usp_acquire()                          [first backend reference]
 │  │  └─ rzi_usp_init()                          [src/usp/usp_platform.c]
 │  │     ├─ SMTC_SW_PLATFORM_INIT()              [first platform init only]
 │  │     ├─ smtc_rac_init()
 │  │     └─ smtc_modem_init(modem_event_callback)
 │  └─ rzi_usp_set_event_handler(handle_event)
+│     ├─ [saved RESET] invoke handle_event() during registration
+│     └─ [RESET already delivered] usp_init() calls configure_after_reset()
 └─ attached[i]->on_initialized()                 [registered private hooks]
 
-[modem RESET; handler registration may replay a recorded RESET]
+[live or saved modem RESET]
 handle_event()
-├─ configure_service()
-│  ├─ check_region_built()
-│  ├─ smtc_modem_set_region()
-│  └─ smtc_modem_set_join_duty_cycle_backoff_bypass()
-└─ rzi_lorawan_usp_publish(READY) -> event delivery in Section 3.3
+└─ handle_reset()
+   ├─ configure_after_reset()
+   │  └─ configure_service() → apply region and join backoff bypass
+   │     [credentials are applied later by join()]
+   └─ publish RESET with LBM count, or ERROR → state update in Section 3.3
+      [during init, the result is returned by usp_init() instead]
 ```
 
 </details>
 
-Shared init does not start the modem. LoRaWAN init success does not mean joined; normal join follows READY. RESET replay may run in the registration thread. Configuration failure publishes ERROR, not READY.
+Shared init sets up storage and blocks until the backend is ready. Start joining after it returns. Reattaching after
+the saved RESET has already been delivered configures the backend again
+without publishing another `RESET`. The RZI dispatcher delivers all
+public events, including those queued during registration. Backend events
+and service-generated state notifications use the same submission function.
 
 Sources: [shared init](https://github.com/RAKWireless/RZI/blob/main/src/common/common_init.c), [core](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c), [USP init/RESET](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp.c), [platform](https://github.com/RAKWireless/RZI/blob/main/src/usp/usp_platform.c).
 
 <a id="call-join"></a>
 
-## 3.2 Join: policy, USP, and LBM
+## 3.2 Join through USP and LBM
 
 The service calls USP/LBM. The USP thread queues backend events; the service dispatcher consumes them and invokes subscribers.
 
@@ -79,40 +86,27 @@ The service calls USP/LBM. The USP thread queues backend events; the service dis
 <summary>Join call tree</summary>
 
 ```text
-rzi_lorawan_join(start, auto_join, interval, attempts)
-├─ rzi_lorawan_credentials_update_policy()       [save policy first]
-├─ stop_join()                                  [start = 0]
-└─ begin_join()                                 [start = 1, state permits]
-   ├─ rzi_lorawan_get_activation()
-   ├─ rzi_lorawan_get_join_attempts()
-   ├─ rzi_lorawan_credentials_build_config()
-   └─ rzi_lorawan_backend.base.join → usp_join()
-      ├─ [OTAA]
-      │  ├─ configure_credentials()
-      │  │  ├─ smtc_modem_set_deveui()
-      │  │  ├─ smtc_modem_set_joineui()
-      │  │  ├─ smtc_modem_set_appkey()
-      │  │  └─ smtc_modem_set_nwkkey()
-      │  ├─ configure_channel_mask() → smtc_modem_set_channel_mask()
-      │  ├─ lorawan_api_set_activation_mode(LBM_ACTIVATION_OTAA, ...)
-      │  └─ smtc_modem_join_network()
-      └─ [ABP]
-         ├─ configure_channel_mask()
-         └─ smtc_modem_debug_connect_with_abp()
+rzi_lorawan_join()
+├─ rzi_lorawan_credentials_build_config()
+└─ rzi_lorawan_backend.base.join → usp_join()
+   ├─ configure_credentials() and configure_channel_mask()
+   ├─ [OTAA] smtc_modem_join_network() → LBM schedules retries and backoff
+   └─ [ABP] smtc_modem_debug_connect_with_abp()
 
 [asynchronous JOINED / JOINFAIL]
 modem_event_callback() → handle_event() → rzi_lorawan_usp_publish()
-→ publish() → queue_event() → dispatcher() → dispatch()
-  ├─ swallow_join_event()                       [count retries, suppress intermediate failures]
-  ├─ update_state_from_backend()                 [events not suppressed]
-  └─ callbacks->on_event(..., user_data)         [JOINED / final JOIN_FAILED]
+→ submit_event() → event queue → dispatcher() → dispatch()
+  ├─ update_state_from_backend()
+  └─ callbacks->on_event(..., user_data)        [JOINED / JOINFAIL]
 ```
 
 </details>
 
-This is the main start=1 success path. Stop, policy-only, and failure branches are omitted. Intermediate failures may be suppressed. Save/start are not transactional. KEEP updates policy only; ABP transmits no Join-Request.
+ABP activates without sending a Join-Request. Use `rzi_lorawan_cancel_join()`
+for a pending join. See [activation](../api/lorawan.md#4-activation) for
+backend-specific cancellation behavior.
 
-Sources: [join/retries](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c), [policy](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/api/lorawan_credentials.c), [USP](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp.c).
+Sources: [join/retries](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c), [credentials](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/api/lorawan_credentials.c), [USP](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp.c).
 
 <a id="call-send"></a>
 
@@ -142,8 +136,8 @@ modem_event_callback()                           [src/usp/usp_platform.c]
    └─ [DOWNDATA] publish_downlinks()
       └─ smtc_modem_get_downlink_data()
    Both branches publish through rzi_lorawan_usp_publish()
-   └─ event_sink(...) -> publish()                [sink bound in usp_init]
-      └─ queue_event() → k_msgq_put(..., K_NO_WAIT)
+   └─ event_sink(...) → submit_event()            [sink bound in usp_init]
+      └─ k_msgq_put(..., K_NO_WAIT)
 
 [RZI dispatcher thread]
 dispatcher()
