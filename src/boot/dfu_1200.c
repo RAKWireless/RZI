@@ -8,7 +8,6 @@
 #include <zephyr/pm/policy.h>
 #include <zephyr/retention/bootmode.h>
 #include <zephyr/sys/reboot.h>
-#include "dfu_1200_frame.h"
 
 static void request_recovery(struct k_work *work)
 {
@@ -17,9 +16,12 @@ static void request_recovery(struct k_work *work)
 		sys_reboot(SYS_REBOOT_WARM);
 	}
 }
-static K_WORK_DEFINE(recovery_work, request_recovery);
 
 #ifndef CONFIG_RZI_DFU_1200_CDC
+#include "dfu_1200_frame.h"
+
+static K_WORK_DEFINE(recovery_work, request_recovery);
+
 static const struct gpio_dt_spec rx = GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), rzi_dfu_rx_gpios);
 static struct gpio_callback callback;
 static struct dfu_frame frame;
@@ -123,17 +125,14 @@ SYS_INIT(dfu_1200_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
 #else
 #include "dfu_1200_cdc.h"
 
-/* Called by the CDC ACM receive path before bytes are queued for the
- * application, so AT, console and non-AT users keep their RX callbacks.
- */
-void rzi_dfu_cdc_receive(const struct device *dev, uint32_t baud, const uint8_t *bytes,
-			 size_t count)
-{
-	static struct dfu_cdc_frame cdc;
+static K_WORK_DELAYABLE_DEFINE(cdc_recovery_work, request_recovery);
 
-	if (dev == DEVICE_DT_GET(DT_ALIAS(rzi_at_uart)) &&
-	    dfu_cdc_receive(&cdc, baud, bytes, count, k_uptime_get())) {
-		k_work_submit(&recovery_work);
+/* SET_LINE_CODING is independent of the AT and console RX callbacks. */
+void rzi_dfu_cdc_line_coding(const struct device *dev, uint32_t previous, uint32_t current)
+{
+	if (dev == DEVICE_DT_GET(DT_ALIAS(rzi_at_uart)) && dfu_cdc_enter(previous, current)) {
+		/* Let EP0 complete the line-coding status stage before USB disconnects. */
+		k_work_schedule(&cdc_recovery_work, K_MSEC(50));
 	}
 }
 #endif

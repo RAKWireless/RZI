@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../../../src/boot/dfu_1200_cdc.h"
+#include "../../../src/boot/dfu_1200_frame.h"
 
 static const uint8_t request[] = "RZI-DFU";
 #define REQUEST_SIZE (sizeof(request) - 1)
@@ -41,26 +42,11 @@ static bool matches(const uint8_t *bytes, size_t size, unsigned int baud, int sk
 
 static void test_cdc(void)
 {
-	struct dfu_cdc_frame frame = {0};
-	const uint8_t query[] = "at+njs=?\r\n";
-	const uint8_t old[] = "UURZI-DFU";
-
-	for (size_t n = 1; n < REQUEST_SIZE; n++) {
-		assert(!dfu_cdc_receive(&frame, 1200, request, n, 20));
-		assert(dfu_cdc_receive(&frame, 1200, request + n, REQUEST_SIZE - n, 21));
-		assert(!dfu_cdc_receive(&frame, 0, NULL, 0, 22));
-	}
-	assert(!dfu_cdc_receive(&frame, 2400, request, REQUEST_SIZE, 30));
-	assert(!dfu_cdc_receive(&frame, 4800, request, REQUEST_SIZE, 40));
-	assert(!dfu_cdc_receive(&frame, 115200, request, REQUEST_SIZE, 50));
-	assert(!dfu_cdc_receive(&frame, 1200, query, sizeof(query) - 1, 70));
-	assert(!dfu_cdc_receive(&frame, 1200, old, sizeof(old) - 1, 90));
-	assert(!dfu_cdc_receive(&frame, 1200, request, 3, 110));
-	assert(!dfu_cdc_receive(&frame, 1200, request + 3, REQUEST_SIZE - 3, 150));
-	assert(!dfu_cdc_receive(&frame, 1200, request, 3, 170));
-	assert(!dfu_cdc_receive(&frame, 0, NULL, 0, 171));
-	assert(!dfu_cdc_receive(&frame, 1200, request + 3, REQUEST_SIZE - 3, 172));
-	assert(dfu_cdc_receive(&frame, 1200, request, REQUEST_SIZE, 190));
+	assert(dfu_cdc_enter(115200, 1200));
+	assert(dfu_cdc_enter(2400, 1200));
+	assert(!dfu_cdc_enter(1200, 1200));
+	assert(!dfu_cdc_enter(1200, 115200));
+	assert(!dfu_cdc_enter(4800, 2400));
 }
 
 int main(void)
@@ -104,7 +90,7 @@ int main(void)
 	assert(!dfu_frame_complete(&frame, 300000));
 
 	test_cdc();
-	puts("PASS: USB CDC rate, split transfers and session reset; DFU request, clock tolerance, "
+	puts("PASS: USB CDC transition to 1200; DFU request, clock tolerance, "
 	     "wrong baud, AT query, 1024 single-byte cases,"
 	     " all one-bit corruptions, partial frames, stop bit and retry");
 	return 0;

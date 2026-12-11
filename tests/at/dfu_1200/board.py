@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless
 # SPDX-License-Identifier: Apache-2.0
-"""Check 1200-baud entry without changing DTR/RTS, uploading or selecting an image."""
+"""Check physical UART DFU entry on USB-UART boards without uploading an image."""
 import argparse
 import base64
 import binascii

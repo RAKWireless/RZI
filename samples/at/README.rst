@@ -129,15 +129,18 @@ when MCUboot is selected. Flash the matching merged HEX over SWD for the
 first installation. The running application recognizes the request in AT and
 non-AT builds. A hardware reset follows the normal boot path.
 
-Set the host port to 1200 baud, 8N1. Leave it idle for at least 12 ms and
+On RAK4631, change the native USB CDC port from another baud rate (for
+example, 115200) to 1200. The host line-coding change triggers recovery
+without sending any bytes. Reopen the MCUboot port after USB re-enumeration.
+
+On RAK3372 and RAK3372-F, set the host port to 1200 baud, 8N1.
+Leave it idle for at least 12 ms and
 send the seven ASCII bytes ``RZI-DFU`` in one write, with line endings off.
 The bytes in hex are ``52 5A 49 2D 44 46 55``.
 
-* RAK4631 uses its native USB CDC port for both the request and MCUboot SMP.
-  Reopen the MCUboot USB serial port after the device re-enumerates.
-* RAK3372 and RAK3372-F use LPUART1 on PA2/PA3. On RAK3372-F, LED2
-  stays on in recovery. The physical UART monitors require the processor
-  to stay out of deep sleep. Switch the bridge to 115200 baud for SMP.
+Both boards use LPUART1 on PA2/PA3. On RAK3372-F, LED2 stays on in
+recovery. The physical UART monitors require the processor to stay out of
+deep sleep. Switch the bridge to 115200 baud for SMP.
 
 On the single-slot RAK3372, upload the signed binary to the primary slot
 with ``mcumgr ... image upload <signed.bin>`` and then reset. This replaces

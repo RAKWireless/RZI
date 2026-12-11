@@ -4,36 +4,12 @@
 #ifndef RZI_DFU_1200_CDC_H
 #define RZI_DFU_1200_CDC_H
 
-#include <stddef.h>
-#include "dfu_1200_frame.h"
+#include <stdbool.h>
+#include <stdint.h>
 
-struct dfu_cdc_frame {
-	uint64_t last_ms;
-	size_t matched;
-	bool rejected;
-};
-
-static inline bool dfu_cdc_receive(struct dfu_cdc_frame *frame, uint32_t baud, const uint8_t *data,
-				   size_t len, uint64_t now_ms)
+static inline bool dfu_cdc_enter(uint32_t previous, uint32_t current)
 {
-	if (data == NULL || baud != 1200 || now_ms - frame->last_ms >= 12) {
-		frame->matched = 0;
-		frame->rejected = false;
-	}
-	frame->last_ms = now_ms;
-	if (data == NULL || baud != 1200 || frame->rejected) {
-		return false;
-	}
-	for (size_t i = 0; i < len; ++i) {
-		if (data[i] != dfu_request[frame->matched]) {
-			frame->rejected = true;
-			return false;
-		}
-		if (++frame->matched == sizeof(dfu_request)) {
-			frame->rejected = true;
-			return true;
-		}
-	}
-	return false;
+	return previous != 1200U && current == 1200U;
 }
+
 #endif

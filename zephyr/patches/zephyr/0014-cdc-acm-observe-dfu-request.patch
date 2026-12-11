@@ -1,87 +1,33 @@
 diff --git a/subsys/usb/device_next/class/usbd_cdc_acm.c b/subsys/usb/device_next/class/usbd_cdc_acm.c
 --- a/subsys/usb/device_next/class/usbd_cdc_acm.c
 +++ b/subsys/usb/device_next/class/usbd_cdc_acm.c
-@@ -308,6 +308,18 @@
- 	}
+@@ -567,8 +567,12 @@
+ 
+ 	return NULL;
  }
  
 +#ifdef CONFIG_RZI_DFU_1200_CDC
-+/* Keep one OUT buffer available when a non-AT application never drains
-+ * the normal CDC FIFO. The pool is used only on the update port at 1200.
-+ */
-+UDC_BUF_POOL_DEFINE(rzi_dfu_rx_pool, 1, USBD_MAX_BULK_MPS,
-+		    sizeof(struct udc_buf_info), NULL);
-+
-+/* Observe endpoint data without replacing the owner's UART RX callback. */
-+extern void rzi_dfu_cdc_receive(const struct device *dev, uint32_t baud,
-+				const uint8_t *bytes, size_t count);
++extern void rzi_dfu_cdc_line_coding(const struct device *dev, uint32_t previous, uint32_t current);
 +#endif
 +
- static int usbd_cdc_acm_request(struct usbd_class_data *const c_data,
- 				struct net_buf *buf, int err)
+ static int usbd_cdc_acm_ctd(struct usbd_class_data *const c_data,
+ 			    const struct usb_setup_packet *const setup,
+ 			    const struct net_buf *const buf)
  {
-@@ -354,6 +366,15 @@
- 			goto ep_buf_already_handled;
+@@ -588,10 +592,16 @@
+ 			/* Data OUT can be received */
+ 			return 0;
  		}
  
 +#ifdef CONFIG_RZI_DFU_1200_CDC
-+		rzi_dfu_cdc_receive(dev, data->uart_cfg.baudrate, buf->data, buf->len);
-+		if (net_buf_pool_get(buf->pool_id) == &rzi_dfu_rx_pool &&
-+		    data->uart_cfg.baudrate == 1200) {
-+			net_buf_unref(buf);
-+			cdc_acm_work_submit(&data->rx_fifo_work);
-+			goto ep_buf_already_handled;
-+		}
++		uint32_t previous = data->uart_cfg.baudrate;
 +#endif
- 		k_fifo_put(data->rx_fifo.bufs, buf);
- 		if (data->cb) {
- 			cdc_acm_work_submit(&data->irq_cb_work);
-@@ -431,6 +452,9 @@
- 	const struct device *dev = usbd_class_get_private(c_data);
- 	struct cdc_acm_uart_data *data = dev->data;
- 
-+#ifdef CONFIG_RZI_DFU_1200_CDC
-+	rzi_dfu_cdc_receive(dev, 0, NULL, 0);
-+#endif
- 	data->echo_mitigated = false;
- 
- 	atomic_clear_bit(&data->state, CDC_ACM_CLASS_ENABLED);
-@@ -590,7 +614,15 @@
- 		}
- 
  		memcpy(&data->line_coding, buf->data, len);
-+#ifdef CONFIG_RZI_DFU_1200_CDC
-+		rzi_dfu_cdc_receive(dev, 0, NULL, 0);
-+#endif
  		cdc_acm_update_uart_cfg(data);
 +#ifdef CONFIG_RZI_DFU_1200_CDC
-+		if (data->uart_cfg.baudrate == 1200) {
-+			cdc_acm_work_submit(&data->rx_fifo_work);
-+		}
++		rzi_dfu_cdc_line_coding(dev, previous, data->uart_cfg.baudrate);
 +#endif
  		usbd_msg_pub_device(uds_ctx, USBD_MSG_CDC_ACM_LINE_CODING, dev);
  		return 0;
  
-@@ -600,6 +632,9 @@
- 		}
- 
- 		data->line_state = setup->wValue;
-+#ifdef CONFIG_RZI_DFU_1200_CDC
-+		rzi_dfu_cdc_receive(dev, 0, NULL, 0);
-+#endif
- 		cdc_acm_update_linestate(data);
- 		usbd_msg_pub_device(uds_ctx, USBD_MSG_CDC_ACM_CONTROL_LINE_STATE, dev);
- 		return 0;
-@@ -818,6 +853,12 @@
- 		struct net_buf *buf;
- 
- 		buf = net_buf_alloc(data->rx_fifo.pool, K_NO_WAIT);
-+#ifdef CONFIG_RZI_DFU_1200_CDC
-+		if (buf == NULL && data->uart_cfg.baudrate == 1200 &&
-+		    data->dev == DEVICE_DT_GET(DT_ALIAS(rzi_at_uart))) {
-+			buf = net_buf_alloc(&rzi_dfu_rx_pool, K_NO_WAIT);
-+		}
-+#endif
- 		if (buf == NULL) {
- 			break;
- 		}
+ 	case SET_CONTROL_LINE_STATE:

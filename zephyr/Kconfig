@@ -20,7 +20,8 @@ config RZI_DFU_1200
 	select RETENTION
 	select RETENTION_BOOT_MODE
 	help
-	  Match the seven ASCII bytes RZI-DFU on the board update port.
+	  On RAK4631, enter recovery when USB CDC changes to 1200 baud.
+	  On physical UARTs, match the seven ASCII bytes RZI-DFU at 1200.
 	  The physical UART monitor blocks deep sleep to measure bit timing.
 
 config RZI_DFU_1200_CDC

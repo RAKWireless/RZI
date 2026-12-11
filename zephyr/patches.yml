@@ -256,7 +256,7 @@ patches:
       acknowledge. wakeup_source exists only with CONFIG_PM.
 
   - path: zephyr/0014-cdc-acm-observe-dfu-request.patch
-    sha256sum: 4d4c86d8c9eb208392e27bcf8462f7eaa762b6b49743067bd697189021fe698f
+    sha256sum: 9699dd05398f441293e79e0b9dd24e874275d8de9fbd82fac344f1e45b87c018
     module: zephyr
     author: rzi
     email: patches@rzi.local
@@ -264,5 +264,5 @@ patches:
     upstreamable: false
     apply-command: git apply
     comments: |
-      Observe the DFU request on the application CDC port without claiming
-      the AT or console callback. Clear partial requests on USB control changes.
+      Notify RZI after SET_LINE_CODING so its native USB application port can
+      request MCUboot recovery when the host switches to 1200 baud.

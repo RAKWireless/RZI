@@ -117,12 +117,14 @@ On RAK3372-F, the STM32WLE5 on-chip SUBGHZ radio
 
 With MCUboot enabled, sysbuild enables the 1200-baud trigger on RAK3372,
 RAK3372-F and RAK4631. The application and MCUboot share a retained boot-mode
-record. The application writes it after matching `RZI-DFU` and requests a
+record. The application writes it when its board trigger fires and requests a
 warm reset. MCUboot consumes the request on the next boot. Set
 `SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=n` to build without serial recovery.
 
-RAK4631 uses native USB CDC line coding and received bytes. RAK3372 and
-RAK3372-F use LPUART1. The physical UART detector
+RAK4631 enters recovery when the host changes its native USB CDC port from
+another baud rate to 1200. This requires no payload or DTR change.
+RAK3372 and RAK3372-F use LPUART1 and require the seven ASCII bytes
+`RZI-DFU` at 1200 baud. The physical UART detector
 observes the RX pin without reconfiguring the application baud rate and
 holds a power-management lock for accurate edge timing. See the
 [AT sample instructions](../../samples/at/README.rst#mcuboot-serial-dfu)
