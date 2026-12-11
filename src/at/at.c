@@ -28,7 +28,7 @@ static atomic_t active;
 static atomic_t rx_overflow;
 static atomic_t locked;
 static atomic_t echo_enabled = ATOMIC_INIT(IS_ENABLED(CONFIG_RZI_AT_ECHO));
-static char password[9];
+static char password[9] = "00000000";
 
 bool rzi_at_is_locked(void)
 {

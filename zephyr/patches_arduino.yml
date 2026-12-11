@@ -96,6 +96,19 @@ patches:
       RFO_HP/RFO_LP PA configuration, and optional RF switch GPIOs directly
       like ST's stm32wlxx_hal_subghz.c.
 
+  - path: usp_zephyr/0006-zephyr-4.5-warning-fixes.patch
+    sha256sum: 4efddffabb89bec2f54c11ffeb7356baed8d5fff92ea4c75a10e597855276eba
+    module: usp_zephyr
+    author: rzi
+    email: patches@rzi.local
+    date: 2026-09-21
+    upstreamable: true
+    apply-command: git apply
+    comments: |
+      Update for Zephyr 4.5 APIs: include zephyr/sys/clock.h instead of
+      the deprecated sys_clock.h wrapper, and replace SPI_OP_MODE_MASTER with
+      SPI_OP_MODE_CONTROLLER in the USP radio board files.
+
   - path: usp_zephyr/0007-reuse-license-annotations.patch
     sha256sum: 62eb93d0a433a78e4a8c68bd399de5a4fdbcebc6bf9d6d48af7f59e43e8c26dd
     module: usp_zephyr
@@ -136,6 +149,18 @@ patches:
       The all-regions option retains every Sub-GHz region on STM32WL and
       SX126x boards without compiling the unsupported 2.4 GHz region.
 
+  - path: usp_zephyr/0014-usp-idle-until-init.patch
+    sha256sum: a002361f092fe2a230ca5b14e1a5718e7a683794a80c813b7bcea115da6cd657
+    module: usp_zephyr
+    author: rzi
+    email: patches@rzi.local
+    date: 2026-11-10
+    upstreamable: true
+    apply-command: git apply
+    comments: |
+      When CONFIG_RZI_USP_IDLE_UNTIL_INIT=y, let the USP thread sleep until
+      the modem is initialized instead of polling every 50 ms.
+
   - path: usp_zephyr/0016-optional-certification-and-test-mode.patch
     sha256sum: b166fc13c06b8c8e9f8b4eb5a1ffef11d34d8e08ac09a00ad915c62632056ab7
     module: usp_zephyr
@@ -162,6 +187,19 @@ patches:
       and erase the page reported by the flash device that holds the context
       partition. The internal STM32WL page is 2 KiB, which the MX25L400
       rejects because its sector is 4 KiB.
+
+  - path: usp_zephyr/0018-sx126x-sleep-at-init.patch
+    sha256sum: 25dc4efb0e63f906162fc2a3fafdad6bb33cdba612c10f0abbd0d46ac1e7da6d
+    module: usp_zephyr
+    author: rzi
+    email: patches@rzi.local
+    date: 2026-12-04
+    upstreamable: true
+    apply-command: git apply
+    comments: |
+      Put external SX126x radios into warm-start sleep in sx126x_init(),
+      as 0005 does for the STM32WL. Otherwise the radio stays in STDBY_RC
+      (~0.6 mA) from power-on until LBM first puts it to sleep.
 
   - path: zephyr/0010-stm32-spi-resume-config.patch
     sha256sum: 544b6c60762a6cdc384ca8cc8444da64299f28bf0302167f4ff8ce8ea51b63a2

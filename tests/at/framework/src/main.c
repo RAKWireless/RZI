@@ -9,6 +9,9 @@
 
 #include <rzi/at/at.h>
 #include "../../../../src/at/at_priv.h"
+#if defined(CONFIG_RZI_AT_NVM)
+#include <rzi/storage/storage.h>
+#endif
 #if defined(CONFIG_RZI_POWER)
 #include <rzi/power/power.h>
 #ifdef CONFIG_PM
@@ -236,6 +239,57 @@ ZTEST(rzi_at_framework, test_system_lock_and_sleep)
 	send_command_until("AT+BLEMAC=?\r", "AT_ERROR");
 }
 
+ZTEST(rzi_at_framework, test_api_lock_hides_password)
+{
+	bool leaked;
+
+	zassert_ok(rzi_at_set_password("hidden"));
+	rzi_at_set_locked(true);
+	zassert_true(rzi_at_is_locked());
+	send_command_until("AT+VER=?\r", "AT_ERROR");
+	send_command_until("AT+PWORD=?\r", "AT_ERROR");
+	k_mutex_lock(&output_lock, K_FOREVER);
+	leaked = strstr(output, "hidden") != NULL;
+	k_mutex_unlock(&output_lock);
+	zassert_false(leaked);
+	send_command_until("AT+PWORD=hidden\r", "\r\nOK\r\n");
+	zassert_false(rzi_at_is_locked());
+	send_command_until("AT+PWORD=?\r", "AT+PWORD=hidden");
+}
+
+/*
+ * ATZ and ATR themselves are not sent: if this regressed they would reboot or
+ * factory-reset the test. Their help forms take the same path through the parser.
+ */
+ZTEST(rzi_at_framework, test_lock_refuses_bare_commands)
+{
+	rzi_at_set_locked(true);
+	send_command_until("AT\r", "\r\nOK\r\n");
+	send_command_until("ATE\r", "AT_ERROR");
+	send_command_until("AT?\r", "AT_ERROR");
+	send_command_until("ATZ?\r", "AT_ERROR");
+	send_command_until("ATR?\r", "AT_ERROR");
+	zassert_true(rzi_at_is_locked());
+}
+
+#if defined(CONFIG_RZI_AT_NVM)
+/* The AT-owned keys belong to the system commands, not to the LoRaWAN package. */
+ZTEST(rzi_at_framework, test_factory_reset_deletes_system_keys)
+{
+	static const char *const keys[] = {"alias", "sn", "pword", "lpm"};
+	char value[17] = "x";
+
+	for (size_t i = 0; i < ARRAY_SIZE(keys); ++i) {
+		zassert_ok(rzi_storage_write("rzi", keys[i], value, sizeof(value)));
+	}
+	zassert_ok(rzi_at_registry_factory_reset());
+	for (size_t i = 0; i < ARRAY_SIZE(keys); ++i) {
+		zassert_equal(rzi_storage_read("rzi", keys[i], value, sizeof(value)),
+			      -RZI_ERR_NOT_FOUND, "%s survived the factory reset", keys[i]);
+	}
+}
+#endif
+
 #if defined(CONFIG_RZI_AT_COMMAND_LORA)
 ZTEST(rzi_at_framework, test_p2p_and_radio_test_commands)
 {
@@ -295,4 +349,11 @@ ZTEST(rzi_at_framework, test_deferred_processing_without_next_uart_byte)
 	zassert_ok(k_sem_take(&deferred_done, K_SECONDS(1)));
 }
 
-ZTEST_SUITE(rzi_at_framework, NULL, setup, NULL, NULL, NULL);
+/* Unlock after every test, so that one failing while locked does not fail the rest. */
+static void after(void *fixture)
+{
+	ARG_UNUSED(fixture);
+	rzi_at_set_locked(false);
+}
+
+ZTEST_SUITE(rzi_at_framework, NULL, setup, NULL, after, NULL);

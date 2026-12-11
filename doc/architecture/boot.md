@@ -49,7 +49,9 @@ LoRa Basics Modem context:
 | `storage` | `0xf8000` | 24 KB | Zephyr settings / NVS |
 | `lora_context` | `0xfe000` | 8 KB | LoRa Basics Modem context |
 
-The `rzi` snippet installs this map on `rak4631/nrf52840`. Changing
+The Arduino loader uses the same map on `rak4631/nrf52840`;
+ArduinoCore-zephyr's `rui-api` snippet carves `lora_context` out of the
+loader's storage partition. Changing
 mode only replaces the signed image in slot0. MCUBoot, the sketch,
 settings, and the modem context stay in place. Native applications
 ignore the `user` partition. An image or sketch built for the previous

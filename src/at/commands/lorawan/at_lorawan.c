@@ -14,10 +14,6 @@
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 
-#if defined(CONFIG_RZI_AT_NVM)
-#include <rzi/storage/storage.h>
-#endif
-
 #include <rzi/at/at.h>
 #include <rzi/lorawan/lorawan.h>
 
@@ -386,32 +382,9 @@ static int extension_init(void)
 	return rzi_lorawan_register_callbacks(&callbacks);
 }
 
-#if defined(CONFIG_RZI_AT_NVM)
-static int delete_stored_key(const char *namespace_name, const char *key)
-{
-	int rc = rzi_storage_delete(namespace_name, key);
-
-	return rc == 0 || rc == -RZI_ERR_NOT_FOUND ? 0 : rc;
-}
-#endif
-
 static int extension_factory_reset(void)
 {
-	int result = rzi_lorawan_clear_settings();
-
-#if defined(CONFIG_RZI_AT_NVM)
-	/* AT-owned system settings; radio settings belong to the service. */
-	static const char *const keys[] = {"alias", "sn", "pword", "lpm"};
-
-	for (size_t i = 0; i < ARRAY_SIZE(keys); ++i) {
-		int rc = delete_stored_key("rzi", keys[i]);
-
-		if (rc != 0 && result == 0) {
-			result = rc;
-		}
-	}
-#endif
-	return result;
+	return rzi_lorawan_clear_settings();
 }
 
 static const struct rzi_at_extension extension = {
