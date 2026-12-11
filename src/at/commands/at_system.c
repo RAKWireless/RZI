@@ -321,6 +321,9 @@ static int handle_pword(const struct rzi_at_request *request, void *user_data)
 
 	ARG_UNUSED(user_data);
 	if (request->operation == RZI_AT_OP_READ) {
+		if (rzi_at_is_locked()) {
+			return rzi_at_respond_status(RZI_AT_STATUS_ERROR);
+		}
 		return rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_PWORD, "%s"), rzi_at_password());
 	}
 	if (rzi_at_is_locked()) {

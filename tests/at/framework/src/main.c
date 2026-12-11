@@ -236,6 +236,24 @@ ZTEST(rzi_at_framework, test_system_lock_and_sleep)
 	send_command_until("AT+BLEMAC=?\r", "AT_ERROR");
 }
 
+ZTEST(rzi_at_framework, test_api_lock_hides_password)
+{
+	bool leaked;
+
+	zassert_ok(rzi_at_set_password("hidden"));
+	rzi_at_set_locked(true);
+	zassert_true(rzi_at_is_locked());
+	send_command_until("AT+VER=?\r", "AT_ERROR");
+	send_command_until("AT+PWORD=?\r", "AT_ERROR");
+	k_mutex_lock(&output_lock, K_FOREVER);
+	leaked = strstr(output, "hidden") != NULL;
+	k_mutex_unlock(&output_lock);
+	zassert_false(leaked);
+	send_command_until("AT+PWORD=hidden\r", "\r\nOK\r\n");
+	zassert_false(rzi_at_is_locked());
+	send_command_until("AT+PWORD=?\r", "AT+PWORD=hidden");
+}
+
 #if defined(CONFIG_RZI_AT_COMMAND_LORA)
 ZTEST(rzi_at_framework, test_p2p_and_radio_test_commands)
 {
