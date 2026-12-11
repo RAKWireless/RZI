@@ -47,12 +47,6 @@ int rzi_at_write_raw(const char *text);
 /** Write help for every registered command, then OK. */
 int rzi_at_registry_write_all_help(void);
 
-/** True when AT+LOCK is active. */
-bool rzi_at_is_locked(void);
-
-/** Lock or unlock the AT port. */
-void rzi_at_set_locked(bool locked);
-
 /** True when input echo is enabled. */
 bool rzi_at_echo_enabled(void);
 
@@ -61,9 +55,6 @@ void rzi_at_set_echo(bool enabled);
 
 /** Compare the serial-port password. */
 bool rzi_at_password_matches(const char *password);
-
-/** Store the serial-port password, max 8 characters. */
-int rzi_at_set_password(const char *password);
 
 /** Current serial-port password, never NULL. */
 const char *rzi_at_password(void);
