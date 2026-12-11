@@ -153,6 +153,28 @@ static int save_string(const char *key, const char *value, size_t max_len)
 #endif
 }
 
+#if defined(CONFIG_RZI_AT_NVM)
+static int extension_factory_reset(void)
+{
+	/* AT-owned system settings; radio settings belong to the service. */
+	static const char *const keys[] = {"alias", "sn", "pword", "lpm"};
+	int result = 0;
+
+	for (size_t i = 0; i < ARRAY_SIZE(keys); ++i) {
+		int rc = rzi_storage_delete("rzi", keys[i]);
+
+		if (rc != 0 && rc != -RZI_ERR_NOT_FOUND && result == 0) {
+			result = rc;
+		}
+	}
+	return result;
+}
+
+static const struct rzi_at_extension extension = {
+	.factory_reset = extension_factory_reset,
+};
+#endif
+
 static void fill_serial_from_hwinfo(void)
 {
 	uint8_t id[8] = {0};
@@ -644,6 +666,11 @@ int rzi_at_builtin_register(void)
 			}
 		}
 	}
+#if defined(CONFIG_RZI_AT_NVM)
+	if (rc == 0) {
+		rc = rzi_at_registry_add_extension(&extension);
+	}
+#endif
 #if defined(CONFIG_RZI_AT_COMMAND_LORAWAN) || defined(CONFIG_RZI_AT_COMMAND_LORA)
 	if (rc == 0) {
 		rc = rzi_at_network_mode_register();

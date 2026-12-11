@@ -9,6 +9,9 @@
 
 #include <rzi/at/at.h>
 #include "../../../../src/at/at_priv.h"
+#if defined(CONFIG_RZI_AT_NVM)
+#include <rzi/storage/storage.h>
+#endif
 #if defined(CONFIG_RZI_POWER)
 #include <rzi/power/power.h>
 #ifdef CONFIG_PM
@@ -268,6 +271,24 @@ ZTEST(rzi_at_framework, test_lock_refuses_bare_commands)
 	send_command_until("ATR?\r", "AT_ERROR");
 	zassert_true(rzi_at_is_locked());
 }
+
+#if defined(CONFIG_RZI_AT_NVM)
+/* The AT-owned keys belong to the system commands, not to the LoRaWAN package. */
+ZTEST(rzi_at_framework, test_factory_reset_deletes_system_keys)
+{
+	static const char *const keys[] = {"alias", "sn", "pword", "lpm"};
+	char value[17] = "x";
+
+	for (size_t i = 0; i < ARRAY_SIZE(keys); ++i) {
+		zassert_ok(rzi_storage_write("rzi", keys[i], value, sizeof(value)));
+	}
+	zassert_ok(rzi_at_registry_factory_reset());
+	for (size_t i = 0; i < ARRAY_SIZE(keys); ++i) {
+		zassert_equal(rzi_storage_read("rzi", keys[i], value, sizeof(value)),
+			      -RZI_ERR_NOT_FOUND, "%s survived the factory reset", keys[i]);
+	}
+}
+#endif
 
 #if defined(CONFIG_RZI_AT_COMMAND_LORA)
 ZTEST(rzi_at_framework, test_p2p_and_radio_test_commands)
