@@ -45,7 +45,6 @@ config RZI_AT_ECHO
 
 config RZI_AT_NVM
 	bool "Persist AT parameters in flash"
-	depends on RZI_AT_COMMAND_LORAWAN
 	select RZI_STORAGE
 	select NVS
 	select FLASH_MAP

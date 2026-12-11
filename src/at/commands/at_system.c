@@ -143,6 +143,24 @@ static int save_string(const char *key, const char *value, size_t max_len)
 #endif
 }
 
+#if defined(CONFIG_RZI_AT_NVM)
+static int extension_factory_reset(void)
+{
+	/* AT-owned system settings; radio settings belong to the service. */
+	static const char *const keys[] = {"alias", "sn", "pword", "lpm"};
+	int result = 0;
+
+	for (size_t i = 0; i < ARRAY_SIZE(keys); ++i) {
+		int rc = rzi_storage_delete("rzi", keys[i]);
+
+		if (rc != 0 && rc != -RZI_ERR_NOT_FOUND && result == 0) {
+			result = rc;
+		}
+	}
+	return result;
+}
+#endif
+
 static void fill_serial_from_hwinfo(void)
 {
 	uint8_t id[8] = {0};
@@ -635,4 +653,7 @@ static int load_system_settings(void)
 
 const struct rzi_at_extension rzi_at_system_extension = {
 	.init = load_system_settings,
+#if defined(CONFIG_RZI_AT_NVM)
+	.factory_reset = extension_factory_reset,
+#endif
 };
