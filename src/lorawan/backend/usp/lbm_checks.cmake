@@ -5,7 +5,7 @@ set(RZI_LBM_CORE_DIR ${ZEPHYR_USP_MODULE_DIR}/protocols/lbm_lib/smtc_modem_core)
 set(RZI_LBM_SE_DIR ${RZI_LBM_CORE_DIR}/smtc_modem_crypto/smtc_secure_element)
 zephyr_library_include_directories(${RZI_LBM_SE_DIR})
 
-# lorawan_backend_usp_lbm.h repeats these prototypes; keep them in sync with LBM.
+# Check the LBM signatures used by the backend against the selected modem version.
 function(rzi_check_lbm_prototype header regex)
   set(path ${RZI_LBM_CORE_DIR}/${header})
   if(NOT EXISTS ${path})
@@ -44,8 +44,8 @@ if(NOT found)
                       "Apply the RZI patches: west patch -sm rzi apply (see rzi/doc/west-patch.md).")
 endif()
 
-# Use the module's own include paths and region compile definitions.
-function(rzi_attach_region_bridge source)
+# Compile private LBM accesses with the modem's own headers and region definitions.
+function(rzi_attach_lbm_bridge source)
   get_property(libs GLOBAL PROPERTY ZEPHYR_LIBS)
   foreach(lib IN LISTS libs)
     get_target_property(dir ${lib} SOURCE_DIR)
@@ -54,7 +54,7 @@ function(rzi_attach_region_bridge source)
       return()
     endif()
   endforeach()
-  message(FATAL_ERROR "Could not locate the USP modem target for the region bridge")
+  message(FATAL_ERROR "Could not locate the USP modem target for the LBM bridge")
 endfunction()
 cmake_language(EVAL CODE
-  "cmake_language(DEFER DIRECTORY \"${CMAKE_SOURCE_DIR}\" CALL rzi_attach_region_bridge \"${CMAKE_CURRENT_LIST_DIR}/lorawan_backend_usp_region.c\")")
+  "cmake_language(DEFER DIRECTORY \"${CMAKE_SOURCE_DIR}\" CALL rzi_attach_lbm_bridge \"${CMAKE_CURRENT_LIST_DIR}/lorawan_backend_usp_lbm.c\")")

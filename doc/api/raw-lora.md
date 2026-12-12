@@ -22,7 +22,8 @@ With the USP backend, `tx_done` fires when the packet has left the radio,
 and each received packet produces one `rx_done`. Both are delivered from
 `rzi_lora_poll()` in the calling thread, so a client that waits for them
 must call `rzi_lora_poll()` periodically (the AT package does this from its
-process loop).
+process loop). The receive callback reports RSSI in dBm and SNR in whole dB.
+Use `snr_db` directly. The RAC backend supplies zero for FSK.
 
 `rzi_lora_test_rssi()` starts a measurement at the configured frequency;
 `rzi_lora_test_get_rssi()` returns `-RZI_ERR_BUSY` until the result is
@@ -53,6 +54,12 @@ and retry. A new receive request returns BUSY while another RX or its
 cancellation is pending; stop reception first before starting another window.
 Shared-radio ownership must be respected when putting the radio to sleep.
 
+USP buffers up to `CONFIG_RZI_LORA_USP_RX_QUEUE_SIZE` packets (default 2).
+A full queue drops the newest packet. `rzi_lora_get_rx_drops()` returns the
+cumulative count since boot, wrapping at 32 bits. Each delivery snapshots
+the callback and its `user_data` together. Keep the previous context alive
+until in-flight callbacks have returned.
+
 Keeping the CPU out of STOP does not dispatch USP callbacks by itself.
 The current poll-based completion contract still applies. AT runs extensions
 once at startup and wakes immediately when the USP backend queues a TX or RX
@@ -69,6 +76,8 @@ not require adding a dedicated raw-radio dispatcher thread.
 
 `rzi_lora_init()` selects LoRa or FSK operation and applies the stored
 configuration. Calling it while active returns `-RZI_ERR_ALREADY`.
+With USP, call `rzi_init()` at boot before `rzi_lora_init()`; raw LoRa
+does not initialize the shared engine itself. LoRaWAN startup is not required.
 
 `rzi_lora_stop()` ends receive, transmit, or certification-test activity while
 retaining configuration, callbacks, and backend resources needed for a fast

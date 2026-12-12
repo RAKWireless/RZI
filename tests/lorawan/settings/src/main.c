@@ -12,30 +12,11 @@ static unsigned int reads;
 static unsigned int writes;
 int __real_rzi_storage_read(const char *ns, const char *key, void *value, size_t size);
 int __real_rzi_storage_delete(const char *ns, const char *key);
-int __real_rzi_storage_write_record(const char *ns, const char *key, uint16_t version,
-				    const void *value, size_t size);
-int __real_rzi_storage_read_record(const char *ns, const char *key, uint16_t *version, void *value,
-				   size_t capacity, size_t *size);
 
 int __wrap_rzi_storage_read(const char *ns, const char *key, void *value, size_t size)
 {
 	reads++;
 	return __real_rzi_storage_read(ns, key, value, size);
-}
-
-int __wrap_rzi_storage_write_record(const char *ns, const char *key, uint16_t version,
-				    const void *value, size_t size)
-{
-	writes++;
-	return fail_write ? -RZI_ERR_IO
-			  : __real_rzi_storage_write_record(ns, key, version, value, size);
-}
-
-int __wrap_rzi_storage_read_record(const char *ns, const char *key, uint16_t *version, void *value,
-				   size_t capacity, size_t *size)
-{
-	reads++;
-	return __real_rzi_storage_read_record(ns, key, version, value, capacity, size);
 }
 
 int __wrap_rzi_storage_delete(const char *ns, const char *key)
@@ -107,8 +88,6 @@ static void test_channel_default_and_failed_clear(void)
 	uint16_t actual[RZI_LORAWAN_CHANNEL_MASK_WORDS];
 	bool set;
 
-	/* An explicit default must mask an older legacy restriction. */
-	zassert_ok(rzi_storage_write("rzi", "chmask", mask, sizeof(mask)));
 	zassert_ok(rzi_lorawan_credentials_set_channel_mask(mask));
 	fail_write = true;
 	zassert_equal(rzi_lorawan_credentials_set_channel_mask(NULL), -RZI_ERR_IO);
@@ -150,10 +129,7 @@ ZTEST(rzi_lorawan_settings, test_service_owned_settings)
 	uint32_t net_id;
 	uint8_t stored;
 	uint8_t marker;
-	uint8_t band = 5; /* Legacy AT US915 numbering. */
-	uint8_t legacy_confirmed = 1;
-	uint8_t legacy_retries = 3;
-	uint32_t legacy_net_id = 0x010203;
+	unsigned int write_count;
 
 	/* A second process using the same flash file must restore without AT. */
 	int rc = rzi_storage_read("test", "boot", &marker, sizeof(marker));
@@ -165,22 +141,19 @@ ZTEST(rzi_lorawan_settings, test_service_owned_settings)
 		zassert_equal(rc, -RZI_ERR_NOT_FOUND);
 	}
 	zassert_ok(rzi_lorawan_clear_settings());
-	zassert_ok(rzi_storage_write("rzi", "band", &band, sizeof(band)));
-	zassert_ok(rzi_storage_write("rzi", "cfm", &legacy_confirmed, sizeof(legacy_confirmed)));
-	zassert_ok(rzi_storage_write("rzi", "rety", &legacy_retries, sizeof(legacy_retries)));
-	zassert_ok(rzi_storage_write("rzi", "netid", &legacy_net_id, sizeof(legacy_net_id)));
+	/* Only the LoRaWAN namespace supplies values. First reads never write defaults. */
+	stored = 1;
+	zassert_ok(rzi_storage_write("rzi", "cfm", &stored, sizeof(stored)));
+	write_count = writes;
 	zassert_ok(rzi_lorawan_get_region(&region));
-	zassert_equal(region, RZI_LORAWAN_REGION_US_915);
+	zassert_equal(region, RZI_LORAWAN_REGION_EU_868);
 	zassert_ok(rzi_lorawan_get_confirmed(&confirmed));
-	zassert_true(confirmed);
+	zassert_false(confirmed);
 	zassert_ok(rzi_lorawan_get_retries(&retries));
-	zassert_equal(retries, 3);
-	zassert_ok(rzi_lorawan_get_net_id(&net_id));
-	zassert_equal(net_id, legacy_net_id);
-	zassert_ok(rzi_storage_read("lorawan", "region", &stored, sizeof(stored)));
-	zassert_equal(stored, RZI_LORAWAN_REGION_US_915);
+	zassert_equal(retries, 0);
+	zassert_equal(rzi_lorawan_get_net_id(&net_id), -RZI_ERR_NO_DATA);
+	zassert_equal(writes, write_count);
 
-	/* New API writes must take precedence over stale legacy AT values. */
 	zassert_ok(rzi_lorawan_set_region(RZI_LORAWAN_REGION_AU_915));
 	zassert_ok(rzi_lorawan_set_confirmed(false));
 	zassert_ok(rzi_lorawan_set_retries(5));
@@ -210,8 +183,8 @@ ZTEST(rzi_lorawan_settings, test_service_owned_settings)
 
 	{
 		unsigned int read_count = reads;
-		unsigned int write_count = writes;
 
+		write_count = writes;
 		zassert_ok(rzi_lorawan_get_region(&region));
 		zassert_ok(rzi_lorawan_get_confirmed(&confirmed));
 		zassert_ok(rzi_lorawan_get_retries(&retries));
@@ -224,17 +197,10 @@ ZTEST(rzi_lorawan_settings, test_service_owned_settings)
 	test_credential_write_failure();
 	test_channel_default_and_failed_clear();
 	{
-		uint8_t policy[] = {1, 9, 3};
 		enum rzi_lorawan_activation mode;
 		bool enabled = false;
 		uint8_t invalid = 2;
-		uint8_t legacy_auto_join = 1;
 
-		/* Retired join policy records do not block loading credentials. */
-		zassert_ok(rzi_storage_write_record("lorawan", "join_policy", 2, policy,
-						    sizeof(policy)));
-		zassert_ok(rzi_storage_write("rzi", "autojoin", &legacy_auto_join,
-					     sizeof(legacy_auto_join)));
 		zassert_ok(rzi_lorawan_get_activation(&mode));
 		zassert_equal(mode, RZI_LORAWAN_ACTIVATION_OTAA);
 		zassert_ok(rzi_storage_write("lorawan", "cfm", &invalid, 1));
@@ -242,16 +208,11 @@ ZTEST(rzi_lorawan_settings, test_service_owned_settings)
 		zassert_ok(rzi_lorawan_clear_settings());
 		zassert_ok(rzi_lorawan_get_confirmed(&enabled));
 		zassert_false(enabled);
-		zassert_equal(rzi_storage_read("lorawan", "join_policy", &stored, sizeof(stored)),
-			      -RZI_ERR_NOT_FOUND);
-		zassert_equal(rzi_storage_read("rzi", "autojoin", &stored, sizeof(stored)),
-			      -RZI_ERR_NOT_FOUND);
 	}
 
-	/* Clearing must remove BOTH namespaces, preventing stale-value resurrection. */
-	zassert_ok(rzi_lorawan_clear_settings());
-	zassert_equal(rzi_storage_read("rzi", "band", &stored, sizeof(stored)), -RZI_ERR_NOT_FOUND);
-	zassert_equal(rzi_storage_read("rzi", "cfm", &stored, sizeof(stored)), -RZI_ERR_NOT_FOUND);
+	zassert_ok(rzi_storage_read("rzi", "cfm", &stored, sizeof(stored)));
+	zassert_equal(stored, 1);
+	zassert_ok(rzi_storage_delete("rzi", "cfm"));
 	zassert_equal(rzi_storage_read("lorawan", "cfm", &stored, sizeof(stored)),
 		      -RZI_ERR_NOT_FOUND);
 

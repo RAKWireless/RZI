@@ -4,16 +4,21 @@
  * @file
  * @brief LoRa Basics Modem internals that the public modem API does not cover.
  *
- * The LBM headers declaring these pull in lr1mac and radio-planner internals,
- * so the prototypes are repeated here. lbm_checks.cmake checks each one
- * against the LBM sources, so a signature change fails the build.
+ * The modem target compiles accesses to private types in lorawan_backend_usp_lbm.c.
+ * lbm_checks.cmake verifies the LBM prototypes repeated below.
  */
 #ifndef RZI_LORAWAN_BACKEND_USP_LBM_H
 #define RZI_LORAWAN_BACKEND_USP_LBM_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include <smtc_secure_element.h>
+
+/* These operations require the modem's private headers and the USP lock. */
+void rzi_usp_lbm_select_otaa(uint8_t stack_id);
+bool rzi_usp_lbm_duty_cycle_enabled(void);
+uint16_t rzi_usp_region_rate_mask(uint8_t stack_id);
 
 /* smtc_modem_core/lorawan_api/lorawan_api.h */
 uint32_t lorawan_api_devaddr_get(uint8_t stack_id);
@@ -22,13 +27,6 @@ uint32_t lorawan_api_next_join_time_second_get(uint8_t stack_id);
 void lorawan_api_set_no_rx_packet_threshold(uint16_t no_rx_packet_reset_threshold,
 					    uint8_t stack_id);
 uint16_t lorawan_api_get_no_rx_packet_threshold(uint8_t stack_id);
-/* 0 is OTAA and 1 is ABP. int avoids redefining lr1mac_activation_mode_t. */
-void lorawan_api_set_activation_mode(int activation_mode, uint8_t stack_id);
-
-/* lr1mac/src/services/smtc_duty_cycle.h
- * 0 partial, 1 enabled, 2 fully disabled. int avoids redefining the LBM enum.
- */
-int smtc_duty_cycle_enable_get(void);
 
 #ifdef CONFIG_LORA_BASICS_MODEM_FUOTA_V2
 /* lorawan_packages/fragmented_data_block_transport/lorawan_fragmentation_package.h */

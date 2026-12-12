@@ -37,7 +37,8 @@ extern "C" {
  * @return Zero when initialized, otherwise a negative RZI_ERR_* from device
  *         validation, the UART driver, or the AT service.
  *
- * @pre UART interrupt support is enabled.
+ * @pre UART interrupt support is enabled. If USP radio commands are built
+ *      in, call rzi_init() successfully before starting the adapter.
  * @note Thread context only.
  */
 __must_check int rzi_at_uart_init(const struct device *uart);

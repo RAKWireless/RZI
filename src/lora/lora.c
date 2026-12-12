@@ -52,13 +52,19 @@ static void apply_cipher(uint8_t *data, size_t size, const struct rzi_lora_confi
 
 void rzi_lora_publish_tx_done(int error)
 {
-	if (callbacks.tx_done != NULL) {
-		callbacks.tx_done(error, callbacks.user_data);
+	struct rzi_lora_callbacks snapshot;
+
+	k_mutex_lock(&lock, K_FOREVER);
+	snapshot = callbacks;
+	k_mutex_unlock(&lock);
+	if (snapshot.tx_done != NULL) {
+		snapshot.tx_done(error, snapshot.user_data);
 	}
 }
 
-void rzi_lora_publish_rx(const uint8_t *data, size_t size, int16_t rssi_dbm, int8_t snr_quarter_db)
+void rzi_lora_publish_rx(const uint8_t *data, size_t size, int16_t rssi_dbm, int8_t snr_db)
 {
+	struct rzi_lora_callbacks snapshot;
 	uint8_t payload[RZI_LORA_MAX_PAYLOAD];
 	size_t copy = size > sizeof(payload) ? sizeof(payload) : size;
 
@@ -66,9 +72,12 @@ void rzi_lora_publish_rx(const uint8_t *data, size_t size, int16_t rssi_dbm, int
 		return;
 	}
 	memcpy(payload, data, copy);
+	k_mutex_lock(&lock, K_FOREVER);
+	snapshot = callbacks;
 	apply_cipher(payload, copy, &config);
-	if (callbacks.rx_done != NULL) {
-		callbacks.rx_done(payload, copy, rssi_dbm, snr_quarter_db, callbacks.user_data);
+	k_mutex_unlock(&lock);
+	if (snapshot.rx_done != NULL) {
+		snapshot.rx_done(payload, copy, rssi_dbm, snr_db, snapshot.user_data);
 	}
 }
 
@@ -296,6 +305,11 @@ void rzi_lora_notify_poll(void)
 	if (wakeup != NULL) {
 		wakeup();
 	}
+}
+
+uint32_t rzi_lora_get_rx_drops(void)
+{
+	return rzi_lora_backend.rx_drops != NULL ? rzi_lora_backend.rx_drops() : 0U;
 }
 
 void rzi_lora_poll(void)

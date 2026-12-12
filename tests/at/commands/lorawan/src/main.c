@@ -96,7 +96,8 @@ static int fake_init(enum rzi_lorawan_region region, bool join_backoff_bypass,
 static void complete_join(void)
 {
 	const struct rzi_lorawan_backend_event event = {
-		.type = RZI_LORAWAN_BACKEND_JOINED,
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_JOINED,
 	};
 
 	atomic_set(&fake_joined, 1);
@@ -106,7 +107,8 @@ static void complete_join(void)
 static int fake_join(const struct rzi_lorawan_join_config *config)
 {
 	const struct rzi_lorawan_backend_event attempt_failed = {
-		.type = RZI_LORAWAN_BACKEND_JOINFAIL,
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_JOINFAIL,
 	};
 	atomic_val_t failures = atomic_set(&fake_join_attempt_failures, 0);
 
@@ -127,12 +129,16 @@ static int fake_leave(void)
 	return 0;
 }
 
+static enum rzi_lorawan_event_txdone_status tx_status = RZI_LORAWAN_EVENT_TXDONE_CONFIRMED;
+
 static int fake_send(uint8_t port, const uint8_t *data, size_t size,
 		     enum rzi_lorawan_message_type type)
 {
 	const struct rzi_lorawan_backend_event event = {
-		.type = RZI_LORAWAN_BACKEND_TXDONE,
-		.tx_status = RZI_LORAWAN_EVENT_TXDONE_CONFIRMED,
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_TXDONE,
+		.payload.notification.event.txdone.message_type = type,
+		.payload.notification.event.txdone.status = tx_status,
 	};
 
 	received_port = port;
@@ -162,6 +168,21 @@ static int fake_is_joined(bool *joined)
 	return 0;
 }
 
+static int fake_get_downlink(struct rzi_lorawan_downlink *frame, uint8_t *data, uint8_t *remaining)
+{
+	data[0] = 0xab;
+	data[1] = 0xcd;
+	*frame = (struct rzi_lorawan_downlink){
+		.port = 3,
+		.size = 2,
+		.rssi_dbm = -70,
+		.snr_db = 8,
+		.data = data,
+	};
+	*remaining = 0;
+	return 0;
+}
+
 static int fake_is_busy(bool *busy)
 {
 	*busy = false;
@@ -178,6 +199,7 @@ const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 	.base.join = fake_join,
 	.base.leave = fake_leave,
 	.base.send = fake_send,
+	.base.get_downlink = fake_get_downlink,
 	.base.set_class = fake_set_class,
 	.base.is_joined = fake_is_joined,
 	.base.is_busy = fake_is_busy,
@@ -223,16 +245,16 @@ static void check_join_during_service_setup(void)
 	send_command_until("AT+JOIN\r", "\r\nAT_ERROR\r\n");
 }
 
+RZI_LORAWAN_SERVICE_DEFINE(join_setup_service) = {
+	.on_initialized = check_join_during_service_setup,
+};
+
 static void *setup(void)
 {
-	static const struct rzi_lorawan_service service = {
-		.on_initialized = check_join_during_service_setup,
-	};
 	static const struct rzi_at_io io = {
 		.write = io_write,
 	};
 
-	zassert_ok(rzi_lorawan_register_service(&service));
 	zassert_ok(rzi_at_init(&io));
 	return NULL;
 }
@@ -319,7 +341,6 @@ ZTEST(rzi_at_lorawan_command, test_rui3_compatible_otaa_workflow)
 		0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
 		0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
 	};
-	enum rzi_lorawan_state state;
 	const char *failed;
 
 	send_command_until("AT+NWM=?\r", "AT+NWM=1");
@@ -364,7 +385,8 @@ ZTEST(rzi_at_lorawan_command, test_rui3_compatible_otaa_workflow)
 
 	/* Keep the dispatcher busy while the modem completes activation. */
 	const struct rzi_lorawan_backend_event failed_attempt = {
-		.type = RZI_LORAWAN_BACKEND_JOINFAIL,
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_JOINFAIL,
 	};
 
 	atomic_set(&block_failure_output, 1);
@@ -397,6 +419,11 @@ ZTEST(rzi_at_lorawan_command, test_rui3_compatible_otaa_workflow)
 	send_command_until("AT+NJS=?\r", "AT+NJS=1");
 	send_command_until("AT+CFM=1\r", "\r\nOK\r\n");
 	send_command_until("AT+SEND=12:1234\r", "+EVT:SEND_CONFIRMED_OK");
+	send_command_until("AT+CFS=?\r", "AT+CFS=1");
+	tx_status = RZI_LORAWAN_EVENT_TXDONE_SENT;
+	send_command_until("AT+SEND=12:1234\r", "+EVT:SEND_CONFIRMED_FAILED");
+	send_command_until("AT+CFS=?\r", "AT+CFS=0");
+	tx_status = RZI_LORAWAN_EVENT_TXDONE_CONFIRMED;
 	send_command_until("AT+JOIN=0:1:255:7\r", "\r\nOK\r\n");
 	send_command_until("AT+SEND=12:1234\r", "AT_NO_NETWORK_JOINED");
 	atomic_set(&fake_join_attempt_failures, 2);
@@ -416,12 +443,8 @@ ZTEST(rzi_at_lorawan_command, test_rui3_compatible_otaa_workflow)
 
 	{
 		const struct rzi_lorawan_backend_event downlink = {
-			.type = RZI_LORAWAN_BACKEND_DOWNDATA,
-			.downlink.port = 3,
-			.downlink.size = 2,
-			.downlink.rssi_dbm = -70,
-			.downlink.snr_quarter_db = 32,
-			.downlink.data = {0xab, 0xcd},
+			.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+			.payload.notification.event.type = RZI_LORAWAN_EVENT_DOWNDATA,
 		};
 
 		reset_output();
@@ -431,24 +454,9 @@ ZTEST(rzi_at_lorawan_command, test_rui3_compatible_otaa_workflow)
 		zassert_not_null(strstr(output, "+EVT:RX_1:-70:8:UNICAST:3:ABCD"));
 		k_mutex_unlock(&output_lock);
 	}
+	send_command_until("AT+SNR=?\r", "AT+SNR=8");
 	send_command_until("AT+RECV=?\r", "AT+RECV=3:ABCD");
 	send_command_until("AT+RECV=?\r", "AT+RECV=");
-
-	/* A failed reset reports NOT_READY with the backend still active. */
-	const struct rzi_lorawan_backend_event reset_error = {
-		.type = RZI_LORAWAN_BACKEND_RESET,
-		.error = -RZI_ERR_IO,
-	};
-	int64_t reset_deadline = k_uptime_get() + 1000;
-
-	fake_sink(&reset_error);
-	do {
-		zassert_true(k_uptime_get() < reset_deadline);
-		k_sleep(K_MSEC(1));
-		zassert_ok(rzi_lorawan_get_state(&state));
-	} while (state != RZI_LORAWAN_STATE_NOT_READY);
-	zassert_equal(rzi_at_lorawan_join_start(), -RZI_ERR_NOT_READY);
-	zassert_equal(rzi_at_lorawan_set_region(RZI_LORAWAN_REGION_EU_868), -RZI_ERR_BUSY);
 
 	/* A backend rejection of the deferred class is not a join failure. */
 	zassert_ok(rzi_lorawan_stop());
@@ -479,6 +487,15 @@ ZTEST(rzi_at_lorawan_command, test_rui3_compatible_otaa_workflow)
 	k_sem_give(&class_release);
 	wait_for_output("\r\nOK\r\n");
 	send_command_until("AT+NJS=?\r", "AT+NJS=0");
+
+	/* Stop a pending activation, repeat while idle, then join again. */
+	atomic_set(&defer_join_completion, 1);
+	send_command_until("AT+JOIN\r", "\r\nOK\r\n");
+	send_command_until("AT+JOIN=0\r", "\r\nOK\r\n");
+	send_command_until("AT+JOIN=0\r", "\r\nOK\r\n");
+	send_command_until("AT+JOIN\r", "+EVT:JOINED");
+	send_command_until("AT+NJS=?\r", "AT+NJS=1");
+	send_command_until("AT+JOIN=0\r", "\r\nOK\r\n");
 }
 
 ZTEST_SUITE(rzi_at_lorawan_command, NULL, setup, NULL, NULL, NULL);

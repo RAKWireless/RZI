@@ -1,26 +1,63 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+#include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
+#include <zephyr/ztest.h>
 #include <smtc_modem_api.h>
+#include <smtc_modem_hal.h>
+#include <smtc_rac_api.h>
 
 #include "backend/usp/lorawan_backend_usp_priv.h"
 #include "backend/usp/lorawan_backend_usp_lbm.h"
+#include "usp_platform.h"
 
-uint16_t rzi_usp_region_rate_mask(void)
+uint32_t smtc_modem_hal_get_time_in_ms(void)
 {
+	return k_uptime_get_32();
+}
+
+uint8_t smtc_rac_open_radio(smtc_rac_priority_t priority)
+{
+	zassert_true(rzi_usp_is_ready(), "P2P allocated a radio before rzi_init()");
+	return priority;
+}
+
+smtc_rac_context_t *smtc_rac_get_context(uint8_t id)
+{
+	static smtc_rac_context_t tx, rx;
+
+	return id == RAC_LOW_PRIORITY ? &tx : &rx;
+}
+
+smtc_rac_return_code_t smtc_rac_submit_radio_transaction(uint8_t id)
+{
+	ARG_UNUSED(id);
+	return SMTC_RAC_SUCCESS;
+}
+
+smtc_rac_return_code_t smtc_rac_abort_radio_submit(uint8_t id)
+{
+	smtc_rac_get_context(id)->scheduler_config.callback_post_radio_transaction(
+		RP_STATUS_TASK_ABORTED);
+	return SMTC_RAC_SUCCESS;
+}
+
+smtc_rac_return_code_t smtc_rac_close_radio(uint8_t id)
+{
+	ARG_UNUSED(id);
+	return SMTC_RAC_SUCCESS;
+}
+
+uint16_t rzi_usp_region_rate_mask(uint8_t stack_id)
+{
+	ARG_UNUSED(stack_id);
 	/* The simulated modem supports DR0 through DR5. */
 	return BIT_MASK(6);
 }
 
 const struct rzi_lorawan_network_ops usp_network_ops;
 const struct rzi_lorawan_session_ops usp_session_ops;
-
-int usp_is_busy(bool *busy)
-{
-	*busy = false;
-	return 0;
-}
 
 smtc_modem_return_code_t smtc_modem_set_deveui(uint8_t stack, const uint8_t eui[8])
 {
@@ -59,13 +96,6 @@ smtc_modem_return_code_t smtc_modem_set_channel_mask(uint8_t stack, const uint8_
 	return SMTC_MODEM_RC_OK;
 }
 
-smtc_modem_return_code_t smtc_modem_set_join_duty_cycle_backoff_bypass(uint8_t stack, bool enable)
-{
-	ARG_UNUSED(stack);
-	ARG_UNUSED(enable);
-	return SMTC_MODEM_RC_OK;
-}
-
 smtc_modem_return_code_t smtc_modem_debug_connect_with_abp(uint8_t stack, uint32_t addr,
 							   uint8_t nwk[16], uint8_t app[16])
 {
@@ -76,9 +106,8 @@ smtc_modem_return_code_t smtc_modem_debug_connect_with_abp(uint8_t stack, uint32
 	return SMTC_MODEM_RC_OK;
 }
 
-void lorawan_api_set_activation_mode(int mode, uint8_t stack)
+void rzi_usp_lbm_select_otaa(uint8_t stack)
 {
-	ARG_UNUSED(mode);
 	ARG_UNUSED(stack);
 }
 

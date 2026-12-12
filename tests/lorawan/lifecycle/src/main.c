@@ -7,6 +7,8 @@
 
 #include <rzi/lorawan/lorawan.h>
 
+#include "lorawan_service.h"
+
 extern int fake_stop_calls;
 extern int fake_stop_error;
 extern int fake_deinit_calls;
@@ -64,6 +66,9 @@ ZTEST(rzi_lorawan_lifecycle, test_stop_restart_and_deinit_contract)
 		.on_event = on_event,
 		.user_data = &stats,
 	};
+
+	fake_stop_calls = 0;
+	fake_deinit_calls = 0;
 	zassert_ok(rzi_lorawan_set_join_backoff_bypass(true));
 	zassert_ok(rzi_lorawan_register_callbacks(&callbacks));
 	atomic_set(&stats.try_stop, 1);
@@ -112,6 +117,56 @@ ZTEST(rzi_lorawan_lifecycle, test_stop_restart_and_deinit_contract)
 	fake_start_error_event = false;
 	zassert_ok(rzi_lorawan_init(RZI_LORAWAN_REGION_US_915));
 	wait_for_state(RZI_LORAWAN_STATE_NOT_JOINED);
+	zassert_ok(rzi_lorawan_deinit());
+}
+
+static K_SEM_DEFINE(join_callback_entered, 0, 1);
+static K_SEM_DEFINE(service_stopped, 0, 1);
+static atomic_t txdone_count;
+
+static void signal_stopped(void)
+{
+	k_sem_give(&service_stopped);
+}
+
+RZI_LORAWAN_SERVICE_DEFINE(drain_test_service) = {
+	.on_stopped = signal_stopped,
+};
+
+static void on_drain_event(const struct rzi_lorawan_event *event, void *user_data)
+{
+	enum rzi_lorawan_region region;
+
+	ARG_UNUSED(user_data);
+	if (event->type == RZI_LORAWAN_EVENT_JOINED) {
+		k_sem_give(&join_callback_entered);
+		/* Stop must reach the service hook while this callback is still running. */
+		zassert_ok(k_sem_take(&service_stopped, K_SECONDS(1)));
+		zassert_ok(rzi_lorawan_get_region(&region));
+		zassert_equal(region, RZI_LORAWAN_REGION_US_915);
+	} else if (event->type == RZI_LORAWAN_EVENT_TXDONE) {
+		atomic_inc(&txdone_count);
+	}
+}
+
+ZTEST(rzi_lorawan_lifecycle, test_stop_drains_queued_tx_while_join_callback_runs)
+{
+	const struct rzi_lorawan_callbacks callbacks = {.on_event = on_drain_event};
+
+	k_sem_reset(&service_stopped);
+	atomic_clear(&txdone_count);
+	zassert_ok(rzi_lorawan_set_join_backoff_bypass(true));
+	zassert_ok(rzi_lorawan_register_callbacks(&callbacks));
+	zassert_ok(rzi_lorawan_init(RZI_LORAWAN_REGION_US_915));
+	zassert_ok(rzi_lorawan_join());
+	zassert_ok(k_sem_take(&join_callback_entered, K_SECONDS(1)));
+	/* Subscriber updates must remain possible during delivery of a snapshot. */
+	zassert_ok(rzi_lorawan_unregister_callbacks(&callbacks));
+	zassert_ok(rzi_lorawan_register_callbacks(&callbacks));
+	zassert_ok(rzi_lorawan_send_empty(false, 0, RZI_LORAWAN_MSG_UNCONFIRMED));
+	zassert_equal(atomic_get(&txdone_count), 0);
+	zassert_ok(rzi_lorawan_stop());
+	zassert_equal(atomic_get(&txdone_count), 1);
 	zassert_ok(rzi_lorawan_deinit());
 }
 

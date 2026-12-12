@@ -145,7 +145,6 @@ static int handle_join(const struct rzi_at_request *request, void *user_data)
 
 static int handle_send(const struct rzi_at_request *request, void *user_data)
 {
-	struct rzi_at_lorawan_context *context = &rzi_at_lorawan_context;
 	uint8_t payload[RZI_LORAWAN_MAX_PAYLOAD];
 	const char *colon = strchr(request->argument, ':');
 	char *port_end;
@@ -181,7 +180,6 @@ static int handle_send(const struct rzi_at_request *request, void *user_data)
 	if (rc != 0) {
 		return rc;
 	}
-	atomic_set(&context->tx_confirmed, confirmed);
 	rc = rzi_lorawan_send((uint8_t)port, payload, hex_len / 2U,
 			      confirmed ? RZI_LORAWAN_MSG_CONFIRMED : RZI_LORAWAN_MSG_UNCONFIRMED);
 	return respond_to_result(rc);
@@ -237,7 +235,6 @@ static int handle_rety(const struct rzi_at_request *request, void *user_data)
 
 static int handle_lpsend(const struct rzi_at_request *request, void *user_data)
 {
-	struct rzi_at_lorawan_context *context = &rzi_at_lorawan_context;
 	uint8_t payload[RZI_LORAWAN_MAX_PAYLOAD];
 	char *end;
 	const char *cursor = request->argument;
@@ -268,7 +265,6 @@ static int handle_lpsend(const struct rzi_at_request *request, void *user_data)
 	if (rc != 0) {
 		return rc;
 	}
-	atomic_set(&context->tx_confirmed, ack != 0);
 	rc = rzi_lorawan_send((uint8_t)port, payload, hex_len / 2U,
 			      ack != 0 ? RZI_LORAWAN_MSG_CONFIRMED : RZI_LORAWAN_MSG_UNCONFIRMED);
 	return respond_to_result(rc);

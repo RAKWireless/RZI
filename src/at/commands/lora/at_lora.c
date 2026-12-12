@@ -164,14 +164,14 @@ static void on_tx_done(int error, void *user_data)
 	}
 }
 
-static void on_rx_done(const uint8_t *data, size_t size, int16_t rssi_dbm, int8_t snr_quarter_db,
+static void on_rx_done(const uint8_t *data, size_t size, int16_t rssi_dbm, int8_t snr_db,
 		       void *user_data)
 {
 	char hex[RZI_LORA_MAX_PAYLOAD * 2U + 1U];
 
 	ARG_UNUSED(user_data);
 	rzi_at_lora_bin_to_hex(data, size, hex);
-	ignore_result(rzi_at_publish_event("RXP2P:%d:%d:%s", rssi_dbm, snr_quarter_db / 4, hex));
+	ignore_result(rzi_at_publish_event("RXP2P:%d:%d:%s", rssi_dbm, snr_db, hex));
 }
 
 static const struct rzi_lora_callbacks callbacks = {

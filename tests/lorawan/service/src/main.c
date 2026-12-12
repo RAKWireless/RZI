@@ -33,6 +33,9 @@ extern int fake_joined_query_error;
 extern int fake_period_error;
 extern bool fake_reset_on_period;
 extern int fake_stop_error;
+extern uint8_t fake_frames_read;
+extern uint8_t fake_frames_available;
+extern int fake_downlink_error;
 extern unsigned int fake_period_calls;
 extern unsigned int fake_setting_order[RZI_LORAWAN_PREJOIN_SETTING_COUNT];
 extern unsigned int fake_setting_calls[RZI_LORAWAN_PREJOIN_SETTING_COUNT];
@@ -59,7 +62,6 @@ static atomic_t hold_callback;
 
 struct callback_stats {
 	atomic_t modem_resets;
-	atomic_t join_on_reset;
 	atomic_t inspect_prejoin;
 	struct rzi_lorawan_prejoin_result first_result;
 	int first_query;
@@ -68,12 +70,13 @@ struct callback_stats {
 	atomic_t last_test_mode_status;
 	atomic_t joined;
 	atomic_t join_attempt_failed;
-	atomic_t cancel_on_join_failure;
+	atomic_t leave_on_join_failure;
 	atomic_t rejoin_after_blocker;
 	atomic_t uplink;
 	atomic_t downlink;
 	atomic_t errors;
 	atomic_t payload_valid;
+	atomic_t check_frame_order;
 	atomic_t link_checks;
 	atomic_t link_check_unanswered;
 	atomic_t ping_slot_results;
@@ -81,6 +84,9 @@ struct callback_stats {
 	atomic_t times;
 	atomic_t class_b;
 	atomic_t duty_cycle;
+	atomic_t duty_events;
+	atomic_t duty_missed;
+	atomic_t class_b_missed;
 	atomic_t no_downlink;
 	atomic_t last_error;
 	atomic_t last_join_error;
@@ -96,15 +102,12 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 
 	switch (event->type) {
 	case RZI_LORAWAN_EVENT_TEST_MODE:
-		atomic_set(&stats->last_test_mode_status, event->test_mode_status);
+		atomic_set(&stats->last_test_mode_status, event->test_mode_status.status);
 		atomic_inc(&stats->test_mode_statuses);
 		k_sem_give(&callback_sem);
 		break;
 	case RZI_LORAWAN_EVENT_RESET:
-		if (atomic_cas(&stats->join_on_reset, 1, 0)) {
-			zassert_ok(rzi_lorawan_join());
-		}
-		atomic_set(&stats->modem_resets, event->modem_reset_count);
+		atomic_set(&stats->modem_resets, event->reset.count);
 		k_sem_give(&callback_sem);
 		break;
 	case RZI_LORAWAN_EVENT_JOINED:
@@ -121,25 +124,34 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 		break;
 	case RZI_LORAWAN_EVENT_JOINFAIL:
 		atomic_set(&stats->last_join_error, event->error);
-		if (atomic_cas(&stats->cancel_on_join_failure, 1, 0)) {
-			zassert_ok(rzi_lorawan_cancel_join());
+		if (atomic_cas(&stats->leave_on_join_failure, 1, 0)) {
+			zassert_ok(rzi_lorawan_leave());
 		}
 		atomic_inc(&stats->join_attempt_failed);
 		k_sem_give(&callback_sem);
 		break;
 	case RZI_LORAWAN_EVENT_TXDONE:
-		atomic_set(&stats->last_tx_error, event->tx.error);
-		atomic_set(&stats->last_tx_status, event->tx.status);
+		atomic_set(&stats->last_tx_error, event->txdone.error);
+		atomic_set(&stats->last_tx_status, event->txdone.status);
 		atomic_inc(&stats->uplink);
 		k_sem_give(&callback_sem);
 		break;
 	case RZI_LORAWAN_EVENT_DOWNDATA:
 		zassert_equal(event->downlink.rssi_dbm, -42);
-		zassert_equal(event->downlink.snr_quarter_db, 12);
+		zassert_equal(event->downlink.snr_db, 3);
 		zassert_equal(event->downlink.flags, RZI_LORAWAN_DOWNLINK_FPENDING);
 		zassert_equal(event->downlink.window, RZI_LORAWAN_RX_WINDOW_RX1);
 		zassert_equal(event->downlink.data_rate, RZI_LORAWAN_DR_10);
 		zassert_equal(event->downlink.frequency_hz, 923300000U);
+		zassert_equal(event->missed_events, 0);
+		if (atomic_get(&stats->check_frame_order)) {
+			unsigned int index = atomic_get(&stats->downlink);
+
+			zassert_equal(event->downlink.port, 3 + index);
+			zassert_equal(event->downlink.size, 2);
+			zassert_equal(event->downlink.data[0], 0xab);
+			zassert_equal(event->downlink.data[1], (uint8_t)(0xcd + index));
+		}
 		if (event->downlink.port == 3 && event->downlink.size == 2 &&
 		    event->downlink.data[0] == 0xab && event->downlink.data[1] == 0xcd) {
 			atomic_set(&stats->payload_valid, 1);
@@ -184,16 +196,19 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 		k_sem_give(&callback_sem);
 		break;
 	case RZI_LORAWAN_EVENT_CLASS_B_STATUS:
-		atomic_set(&stats->last_class_b_state, event->class_b);
+		atomic_set(&stats->class_b_missed, event->missed_events);
+		atomic_set(&stats->last_class_b_state, event->class_b_status.status);
 		atomic_inc(&stats->class_b);
 		k_sem_give(&callback_sem);
 		break;
 	case RZI_LORAWAN_EVENT_REGIONAL_DUTY_CYCLE:
-		atomic_set(&stats->duty_cycle, event->duty_cycle_limited ? 1 : 0);
+		atomic_set(&stats->duty_cycle, event->regional_duty_cycle.status ? 1 : 0);
+		atomic_set(&stats->duty_missed, event->missed_events);
+		atomic_inc(&stats->duty_events);
 		k_sem_give(&callback_sem);
 		break;
 	case RZI_LORAWAN_EVENT_NO_DOWNLINK_THRESHOLD:
-		atomic_set(&stats->no_downlink, event->no_downlink);
+		atomic_set(&stats->no_downlink, event->no_downlink.status);
 		k_sem_give(&callback_sem);
 		break;
 	default:
@@ -204,6 +219,15 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 static const struct rzi_lorawan_callbacks callbacks = {
 	.on_event = on_event,
 };
+
+static void notify_downlinks(uint8_t frames)
+{
+	fake_frames_available = frames;
+	fake_sink(&(struct rzi_lorawan_backend_event){
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_DOWNDATA,
+	});
+}
 
 static void wait_for_callbacks(unsigned int count)
 {
@@ -250,6 +274,7 @@ ZTEST(rzi_lorawan_service, test_lifecycle_and_multiple_subscribers)
 
 	zassert_ok(rzi_lorawan_get_state(&state));
 	zassert_equal(state, RZI_LORAWAN_STATE_NOT_READY);
+	zassert_equal(rzi_lorawan_leave(), -RZI_ERR_NOT_READY);
 	zassert_equal(rzi_lorawan_get_state(NULL), -RZI_ERR_INVALID);
 	first_callbacks.user_data = &first;
 	second_callbacks.user_data = &second;
@@ -331,41 +356,35 @@ ZTEST(rzi_lorawan_service, test_lifecycle_and_multiple_subscribers)
 	zassert_equal(atomic_get(&second.last_tx_status), RZI_LORAWAN_EVENT_TXDONE_SENT);
 
 	{
-		const struct rzi_lorawan_backend_event downlink = {
-			.type = RZI_LORAWAN_BACKEND_DOWNDATA,
-			.downlink.port = 3,
-			.downlink.size = 2,
-			.downlink.rssi_dbm = -42,
-			.downlink.snr_quarter_db = 12,
-			.downlink.flags = RZI_LORAWAN_DOWNLINK_FPENDING,
-			.downlink.window = RZI_LORAWAN_RX_WINDOW_RX1,
-			.downlink.data_rate = RZI_LORAWAN_DR_10,
-			.downlink.frequency_hz = 923300000U,
-			.downlink.data = {0xab, 0xcd},
-		};
 		const struct rzi_lorawan_backend_event tx_error = {
-			.type = RZI_LORAWAN_BACKEND_TXDONE,
-			.error = -RZI_ERR_IO,
-			.tx_status = RZI_LORAWAN_EVENT_TXDONE_NOT_SENT,
+			.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+			.payload.notification.event.type = RZI_LORAWAN_EVENT_TXDONE,
+			.payload.notification.event.txdone.status =
+				RZI_LORAWAN_EVENT_TXDONE_NOT_SENT,
+			.payload.notification.event.txdone.error = -RZI_ERR_IO,
 		};
 		const struct rzi_lorawan_backend_event error = {
-			.type = RZI_LORAWAN_BACKEND_ERROR,
-			.error = -RZI_ERR_IO,
+			.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+			.payload.notification.event.type = RZI_LORAWAN_EVENT_ERROR,
+			.payload.notification.event.error = -RZI_ERR_IO,
 		};
 		const struct rzi_lorawan_backend_event join_attempt_failed = {
-			.type = RZI_LORAWAN_BACKEND_JOINFAIL,
-			.error = -RZI_ERR_TIMEOUT,
+			.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+			.payload.notification.event.type = RZI_LORAWAN_EVENT_JOINFAIL,
+			.payload.notification.event.error = -RZI_ERR_TIMEOUT,
 		};
 
 		const struct rzi_lorawan_backend_event reset = {
-			.type = RZI_LORAWAN_BACKEND_RESET,
-			.modem_reset_count = 0x1234,
+			.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+			.payload.notification.event.type = RZI_LORAWAN_EVENT_RESET,
+			.payload.notification.event.reset.count = 0x1234,
 		};
 
 		fake_sink(&reset);
 		wait_for_callbacks(1);
 		zassert_equal(atomic_get(&second.modem_resets), 0x1234);
-		fake_sink(&downlink);
+		fake_frames_read = 0;
+		notify_downlinks(1);
 		wait_for_callbacks(1);
 		fake_sink(&tx_error);
 		wait_for_callbacks(1);
@@ -421,6 +440,7 @@ ZTEST(rzi_lorawan_service, test_lifecycle_and_multiple_subscribers)
 		uint32_t delay = 0;
 		uint32_t frequency_hz = 0;
 		int16_t rssi = 0;
+		int8_t snr = 0;
 		const char *version = NULL;
 		size_t count = 0;
 		struct rzi_lorawan_multicast_session session = {
@@ -464,6 +484,8 @@ ZTEST(rzi_lorawan_service, test_lifecycle_and_multiple_subscribers)
 		zassert_ok(rzi_lorawan_get_lbt(&flag));
 		zassert_true(flag);
 		zassert_ok(rzi_lorawan_get_last_rssi(&rssi));
+		zassert_ok(rzi_lorawan_get_last_snr(&snr));
+		zassert_equal(snr, 3);
 		zassert_ok(rzi_lorawan_get_protocol_version(&version));
 		zassert_ok(strcmp(version, "LoRaWAN 1.0.4"));
 		zassert_ok(rzi_lorawan_query_tx_possible(10));
@@ -498,8 +520,10 @@ ZTEST(rzi_lorawan_service, test_lifecycle_and_multiple_subscribers)
 	}
 	{
 		const struct rzi_lorawan_backend_event time_failed = {
-			.type = RZI_LORAWAN_BACKEND_LORAWAN_MAC_TIME,
-			.lorawan_mac_time.status = RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED,
+			.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+			.payload.notification.event.type = RZI_LORAWAN_EVENT_LORAWAN_MAC_TIME,
+			.payload.notification.event.lorawan_mac_time.status =
+				RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED,
 		};
 
 		fake_sink(&time_failed);
@@ -510,12 +534,16 @@ ZTEST(rzi_lorawan_service, test_lifecycle_and_multiple_subscribers)
 
 	{
 		const struct rzi_lorawan_backend_event unanswered_link_check = {
-			.type = RZI_LORAWAN_BACKEND_LINK_CHECK,
-			.link_check.status = RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED,
+			.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+			.payload.notification.event.type = RZI_LORAWAN_EVENT_LINK_CHECK,
+			.payload.notification.event.link_check.status =
+				RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED,
 		};
 		const struct rzi_lorawan_backend_event unanswered_ping_slot = {
-			.type = RZI_LORAWAN_BACKEND_CLASS_B_PING_SLOT_INFO,
-			.class_b_ping_slot_info.status = RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED,
+			.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+			.payload.notification.event.type = RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO,
+			.payload.notification.event.class_b_ping_slot_info.status =
+				RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED,
 		};
 		atomic_val_t class_b_events = atomic_get(&second.class_b);
 
@@ -575,6 +603,7 @@ static void unsubscribe_after(void *fixture)
 		usp_registered = false;
 	}
 	fake_tx_hold = false;
+	fake_downlink_error = 0;
 	fake_join_hold = false;
 	fake_join_error = 0;
 }
@@ -588,7 +617,6 @@ static void ensure_ready_and_left(void)
 	} else {
 		zassert_equal(rc, -RZI_ERR_INVALID_STATE);
 	}
-	zassert_ok(rzi_lorawan_cancel_join());
 	zassert_ok(rzi_lorawan_leave());
 	k_sleep(K_MSEC(20));
 	k_sem_reset(&callback_sem);
@@ -637,21 +665,27 @@ ZTEST(rzi_lorawan_service, test_rejected_join_can_be_retried)
 	zassert_equal(state, RZI_LORAWAN_STATE_JOINED);
 }
 
-ZTEST(rzi_lorawan_service, test_stop_join_aborts_pending_attempt)
+ZTEST(rzi_lorawan_service, test_usp_leave_aborts_pending_attempt_and_is_idempotent)
 {
 	bool joined = true;
+	int rc;
 
 	ensure_ready_and_left();
 	fake_join_failures = -1;
 	zassert_ok(rzi_lorawan_join());
 	zassert_equal(rzi_lorawan_join(), -RZI_ERR_BUSY);
-	zassert_ok(rzi_lorawan_cancel_join());
+
+	/* Leave must not depend on a separate modem status query. */
+	fake_joined_query_error = -RZI_ERR_IO;
+	rc = rzi_lorawan_leave();
+	fake_joined_query_error = 0;
+	zassert_ok(rc);
 	zassert_equal(fake_leave_calls, 1);
 	zassert_ok(rzi_lorawan_is_joined(&joined));
 	zassert_false(joined);
 
-	/* Stopping an idle service does not touch the stack. */
-	zassert_ok(rzi_lorawan_cancel_join());
+	/* Leaving again while idle must not touch the stack. */
+	zassert_ok(rzi_lorawan_leave());
 	zassert_equal(fake_leave_calls, 1);
 
 	/* No more attempts after the stop. */
@@ -689,7 +723,7 @@ ZTEST(rzi_lorawan_service, test_usp_join_retries_run_in_the_stack)
 	zassert_equal(atomic_get(&stats->last_join_error), 0);
 	zassert_equal(fake_leave_calls, 0);
 	wait_for_service_state(RZI_LORAWAN_STATE_NOT_JOINED);
-	zassert_ok(rzi_lorawan_cancel_join());
+	zassert_ok(rzi_lorawan_leave());
 	zassert_equal(fake_leave_calls, 1);
 	wait_for_service_state(RZI_LORAWAN_STATE_NOT_JOINED);
 	/* A successful cancellation removes any work scheduled for later attempts. */
@@ -699,13 +733,17 @@ ZTEST(rzi_lorawan_service, test_usp_join_retries_run_in_the_stack)
 	zassert_equal(fake_join_attempts, attempts_at_cancel);
 }
 
-ZTEST(rzi_lorawan_service, test_usp_cancel_join_from_attempt_failure_callback)
+ZTEST(rzi_lorawan_service, test_usp_leave_from_attempt_failure_callback)
 {
+	static struct callback_stats second;
+	const struct rzi_lorawan_callbacks observer = {.on_event = on_event, .user_data = &second};
 	struct callback_stats *stats;
 
 	ensure_ready_and_left();
 	stats = subscribe();
-	atomic_set(&stats->cancel_on_join_failure, 1);
+	memset(&second, 0, sizeof(second));
+	zassert_ok(rzi_lorawan_register_callbacks(&observer));
+	atomic_set(&stats->leave_on_join_failure, 1);
 	fake_join_failures = -1;
 
 	zassert_ok(rzi_lorawan_join());
@@ -713,13 +751,23 @@ ZTEST(rzi_lorawan_service, test_usp_cancel_join_from_attempt_failure_callback)
 	wait_for_service_state(RZI_LORAWAN_STATE_NOT_JOINED);
 	zassert_equal(atomic_get(&stats->join_attempt_failed), 1);
 	zassert_equal(fake_leave_calls, 1);
+	/* A following event proves the second subscriber passed the cancelled attempt. */
+	fake_sink(&(struct rzi_lorawan_backend_event){
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_RESET,
+		.payload.notification.event.reset.count = 7,
+	});
+	wait_for_count(&second.modem_resets, 7);
+	zassert_equal(atomic_get(&second.join_attempt_failed), 0);
+	zassert_ok(rzi_lorawan_unregister_callbacks(&observer));
 }
 
 static void hold_dispatcher(void)
 {
 	const struct rzi_lorawan_backend_event blocker = {
-		.type = RZI_LORAWAN_BACKEND_ERROR,
-		.error = -RZI_ERR_OVERFLOW,
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_ERROR,
+		.payload.notification.event.error = -RZI_ERR_OVERFLOW,
 	};
 
 	k_sem_reset(&overflow_callback_entered);
@@ -729,11 +777,53 @@ static void hold_dispatcher(void)
 	zassert_ok(k_sem_take(&overflow_callback_entered, K_SECONDS(1)));
 }
 
+ZTEST(rzi_lorawan_service, test_downlink_read_at_dispatch_preserves_frame_order)
+{
+	struct callback_stats *stats;
+	struct rzi_lorawan_event_stats before, after;
+
+	ensure_ready_and_left();
+	stats = subscribe();
+	atomic_set(&stats->check_frame_order, 1);
+	fake_frames_read = 0;
+	hold_dispatcher();
+	zassert_ok(rzi_lorawan_get_event_stats(&before));
+	notify_downlinks(18);
+	zassert_equal(fake_frames_read, 0);
+	k_sem_give(&overflow_callback_release);
+	wait_for_count(&stats->downlink, 18);
+	zassert_equal(fake_frames_read, 18);
+	zassert_equal(atomic_get(&stats->errors), 1); /* blocker only */
+	zassert_ok(rzi_lorawan_get_event_stats(&after));
+	zassert_equal(after.queue_drops, before.queue_drops);
+	zassert_ok(rzi_lorawan_stop());
+	k_sem_reset(&callback_sem);
+}
+
+ZTEST(rzi_lorawan_service, test_downlink_read_error_does_not_spin)
+{
+	struct callback_stats *stats;
+
+	ensure_ready_and_left();
+	stats = subscribe();
+	fake_frames_read = 0;
+	fake_downlink_error = -RZI_ERR_IO;
+	notify_downlinks(1);
+	wait_for_count(&stats->errors, 1);
+	zassert_equal(atomic_get(&stats->last_error), -RZI_ERR_IO);
+	fake_downlink_error = 0;
+	notify_downlinks(2);
+	wait_for_count(&stats->downlink, 2);
+	zassert_equal(atomic_get(&stats->errors), 1);
+	zassert_ok(rzi_lorawan_stop());
+	k_sem_reset(&callback_sem);
+}
+
 static void fill_dispatcher_queue(void)
 {
 	const struct rzi_lorawan_backend_event queued = {
-		.type = RZI_LORAWAN_BACKEND_STATE_CHANGED,
-		.state = RZI_LORAWAN_PHASE_READY,
+		.kind = RZI_LORAWAN_BACKEND_STATE_CHANGED,
+		.payload.state = RZI_LORAWAN_PHASE_JOINED,
 	};
 
 	for (size_t i = 0; i < CONFIG_RZI_LORAWAN_EVENT_QUEUE_SIZE; ++i) {
@@ -784,7 +874,7 @@ ZTEST(rzi_lorawan_service, test_prejoin_first_uplink_and_one_shot)
 	wait_for_service_state(RZI_LORAWAN_STATE_NOT_JOINED);
 	zassert_equal(rzi_lorawan_join(), -RZI_ERR_BUSY);
 	zassert_equal(rzi_lorawan_set_adr(false), -RZI_ERR_BUSY);
-	zassert_ok(rzi_lorawan_cancel_join());
+	zassert_ok(rzi_lorawan_leave());
 	zassert_ok(rzi_lorawan_join());
 	hold_dispatcher();
 	fill_dispatcher_queue();
@@ -843,7 +933,10 @@ ZTEST(rzi_lorawan_service, test_prejoin_partial_failure)
 	zassert_equal(result.errors[RZI_LORAWAN_PREJOIN_PING_SLOT_PERIODICITY], -RZI_ERR_IO);
 	zassert_equal(rzi_lorawan_send_empty(false, 0, RZI_LORAWAN_MSG_UNCONFIRMED), -RZI_ERR_IO);
 	unsigned int calls = fake_period_calls;
-	const struct rzi_lorawan_backend_event duplicate = {.type = RZI_LORAWAN_BACKEND_JOINED};
+	const struct rzi_lorawan_backend_event duplicate = {
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_JOINED,
+	};
 
 	fake_sink(&duplicate);
 	wait_for_count(&stats->joined, 2);
@@ -898,9 +991,12 @@ ZTEST(rzi_lorawan_service, test_prejoin_retry_stop_and_independent_class)
 	zassert_equal(rzi_lorawan_get_prejoin_result(&result), -RZI_ERR_NO_DATA);
 }
 
-ZTEST(rzi_lorawan_service, test_prejoin_reset_confirms_session_before_dispatch)
+ZTEST(rzi_lorawan_service, test_reset_does_not_invalidate_queued_joined)
 {
-	const struct rzi_lorawan_backend_event reset = {.type = RZI_LORAWAN_BACKEND_RESET};
+	const struct rzi_lorawan_backend_event reset = {
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_RESET,
+	};
 	struct rzi_lorawan_prejoin_result result;
 	unsigned int period_calls = fake_period_calls;
 	unsigned int adr_calls = fake_setting_calls[RZI_LORAWAN_PREJOIN_ADR];
@@ -940,7 +1036,10 @@ ZTEST(rzi_lorawan_service, test_prejoin_reset_during_apply)
 {
 	struct rzi_lorawan_prejoin_result result;
 	struct callback_stats *stats;
-	const struct rzi_lorawan_backend_event not_joined = {.type = RZI_LORAWAN_BACKEND_JOINED};
+	const struct rzi_lorawan_backend_event not_joined = {
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_JOINED,
+	};
 	unsigned int calls = fake_period_calls;
 
 	ensure_ready_and_left();
@@ -957,11 +1056,11 @@ ZTEST(rzi_lorawan_service, test_prejoin_reset_during_apply)
 	fake_complete_join();
 	wait_for_service_state(RZI_LORAWAN_STATE_JOINED);
 	zassert_equal(fake_period_calls, calls + 1);
-	zassert_equal(rzi_lorawan_get_prejoin_result(&result), -RZI_ERR_NO_DATA);
+	zassert_ok(rzi_lorawan_get_prejoin_result(&result));
 	zassert_ok(rzi_lorawan_leave());
 	zassert_ok(rzi_lorawan_join());
 	fake_complete_join();
-	wait_for_count(&stats->joined, 1);
+	wait_for_count(&stats->joined, 2);
 	zassert_equal(fake_period_calls, calls + 1);
 }
 
@@ -978,36 +1077,134 @@ ZTEST(rzi_lorawan_service, test_backend_without_prejoin)
 }
 #endif
 
-ZTEST(rzi_lorawan_service, test_usp_callback_queue_overflow_identifies_dropped_tx_done)
+ZTEST(rzi_lorawan_service, test_pending_states_merge_without_losing_request_results)
 {
-	const struct rzi_lorawan_backend_event tx_done = {
-		.type = RZI_LORAWAN_BACKEND_TXDONE,
-		.tx_status = RZI_LORAWAN_EVENT_TXDONE_SENT,
+	struct rzi_lorawan_backend_event state = {
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_CLASS_B_STATUS,
+		.payload.notification.event.class_b_status.status = RZI_LORAWAN_CLASS_B_ACTIVE,
+		.payload.notification.event.missed_events = 2,
 	};
+	struct rzi_lorawan_backend_event result = {
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_LINK_CHECK,
+	};
+	struct rzi_lorawan_event_stats before, after;
 	struct callback_stats *stats;
-	uint32_t mask;
 
 	ensure_ready_and_left();
 	stats = subscribe();
 	hold_dispatcher();
-	fill_dispatcher_queue();
-	fake_sink(&tx_done);
+	zassert_ok(rzi_lorawan_get_event_stats(&before));
+	fake_sink(&state);
+	fake_sink(&result);
+	state.payload.notification.event.class_b_status.status = RZI_LORAWAN_CLASS_B_IDLE;
+	state.payload.notification.event.missed_events = 3;
+	fake_sink(&state);
+	result.payload.notification.event.link_check = (struct rzi_lorawan_link_check_result){
+		.status = RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED,
+		.demod_margin = 10,
+		.gateway_count = 2,
+	};
+	fake_sink(&result);
+	state.payload.notification.event.type = RZI_LORAWAN_EVENT_REGIONAL_DUTY_CYCLE;
+	state.payload.notification.event.missed_events = 0;
+	for (size_t i = 0; i < 258; ++i) {
+		state.payload.notification.event.regional_duty_cycle.status = i % 2;
+		fake_sink(&state);
+	}
+	result.payload.notification.event.type = RZI_LORAWAN_EVENT_ERROR;
+	result.payload.notification.event.error = -RZI_ERR_IO;
+	fake_sink(&result);
+	result.payload.notification.event.error = -RZI_ERR_INVALID;
+	fake_sink(&result);
 	k_sem_give(&overflow_callback_release);
+
+	wait_for_count(&stats->errors, 3);
+	zassert_equal(atomic_get(&stats->last_error), -RZI_ERR_INVALID);
+	zassert_equal(atomic_get(&stats->link_check_unanswered), 1);
+	zassert_equal(atomic_get(&stats->link_checks), 1);
+	zassert_equal(atomic_get(&stats->class_b), 1);
+	zassert_equal(atomic_get(&stats->last_class_b_state), RZI_LORAWAN_CLASS_B_IDLE);
+	zassert_equal(atomic_get(&stats->class_b_missed), 6);
+	zassert_equal(atomic_get(&stats->duty_events), 1);
+	zassert_equal(atomic_get(&stats->duty_cycle), 1);
+	zassert_equal(atomic_get(&stats->duty_missed), UINT8_MAX);
+	zassert_ok(rzi_lorawan_get_event_stats(&after));
+	zassert_equal(after.queue_drops, before.queue_drops);
+}
+
+ZTEST(rzi_lorawan_service, test_queued_txdone_does_not_block_an_idle_backend)
+{
+	const uint8_t payload[] = {0x12, 0x34};
+	struct callback_stats *stats;
+
+	ensure_ready_and_left();
+	stats = subscribe();
+	zassert_ok(rzi_lorawan_join());
+	wait_for_count(&stats->joined, 1);
+	hold_dispatcher();
+	zassert_ok(rzi_lorawan_send(10, payload, sizeof(payload), RZI_LORAWAN_MSG_UNCONFIRMED));
+	zassert_ok(rzi_lorawan_send_empty(false, 0, RZI_LORAWAN_MSG_CONFIRMED));
+	zassert_ok(rzi_lorawan_send(10, payload, sizeof(payload), RZI_LORAWAN_MSG_UNCONFIRMED));
+	k_sem_give(&overflow_callback_release);
+
+	wait_for_count(&stats->uplink, 3);
+	zassert_equal(atomic_get(&stats->last_tx_status), RZI_LORAWAN_EVENT_TXDONE_SENT);
+}
+
+ZTEST(rzi_lorawan_service, test_usp_full_queue_retains_tx_done_and_reports_dropped_reset)
+{
+	const uint8_t payload[] = {0x12, 0x34};
+	struct rzi_lorawan_event_stats before, after;
+	struct callback_stats *stats;
+	uint32_t mask;
+	bool busy;
+
+	ensure_ready_and_left();
+	stats = subscribe();
+	zassert_ok(rzi_lorawan_join());
+	wait_for_count(&stats->joined, 1);
+	hold_dispatcher();
+	zassert_ok(rzi_lorawan_get_event_stats(&before));
+	fill_dispatcher_queue();
+	zassert_ok(rzi_lorawan_send(10, payload, sizeof(payload), RZI_LORAWAN_MSG_UNCONFIRMED));
+	zassert_ok(rzi_lorawan_is_busy(&busy));
+	/* The modem completed, although dispatch is blocked. */
+	zassert_false(busy);
+	const struct rzi_lorawan_backend_event reset = {
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_RESET,
+		.payload.notification.event.reset.count = 7,
+	};
+	fake_sink(&reset);
+	fake_sink(&reset);
+	k_sem_give(&overflow_callback_release);
+	wait_for_count(&stats->uplink, 1);
+	wait_for_count(&stats->modem_resets, 7);
 	wait_for_count(&stats->errors, 2);
 	zassert_ok(rzi_lorawan_get_dropped_event_mask(&mask));
-	zassert_equal(mask, BIT(RZI_LORAWAN_EVENT_TXDONE));
+	zassert_equal(mask, BIT(RZI_LORAWAN_EVENT_RESET));
+	zassert_ok(rzi_lorawan_get_event_stats(&after));
+	zassert_equal(after.queue_drops, before.queue_drops + 1);
 	zassert_ok(rzi_lorawan_get_dropped_event_mask(&mask));
 	zassert_equal(mask, 0U);
 	zassert_equal(atomic_get(&stats->last_error), -RZI_ERR_OVERFLOW);
-	zassert_equal(atomic_get(&stats->uplink), 0);
+	zassert_equal(atomic_get(&stats->uplink), 1);
+	zassert_ok(rzi_lorawan_send_empty(false, 0, RZI_LORAWAN_MSG_CONFIRMED));
+	wait_for_count(&stats->uplink, 2);
 }
 
 ZTEST(rzi_lorawan_service, test_usp_stale_reset_preserves_pending_join)
 {
-	const struct rzi_lorawan_backend_event reset = {.type = RZI_LORAWAN_BACKEND_RESET};
+	const struct rzi_lorawan_backend_event reset = {
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_RESET,
+	};
 	const struct rzi_lorawan_backend_event marker = {
-		.type = RZI_LORAWAN_BACKEND_ERROR,
-		.error = -RZI_ERR_IO,
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_ERROR,
+		.payload.notification.event.error = -RZI_ERR_IO,
 	};
 	struct callback_stats *stats;
 	enum rzi_lorawan_state state;
@@ -1017,7 +1214,7 @@ ZTEST(rzi_lorawan_service, test_usp_stale_reset_preserves_pending_join)
 	stats = subscribe();
 	fake_join_hold = true;
 	hold_dispatcher();
-	/* RESET events queued before the join belong to an older generation. */
+	/* RESET notifications must not change the pending join. */
 	fake_sink(&reset);
 	fake_sink(&reset);
 	zassert_ok(rzi_lorawan_join());
@@ -1027,124 +1224,8 @@ ZTEST(rzi_lorawan_service, test_usp_stale_reset_preserves_pending_join)
 	zassert_ok(rzi_lorawan_get_state(&state));
 	zassert_equal(state, RZI_LORAWAN_STATE_NOT_JOINED);
 	zassert_equal(rzi_lorawan_set_dev_eui(dev_eui, sizeof(dev_eui)), -RZI_ERR_BUSY);
-	zassert_ok(rzi_lorawan_cancel_join());
+	zassert_ok(rzi_lorawan_leave());
 	zassert_equal(fake_leave_calls, 1);
-}
-
-ZTEST(rzi_lorawan_service, test_usp_reset_replaces_pending_join)
-{
-	const struct rzi_lorawan_backend_event reset = {
-		.type = RZI_LORAWAN_BACKEND_RESET,
-		.modem_reset_count = 1,
-	};
-	const uint8_t dev_eui[8] = {0x12};
-	struct callback_stats *stats;
-	enum rzi_lorawan_state state;
-
-	ensure_ready_and_left();
-	stats = subscribe();
-	fake_join_hold = true;
-	zassert_ok(rzi_lorawan_join());
-	/* Simulate the modem losing its pending activation before reporting RESET. */
-	zassert_ok(rzi_lorawan_backend.base.leave());
-	fake_sink(&reset);
-	wait_for_count(&stats->modem_resets, reset.modem_reset_count);
-
-	zassert_ok(rzi_lorawan_get_state(&state));
-	zassert_equal(state, RZI_LORAWAN_STATE_NOT_JOINED);
-	zassert_ok(rzi_lorawan_set_dev_eui(dev_eui, sizeof(dev_eui)));
-}
-
-ZTEST(rzi_lorawan_service, test_usp_reset_survives_full_queue_and_releases_join)
-{
-	const struct rzi_lorawan_backend_event reset = {
-		.type = RZI_LORAWAN_BACKEND_RESET,
-		.modem_reset_count = 37,
-		.reset_aborted_uplink = true,
-	};
-	struct callback_stats *stats;
-	enum rzi_lorawan_state state;
-	uint32_t mask;
-
-	ensure_ready_and_left();
-	stats = subscribe();
-	fake_join_hold = true;
-	zassert_ok(rzi_lorawan_join());
-	zassert_ok(rzi_lorawan_backend.base.leave());
-	hold_dispatcher();
-	fill_dispatcher_queue();
-	atomic_set(&stats->join_on_reset, 1);
-	fake_sink(&reset);
-	k_sem_give(&overflow_callback_release);
-
-	wait_for_count(&stats->modem_resets, reset.modem_reset_count);
-	zassert_equal(atomic_get(&stats->uplink), 1);
-	zassert_equal(atomic_get(&stats->last_tx_status), RZI_LORAWAN_EVENT_TXDONE_NOT_SENT);
-	zassert_equal(atomic_get(&stats->last_tx_error), -RZI_ERR_IO);
-	zassert_ok(rzi_lorawan_get_state(&state));
-	zassert_equal(state, RZI_LORAWAN_STATE_NOT_JOINED);
-	zassert_ok(rzi_lorawan_get_dropped_event_mask(&mask));
-	zassert_equal(mask, 0U);
-	zassert_ok(rzi_lorawan_cancel_join());
-}
-
-ZTEST(rzi_lorawan_service, test_usp_failed_reset_releases_join_and_allows_recovery)
-{
-	struct rzi_lorawan_backend_event reset = {
-		.type = RZI_LORAWAN_BACKEND_RESET,
-		.error = -RZI_ERR_IO,
-		.modem_reset_count = 38,
-	};
-	const uint8_t dev_eui[8] = {0x12};
-	struct callback_stats *stats;
-
-	for (unsigned int i = 0; i < 3; i++) {
-		bool joined = i == 1;
-		bool rejected_join = i == 2;
-
-		ensure_ready_and_left();
-		stats = subscribe();
-		fake_join_hold = true;
-		if (!rejected_join) {
-			zassert_ok(rzi_lorawan_join());
-		}
-		if (joined) {
-			fake_complete_join();
-			wait_for_service_state(RZI_LORAWAN_STATE_JOINED);
-		}
-
-		zassert_ok(rzi_lorawan_backend.base.leave());
-		if (rejected_join) {
-			hold_dispatcher();
-		}
-		fake_sink(&reset);
-		if (rejected_join) {
-			fake_join_error = -RZI_ERR_NOT_READY;
-			zassert_equal(rzi_lorawan_join(), -RZI_ERR_NOT_READY);
-			k_sem_give(&overflow_callback_release);
-		}
-		wait_for_count(&stats->errors, rejected_join ? 2 : 1);
-		wait_for_service_state(RZI_LORAWAN_STATE_NOT_READY);
-		zassert_equal(atomic_get(&stats->last_error), -RZI_ERR_IO);
-		zassert_equal(atomic_get(&stats->modem_resets), 0);
-		zassert_equal(rzi_lorawan_join(), -RZI_ERR_NOT_READY);
-		zassert_ok(rzi_lorawan_set_dev_eui(dev_eui, sizeof(dev_eui)));
-
-		if (joined) {
-			const struct rzi_lorawan_backend_event recovered = {
-				.type = RZI_LORAWAN_BACKEND_RESET,
-				.modem_reset_count = 39,
-			};
-
-			fake_sink(&recovered);
-			wait_for_count(&stats->modem_resets, recovered.modem_reset_count);
-			wait_for_service_state(RZI_LORAWAN_STATE_NOT_JOINED);
-		} else {
-			zassert_ok(rzi_lorawan_stop());
-			zassert_ok(rzi_lorawan_init(RZI_LORAWAN_REGION_US_915));
-		}
-		unsubscribe_after(NULL);
-	}
 }
 
 ZTEST(rzi_lorawan_service, test_usp_joined_survives_full_callback_queue)
@@ -1174,6 +1255,28 @@ ZTEST(rzi_lorawan_service, test_usp_joined_survives_full_callback_queue)
 	}
 }
 
+ZTEST(rzi_lorawan_service, test_queued_joinfail_is_discarded_after_leave_and_rejoin)
+{
+	struct callback_stats *stats;
+
+	ensure_ready_and_left();
+	stats = subscribe();
+	fake_join_hold = true;
+	zassert_ok(rzi_lorawan_join());
+	hold_dispatcher();
+	fake_sink(&(struct rzi_lorawan_backend_event){
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_JOINFAIL,
+	});
+	/* Cancellation must not wait for an unrelated application callback. */
+	zassert_ok(rzi_lorawan_leave());
+	zassert_ok(rzi_lorawan_join());
+	fake_complete_join();
+	k_sem_give(&overflow_callback_release);
+	wait_for_count(&stats->joined, 1);
+	zassert_equal(atomic_get(&stats->join_attempt_failed), 0);
+}
+
 ZTEST(rzi_lorawan_service, test_usp_stale_joined_is_discarded_after_leave_and_rejoin)
 {
 	struct callback_stats *stats;
@@ -1188,8 +1291,9 @@ ZTEST(rzi_lorawan_service, test_usp_stale_joined_is_discarded_after_leave_and_re
 	atomic_set(&stats->rejoin_after_blocker, 1);
 	k_sem_give(&overflow_callback_release);
 
-	/* The new session is already joined when the old event is dequeued. */
+	/* The old JOINED was still queued when leave ended that session. */
 	wait_for_count(&stats->joined, 1);
+	zassert_equal(fake_leave_calls, 1);
 	k_sleep(K_MSEC(20));
 	zassert_equal(atomic_get(&stats->joined), 1);
 	zassert_ok(rzi_lorawan_get_state(&state));
@@ -1201,6 +1305,7 @@ ZTEST(rzi_lorawan_service, test_usp_busy_and_empty_uplink)
 	struct callback_stats *stats;
 	const uint8_t payload[] = {0x12, 0x34};
 	bool busy = true;
+	bool joined;
 
 	ensure_ready_and_left();
 	stats = subscribe();
@@ -1215,7 +1320,11 @@ ZTEST(rzi_lorawan_service, test_usp_busy_and_empty_uplink)
 	zassert_ok(rzi_lorawan_send(10, payload, sizeof(payload), RZI_LORAWAN_MSG_UNCONFIRMED));
 	zassert_ok(rzi_lorawan_is_busy(&busy));
 	zassert_true(busy);
+	zassert_equal(rzi_lorawan_leave(), -RZI_ERR_BUSY);
+	zassert_equal(rzi_lorawan_join(), -RZI_ERR_BUSY);
 	zassert_equal(rzi_lorawan_send_empty(true, 20, RZI_LORAWAN_MSG_UNCONFIRMED), -RZI_ERR_BUSY);
+	zassert_equal(rzi_lorawan_send(10, payload, sizeof(payload), RZI_LORAWAN_MSG_CONFIRMED),
+		      -RZI_ERR_BUSY);
 	fake_complete_tx();
 	wait_for_count(&stats->uplink, 1);
 	zassert_ok(rzi_lorawan_is_busy(&busy));
@@ -1226,6 +1335,9 @@ ZTEST(rzi_lorawan_service, test_usp_busy_and_empty_uplink)
 		      -RZI_ERR_INVALID);
 	zassert_ok(rzi_lorawan_send_empty(true, 20, RZI_LORAWAN_MSG_CONFIRMED));
 	wait_for_count(&stats->uplink, 2);
+	zassert_ok(rzi_lorawan_leave());
+	zassert_ok(rzi_lorawan_is_joined(&joined));
+	zassert_false(joined);
 }
 
 ZTEST(rzi_lorawan_service, test_usp_join_backoff_query_contract)
@@ -1301,20 +1413,25 @@ ZTEST(rzi_lorawan_service, test_usp_status_events)
 {
 	struct callback_stats *stats;
 	const struct rzi_lorawan_backend_event limited = {
-		.type = RZI_LORAWAN_BACKEND_REGIONAL_DUTY_CYCLE,
-		.duty_cycle_limited = true,
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_REGIONAL_DUTY_CYCLE,
+		.payload.notification.event.regional_duty_cycle.status = true,
 	};
 	const struct rzi_lorawan_backend_event no_downlink = {
-		.type = RZI_LORAWAN_BACKEND_NO_DOWNLINK_THRESHOLD,
-		.no_downlink = RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_USER_THRESHOLD,
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_NO_DOWNLINK_THRESHOLD,
+		.payload.notification.event.no_downlink.status =
+			RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_USER_THRESHOLD,
 	};
 	const struct rzi_lorawan_backend_event dropped = {
-		.type = RZI_LORAWAN_BACKEND_ERROR,
-		.error = -RZI_ERR_OVERFLOW,
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_ERROR,
+		.payload.notification.event.error = -RZI_ERR_OVERFLOW,
 	};
 
 	struct rzi_lorawan_backend_event test_status = {
-		.type = RZI_LORAWAN_BACKEND_TEST_MODE,
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_TEST_MODE,
 	};
 
 	ensure_ready_and_left();
@@ -1328,12 +1445,14 @@ ZTEST(rzi_lorawan_service, test_usp_status_events)
 		      RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_USER_THRESHOLD);
 	zassert_equal(atomic_get(&stats->last_error), -RZI_ERR_OVERFLOW);
 
-	test_status.test_mode_status = RZI_LORAWAN_EVENT_TEST_MODE_TX_DONE;
+	test_status.payload.notification.event.test_mode_status.status =
+		RZI_LORAWAN_EVENT_TEST_MODE_TX_DONE;
 	fake_sink(&test_status);
 	wait_for_count(&stats->test_mode_statuses, 1);
 	zassert_equal(atomic_get(&stats->last_test_mode_status),
 		      RZI_LORAWAN_EVENT_TEST_MODE_TX_DONE);
-	test_status.test_mode_status = RZI_LORAWAN_EVENT_TEST_MODE_TX_COMPLETED;
+	test_status.payload.notification.event.test_mode_status.status =
+		RZI_LORAWAN_EVENT_TEST_MODE_TX_COMPLETED;
 	fake_sink(&test_status);
 	wait_for_count(&stats->test_mode_statuses, 2);
 	zassert_equal(atomic_get(&stats->last_test_mode_status),
@@ -1355,7 +1474,7 @@ static void join_and_stop(void)
 	fake_join_failures = -1;
 	zassert_ok(rzi_lorawan_join());
 	zassert_equal(rzi_lorawan_set_sub_band(1), -RZI_ERR_BUSY);
-	zassert_ok(rzi_lorawan_cancel_join());
+	zassert_ok(rzi_lorawan_leave());
 	fake_join_failures = 0;
 }
 

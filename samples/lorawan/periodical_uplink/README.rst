@@ -10,14 +10,13 @@ Overview
 This sample joins with OTAA and sends an unconfirmed counter on port 101.
 It uses a single event callback, like the USP example.
 
-1. Configure the device in ``main()``. Supply the activation credentials and
+1. Call ``rzi_init()`` from ``main()``. Supply the activation credentials and
    initialize LoRaWAN. In the default build, the sample then enables ADR
    and selects Class A.
 2. Call ``rzi_lorawan_join()`` once to start activation. If the request is
    rejected, log the error and return.
-3. On ``JOINED``, send the first counter. Each accepted uplink schedules
-   the next one five seconds later.
-   ``TXDONE`` reports the radio result.
+3. On ``JOINED``, send the first counter. After ``TXDONE`` reports the
+   radio result, wait five seconds before sending the next counter.
 
 The payload is a four-byte big-endian counter. It starts at 0 on every boot
 and advances after each accepted request. Confirm reception on the network
@@ -53,7 +52,7 @@ The event sequence follows the LBM lifecycle:
    * - ``JOINED``
      - Start periodic uplinks.
    * - ``TXDONE``
-     - Log ``SENT``, ``CONFIRMED``, or ``NOT_SENT``.
+     - Log ``SENT``, ``CONFIRMED``, or ``NOT_SENT`` and start the next interval.
    * - ``JOINFAIL``
      - Log this attempt and the current backoff while LBM continues joining.
 
@@ -66,7 +65,7 @@ The reference sources in this workspace are
 ``modules/lib/usp/examples/main_examples/periodical_uplink_example/main_periodical_uplink.c``
 and ``modules/lib/usp/protocols/lbm_lib/smtc_modem_core/smtc_modem.c``.
 The LBM example uses its alarm API for periodic requests. This RZI sample
-uses Zephyr delayed work for the same independent cadence. The backend
+schedules Zephyr delayed work from ``TXDONE``. The backend
 returns ``RZI_ERR_BUSY`` if an uplink is still pending.
 
 After a failed join, the sample queries
@@ -149,8 +148,8 @@ still controls radio scheduling.
 Use ``TXDONE`` timestamps to measure the actual transmit interval.
 
 The sample logs ``REGIONAL_DUTY_CYCLE`` transitions as ``limited`` or
-``clear``. If the previous uplink is still pending, the next submission
-returns busy and the sample retries after ``RETRY_DELAY_MS``.
+``clear``. If the backend rejects a request as busy, the sample retries
+after ``RETRY_DELAY_MS`` without waiting for a completion.
 
 To validate the first business frame, set ``user-lorawan-data-rate`` and
 ``user-lorawan-join-dr`` in the local zephyr,user overlay. Select two legal
@@ -244,7 +243,7 @@ the normal build, so progress logs and periodic reporting remain available:
   is unavailable in this sample.
 
 The main thread returns after submitting the join request. Uplinks use delayed work and
-the modem's own radio schedule. The interval starts when an uplink request is accepted. The sample
+the modem's own radio schedule. The interval starts when ``TXDONE`` arrives. The sample
 never masks interrupts or enters a permanent measurement loop. These settings use
 RAM-retaining sleep, not System OFF or STANDBY.
 
@@ -293,13 +292,13 @@ example omits timestamps.
 
 For this unconfirmed uplink, ``SENT`` means the transmission completed
 without a network ACK. It does not confirm delivery.
-The next request is scheduled five seconds after acceptance. The server shows
+The next request is scheduled five seconds after ``TXDONE``. The server shows
 payloads such as ``00000000`` and ``00000001``. When the network server queues
 a downlink, the next uplink is followed by a line such as:
 
 .. code-block:: console
 
-   <inf> rzi_periodical_uplink: DOWNDATA: port 2, 3 bytes, RSSI -45 dBm, SNR 38/4 dB
+   <inf> rzi_periodical_uplink: DOWNDATA: port 2, 3 bytes, RSSI -45 dBm, SNR 9 dB
 
 MCUboot prints its own lines before the Zephyr banner. LoRa Basics Modem
 traces stay off unless ``CONFIG_USP_LOG_LEVEL_INF=y`` is set.
@@ -342,8 +341,9 @@ Configuration or initialization fails right after boot
    new session is ready.
 
 No ``TXDONE`` for an accepted request
-   The previous uplink outcome is unknown. The periodic work still runs at
-   its scheduled time with the next counter. Check server logs for receipt.
+   The sample waits for the result before scheduling another uplink.
+   Check the modem and callback logs for errors and the server logs for
+   receipt. The outcome remains unknown until you can verify it.
 
 No output at all
    The board was flashed with ``zephyr.hex`` instead of the merged image, the

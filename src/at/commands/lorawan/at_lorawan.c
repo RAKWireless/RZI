@@ -278,15 +278,15 @@ int rzi_at_lorawan_join_stop(void)
 {
 	int rc;
 
-	/* Leave handles both submitted activation and an active session. */
+	k_mutex_lock(&join_request_lock, K_FOREVER);
 	rc = rzi_lorawan_leave();
-	if (rc == -RZI_ERR_NOT_SUPPORTED && get_service_state() == RZI_LORAWAN_STATE_NOT_JOINED) {
-		/* An idle service needs no cancellation; a pending join may reject it. */
-		return rzi_lorawan_cancel_join();
-	}
 	if (rc == -RZI_ERR_NOT_READY) {
-		return 0;
+		rc = 0;
 	}
+	if (rc == 0) {
+		atomic_clear(&join_completion_pending);
+	}
+	k_mutex_unlock(&join_request_lock);
 	return rc;
 }
 
@@ -301,6 +301,10 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 
 		/* The modem must be joined before it accepts a class change. */
 		k_mutex_lock(&join_request_lock, K_FOREVER);
+		if (get_service_state() != RZI_LORAWAN_STATE_JOINED) {
+			k_mutex_unlock(&join_request_lock);
+			break;
+		}
 		if (class_selected) {
 			rc = rzi_lorawan_set_class(selected_class);
 		}
@@ -316,14 +320,12 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 		at_event("JOIN_FAILED_RX_TIMEOUT");
 		break;
 	case RZI_LORAWAN_EVENT_TXDONE:
-		if (!atomic_get(&context->tx_confirmed)) {
-			at_event("TX_DONE");
-		} else if (event->tx.status == RZI_LORAWAN_EVENT_TXDONE_CONFIRMED) {
-			atomic_set(&context->confirmation_status, 1);
-			at_event("SEND_CONFIRMED_OK");
-		} else if (event->tx.status == RZI_LORAWAN_EVENT_TXDONE_NOT_SENT) {
-			atomic_clear(&context->confirmation_status);
-			at_event("SEND_CONFIRMED_FAILED");
+		if (event->txdone.message_type == RZI_LORAWAN_MSG_CONFIRMED) {
+			bool acknowledged =
+				event->txdone.status == RZI_LORAWAN_EVENT_TXDONE_CONFIRMED;
+
+			atomic_set(&context->confirmation_status, acknowledged);
+			at_event(acknowledged ? "SEND_CONFIRMED_OK" : "SEND_CONFIRMED_FAILED");
 		} else {
 			at_event("TX_DONE");
 		}
@@ -339,7 +341,7 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 		k_mutex_unlock(&context->state_lock);
 		rzi_at_lorawan_bin_to_hex(event->downlink.data, event->downlink.size, hex);
 		at_event("RX_1:%d:%d:UNICAST:%u:%s", event->downlink.rssi_dbm,
-			 event->downlink.snr_quarter_db / 4, event->downlink.port, hex);
+			 event->downlink.snr_db, event->downlink.port, hex);
 		break;
 	}
 	default:

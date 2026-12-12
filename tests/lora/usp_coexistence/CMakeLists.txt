@@ -13,4 +13,6 @@ target_include_directories(app PRIVATE
   ${rac}/smtc_rac_api ${rac}/smtc_rac ${rac}/smtc_ral/src ${rac}/smtc_ralf/src
   ${rac}/radio_planner/src ${lbm}/smtc_modem_api ${lbm}/smtc_modem_hal
 )
-target_compile_definitions(app PRIVATE CONFIG_LORA_BASICS_MODEM_TEST_MODE=1 CONFIG_RZI_LORAWAN=1)
+target_compile_definitions(app PRIVATE
+  CONFIG_LORA_BASICS_MODEM_TEST_MODE=1 CONFIG_RZI_LORAWAN=1 CONFIG_RZI_LORA_USP_RX_QUEUE_SIZE=2
+)

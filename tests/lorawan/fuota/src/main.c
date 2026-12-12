@@ -14,6 +14,8 @@
 #include "backend/lorawan_backend.h"
 
 K_SEM_DEFINE(fuota_sem, 0, 8);
+static K_SEM_DEFINE(transfer_release, 0, 1);
+static K_SEM_DEFINE(keepalive, 0, 1);
 
 struct fuota_stats {
 	atomic_t state;
@@ -38,7 +40,8 @@ static int fake_init(enum rzi_lorawan_region region, bool join_backoff_bypass,
 static int fake_join(const struct rzi_lorawan_join_config *config)
 {
 	const struct rzi_lorawan_backend_event event = {
-		.type = RZI_LORAWAN_BACKEND_JOINED,
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_JOINED,
 	};
 
 	ARG_UNUSED(config);
@@ -72,6 +75,7 @@ static int fake_send(uint8_t port, const uint8_t *data, size_t size,
 	ARG_UNUSED(data);
 	ARG_UNUSED(size);
 	ARG_UNUSED(type);
+	k_sem_give(&keepalive);
 	return 0;
 }
 
@@ -145,6 +149,9 @@ static void on_state_changed(enum rzi_fuota_state next, void *user_data)
 
 	atomic_set(&stats->state, next);
 	k_sem_give(&fuota_sem);
+	if (next == RZI_FUOTA_STATE_TRANSFERRING) {
+		zassert_ok(k_sem_take(&transfer_release, K_SECONDS(3)));
+	}
 }
 
 static void on_complete(int status, void *user_data)
@@ -173,14 +180,14 @@ ZTEST(rzi_lorawan_fuota, test_session_and_image_access)
 	struct rzi_fuota_status status = {0};
 	uint8_t image[sizeof(fake_image)] = {0};
 	const struct rzi_lorawan_backend_event started = {
-		.type = RZI_LORAWAN_BACKEND_FUOTA,
-		.fuota.kind = RZI_LORAWAN_BACKEND_FUOTA_SESSION_STARTED,
-		.fuota.successful = true,
+		.kind = RZI_LORAWAN_BACKEND_FUOTA,
+		.payload.fuota.kind = RZI_LORAWAN_BACKEND_FUOTA_SESSION_STARTED,
+		.payload.fuota.successful = true,
 	};
 	const struct rzi_lorawan_backend_event done = {
-		.type = RZI_LORAWAN_BACKEND_FUOTA,
-		.fuota.kind = RZI_LORAWAN_BACKEND_FUOTA_TRANSFER_DONE,
-		.fuota.successful = true,
+		.kind = RZI_LORAWAN_BACKEND_FUOTA,
+		.payload.fuota.kind = RZI_LORAWAN_BACKEND_FUOTA_TRANSFER_DONE,
+		.payload.fuota.successful = true,
 	};
 
 	zassert_ok(rzi_fuota_register_callbacks(&fuota_callbacks));
@@ -194,13 +201,23 @@ ZTEST(rzi_lorawan_fuota, test_session_and_image_access)
 	zassert_equal(status.state, RZI_FUOTA_STATE_READY);
 	zassert_false(status.image_ready);
 
+	zassert_ok(k_sem_take(&keepalive, K_SECONDS(2)));
 	fake_sink(&started);
 	wait_for(1);
 	zassert_equal(atomic_get(&stats.state), RZI_FUOTA_STATE_TRANSFERRING);
+	zassert_equal(k_sem_take(&keepalive, K_MSEC(1100)), -EAGAIN);
+	for (size_t i = 0; i < CONFIG_RZI_LORAWAN_EVENT_QUEUE_SIZE; i++) {
+		fake_sink(&(struct rzi_lorawan_backend_event){
+			.kind = RZI_LORAWAN_BACKEND_STATE_CHANGED,
+			.payload.state = RZI_LORAWAN_PHASE_JOINED,
+		});
+	}
 	fake_sink(&done);
+	k_sem_give(&transfer_release);
 	wait_for(2);
 	zassert_equal(atomic_get(&stats.state), RZI_FUOTA_STATE_COMPLETE);
 	zassert_ok(atomic_get(&stats.complete));
+	zassert_equal(k_sem_take(&keepalive, K_MSEC(1100)), -EAGAIN);
 	zassert_ok(rzi_fuota_get_status(&status));
 	zassert_true(status.image_ready);
 	zassert_equal(status.image_size, sizeof(fake_image));

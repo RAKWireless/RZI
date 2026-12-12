@@ -71,12 +71,13 @@ static bool multicast_used[4];
 static bool joining;
 static bool session_joined;
 static bool tx_pending;
-static enum rzi_lorawan_event_txdone_status held_status;
+static enum rzi_lorawan_message_type held_type;
 
-static void publish_type(enum rzi_lorawan_backend_event_type type)
+static void publish_type(enum rzi_lorawan_event_type type)
 {
 	const struct rzi_lorawan_backend_event event = {
-		.type = type,
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = type,
 	};
 
 	fake_sink(&event);
@@ -106,7 +107,7 @@ static void join_attempt(struct k_work *work)
 		session_joined = true;
 	}
 	k_mutex_unlock(&lock);
-	publish_type(failed ? RZI_LORAWAN_BACKEND_JOINFAIL : RZI_LORAWAN_BACKEND_JOINED);
+	publish_type(failed ? RZI_LORAWAN_EVENT_JOINFAIL : RZI_LORAWAN_EVENT_JOINED);
 }
 
 void fake_complete_join(void)
@@ -154,6 +155,10 @@ static int fake_leave(void)
 {
 	k_mutex_lock(&lock, K_FOREVER);
 	fake_leave_calls++;
+	if (tx_pending) {
+		k_mutex_unlock(&lock);
+		return -RZI_ERR_BUSY;
+	}
 	joining = false;
 	session_joined = false;
 	(void)k_work_cancel_delayable(&join_work);
@@ -189,8 +194,12 @@ static int fake_deinit(void)
 void fake_complete_tx(void)
 {
 	const struct rzi_lorawan_backend_event event = {
-		.type = RZI_LORAWAN_BACKEND_TXDONE,
-		.tx_status = held_status,
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_TXDONE,
+		.payload.notification.event.txdone.message_type = held_type,
+		.payload.notification.event.txdone.status =
+			held_type == RZI_LORAWAN_MSG_CONFIRMED ? RZI_LORAWAN_EVENT_TXDONE_CONFIRMED
+							       : RZI_LORAWAN_EVENT_TXDONE_SENT,
 	};
 
 	tx_pending = false;
@@ -203,11 +212,38 @@ static int start_tx(enum rzi_lorawan_message_type type)
 		return -RZI_ERR_BUSY;
 	}
 	tx_pending = true;
-	held_status = type == RZI_LORAWAN_MSG_CONFIRMED ? RZI_LORAWAN_EVENT_TXDONE_CONFIRMED
-							: RZI_LORAWAN_EVENT_TXDONE_SENT;
+	held_type = type;
 	if (!fake_tx_hold) {
 		fake_complete_tx();
 	}
+	return 0;
+}
+
+uint8_t fake_frames_read;
+uint8_t fake_frames_available;
+int fake_downlink_error;
+
+static int fake_get_downlink(struct rzi_lorawan_downlink *frame, uint8_t *data, uint8_t *remaining)
+{
+	if (fake_downlink_error) {
+		return fake_downlink_error;
+	}
+	zassert_true(fake_frames_available > 0);
+	data[0] = 0xab;
+	data[1] = (uint8_t)(0xcd + fake_frames_read);
+	*frame = (struct rzi_lorawan_downlink){
+		.port = 3 + fake_frames_read,
+		.size = 2,
+		.rssi_dbm = -42,
+		.snr_db = 3,
+		.flags = RZI_LORAWAN_DOWNLINK_FPENDING,
+		.window = RZI_LORAWAN_RX_WINDOW_RX1,
+		.data_rate = RZI_LORAWAN_DR_10,
+		.frequency_hz = 923300000U,
+		.data = data,
+	};
+	fake_frames_read++;
+	*remaining = --fake_frames_available;
 	return 0;
 }
 
@@ -230,8 +266,9 @@ void fake_set_class_b_state(enum rzi_lorawan_class_b_state state)
 {
 	if (class_b_state != state) {
 		const struct rzi_lorawan_backend_event event = {
-			.type = RZI_LORAWAN_BACKEND_CLASS_B_STATUS,
-			.class_b = state,
+			.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+			.payload.notification.event.type = RZI_LORAWAN_EVENT_CLASS_B_STATUS,
+			.payload.notification.event.class_b_status.status = state,
 		};
 
 		class_b_state = state;
@@ -491,7 +528,10 @@ static int fake_set_ping_slot(uint8_t value)
 	note_setting(RZI_LORAWAN_PREJOIN_PING_SLOT_PERIODICITY);
 	fake_period_calls++;
 	if (fake_reset_on_period) {
-		const struct rzi_lorawan_backend_event reset = {.type = RZI_LORAWAN_BACKEND_RESET};
+		const struct rzi_lorawan_backend_event reset = {
+			.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+			.payload.notification.event.type = RZI_LORAWAN_EVENT_RESET,
+		};
 
 		fake_reset_on_period = false;
 		fake_sink(&reset);
@@ -613,10 +653,12 @@ static const struct rzi_lorawan_session_ops fake_session_ops = {
 static int fake_link_check_request(void)
 {
 	struct rzi_lorawan_backend_event event = {
-		.type = RZI_LORAWAN_BACKEND_LINK_CHECK,
-		.link_check.status = RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED,
-		.link_check.demod_margin = 10,
-		.link_check.gateway_count = 2,
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_LINK_CHECK,
+		.payload.notification.event.link_check.status =
+			RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED,
+		.payload.notification.event.link_check.demod_margin = 10,
+		.payload.notification.event.link_check.gateway_count = 2,
 	};
 
 	fake_sink(&event);
@@ -626,8 +668,10 @@ static int fake_link_check_request(void)
 static int fake_ping_slot_info_request(void)
 {
 	const struct rzi_lorawan_backend_event event = {
-		.type = RZI_LORAWAN_BACKEND_CLASS_B_PING_SLOT_INFO,
-		.class_b_ping_slot_info.status = RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED,
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO,
+		.payload.notification.event.class_b_ping_slot_info.status =
+			RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED,
 	};
 
 	fake_sink(&event);
@@ -637,8 +681,10 @@ static int fake_ping_slot_info_request(void)
 static int fake_device_time_request(void)
 {
 	struct rzi_lorawan_backend_event event = {
-		.type = RZI_LORAWAN_BACKEND_LORAWAN_MAC_TIME,
-		.lorawan_mac_time.status = RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED,
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_LORAWAN_MAC_TIME,
+		.payload.notification.event.lorawan_mac_time.status =
+			RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED,
 	};
 
 	network_time.gps_seconds = 1000;
@@ -776,8 +822,12 @@ static int fake_get_protocol_version(const char **version)
 	return 0;
 }
 
+static const struct rzi_lorawan_prejoin_ops fake_prejoin_ops = {
+	.get_region_data_rates = fake_region_rates,
+};
+
 const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
-	.prejoin_region_rates = IS_ENABLED(CONFIG_TEST_LORAWAN_PREJOIN) ? fake_region_rates : NULL,
+	.prejoin = IS_ENABLED(CONFIG_TEST_LORAWAN_PREJOIN) ? &fake_prejoin_ops : NULL,
 	.capabilities = FAKE_CAPABILITIES,
 	.base.init = fake_init,
 	.base.stop = fake_stop,
@@ -785,6 +835,7 @@ const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 	.base.join = fake_join,
 	.base.leave = fake_leave,
 	.base.send = fake_send,
+	.base.get_downlink = fake_get_downlink,
 	.base.set_class = fake_set_class,
 	.base.get_class = fake_get_class,
 	.base.is_joined = fake_is_joined,

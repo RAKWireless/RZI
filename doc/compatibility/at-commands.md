@@ -157,13 +157,15 @@ AT+APPKEY=00112233445566778899AABBCCDDEEFF
 
 ### Join
 
-The application must successfully call `rzi_lorawan_init(region)` before
+With USP, the application must call `rzi_init()` before starting AT.
+It must then successfully call `rzi_lorawan_init(region)` before
 `AT+JOIN` or `AT+JOIN=1` can start activation. A start command received
 while the service is stopped or initializing returns `AT_ERROR`. The host
 must send a new command once the service is ready. The RUI3 form
 `AT+JOIN=<start>:<auto_join>:<interval>:<attempts>` also accepts optional
 trailing fields. Only `start` affects the operation. On USP, a value of
-`0` cancels pending activation or leaves an active session.
+`0` calls `rzi_lorawan_leave()` to stop pending activation or leave an active
+session. The AT command also returns `OK` when the service is idle or stopped.
 
 `auto_join` (0 or 1), `interval` (7 through 255), and `attempts` (0 through
 255) are validated for RUI3 syntax compatibility. These values are ignored
@@ -186,7 +188,10 @@ A second start while a join is in progress returns `AT_BUSY_ERROR`.
 Confirmation and receive behavior are compatible with RUI3 for Class A:
 
 - `AT+CFM=0|1` selects unconfirmed or confirmed uplinks.
-- `AT+CFS=?` reports the result of the last confirmed uplink.
+- `AT+CFS=?` reports the last completed confirmed uplink. An ACK sets it to
+  1 and emits `+EVT:SEND_CONFIRMED_OK`. A missing ACK or NOT_SENT sets it to
+  0 and emits `+EVT:SEND_CONFIRMED_FAILED`. Rejected requests and unconfirmed
+  sends leave the previous result unchanged.
 - `AT+RECV=?` consumes and returns the last received application payload as
   `AT+RECV=<port>:<hex_payload>`. A second read returns an empty value unless a
   newer downlink has arrived.
@@ -326,8 +331,8 @@ and channel masks through Zephyr settings. AT and C APIs
 share this storage and restore path. `CONFIG_RZI_AT_NVM` additionally persists
 AT-owned system settings and enables RZI_STORAGE. The application must select
 and configure a settings backend, normally NVS. `ATR` deletes these values
-and restores devicetree defaults after reboot. Legacy AT radio keys migrate
-on first read; see [lorawan-api.md](../api/lorawan.md).
+and restores devicetree defaults after reboot. The service reads radio settings
+only from the [LoRaWAN namespace](../api/storage.md#shared-lorawan-configuration).
 
 Credential read commands intentionally match RUI3 and expose keys in plaintext.
 Products that require secret readout protection must enforce it in their

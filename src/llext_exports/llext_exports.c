@@ -56,7 +56,6 @@ EXPORT_SYMBOL(rzi_lorawan_set_app_skey);
 EXPORT_SYMBOL(rzi_lorawan_get_activation);
 EXPORT_SYMBOL(rzi_lorawan_set_activation);
 EXPORT_SYMBOL(rzi_lorawan_join);
-EXPORT_SYMBOL(rzi_lorawan_cancel_join);
 EXPORT_SYMBOL(rzi_lorawan_leave);
 EXPORT_SYMBOL(rzi_lorawan_send);
 EXPORT_SYMBOL(rzi_lorawan_get_link_check_mode);

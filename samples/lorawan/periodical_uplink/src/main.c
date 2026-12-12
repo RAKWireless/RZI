@@ -34,9 +34,13 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 	int rc;
 
 	ARG_UNUSED(user_data);
+	if (event->missed_events) {
+		LOG_WRN("Event %u skipped %u earlier notifications", (unsigned int)event->type,
+			(unsigned int)event->missed_events);
+	}
 	switch (event->type) {
 	case RZI_LORAWAN_EVENT_RESET:
-		LOG_INF("RESET: count %u", (unsigned int)event->modem_reset_count);
+		LOG_INF("RESET: count %u", (unsigned int)event->reset.count);
 		break;
 	case RZI_LORAWAN_EVENT_JOINED:
 		LOG_INF("Joined");
@@ -65,7 +69,7 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 	case RZI_LORAWAN_EVENT_TXDONE: {
 		const char *status = "UNKNOWN";
 
-		switch (event->tx.status) {
+		switch (event->txdone.status) {
 		case RZI_LORAWAN_EVENT_TXDONE_SENT:
 			status = "SENT";
 			break;
@@ -79,17 +83,18 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 			break;
 		}
 
-		if (event->tx.error == 0) {
+		if (event->txdone.error == 0) {
 			LOG_INF("TXDONE: %s", status);
 		} else {
-			LOG_WRN("TXDONE: %s (%s)", status, rzi_err_str(event->tx.error));
+			LOG_WRN("TXDONE: %s (%s)", status, rzi_err_str(event->txdone.error));
 		}
+		k_work_reschedule(&uplink_work, K_MSEC(UPLINK_INTERVAL_MS));
 		break;
 	}
 	case RZI_LORAWAN_EVENT_DOWNDATA:
-		LOG_INF("DOWNDATA: port %u, %u bytes, RSSI %d dBm, SNR %d/4 dB",
-			event->downlink.port, (unsigned int)event->downlink.size,
-			event->downlink.rssi_dbm, event->downlink.snr_quarter_db);
+		LOG_INF("DOWNDATA: port %u, %u bytes, RSSI %d dBm, SNR %d dB", event->downlink.port,
+			(unsigned int)event->downlink.size, event->downlink.rssi_dbm,
+			event->downlink.snr_db);
 		LOG_INF("Receive window %u", (unsigned int)event->downlink.window);
 		if (event->downlink.size > 0) {
 			LOG_HEXDUMP_INF(event->downlink.data, event->downlink.size,
@@ -119,7 +124,7 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 		}
 		break;
 	case RZI_LORAWAN_EVENT_CLASS_B_STATUS:
-		switch (event->class_b) {
+		switch (event->class_b_status.status) {
 		case RZI_LORAWAN_CLASS_B_IDLE:
 			LOG_INF("CLASS_B: NOT_READY");
 			break;
@@ -131,14 +136,16 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 		}
 		break;
 	case RZI_LORAWAN_EVENT_REGIONAL_DUTY_CYCLE:
-		LOG_INF("REGIONAL_DUTY_CYCLE: %s", event->duty_cycle_limited ? "limited" : "clear");
+		LOG_INF("REGIONAL_DUTY_CYCLE: %s",
+			event->regional_duty_cycle.status ? "limited" : "clear");
 		break;
 	case RZI_LORAWAN_EVENT_NO_DOWNLINK_THRESHOLD:
-		if ((event->no_downlink & RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_ADR_BACKOFF_END) !=
-		    0U) {
+		if ((event->no_downlink.status &
+		     RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_ADR_BACKOFF_END) != 0U) {
 			LOG_WRN("NO_DOWNLINK_THRESHOLD: ADR backoff ended");
 		}
-		if ((event->no_downlink & RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_USER_THRESHOLD) != 0U) {
+		if ((event->no_downlink.status &
+		     RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_USER_THRESHOLD) != 0U) {
 			LOG_WRN("NO_DOWNLINK_THRESHOLD: user threshold reached");
 		}
 		break;
@@ -177,8 +184,6 @@ static void uplink_work_handler(struct k_work *work)
 	if (rc == 0) {
 		LOG_INF("Uplink %u accepted on port %d", uplink_counter, UPLINK_PORT);
 		uplink_counter++;
-		/* Keep the cadence independent of TXDONE. The stack rejects overlapping sends. */
-		k_work_schedule(&uplink_work, K_MSEC(UPLINK_INTERVAL_MS));
 	} else if (rc == -RZI_ERR_BUSY) {
 		LOG_WRN("Uplink request busy; retry scheduled");
 		k_work_schedule(&uplink_work, K_MSEC(RETRY_DELAY_MS));

@@ -8,7 +8,6 @@
 #include <errno.h>
 #include <string.h>
 
-#include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/atomic.h>
@@ -123,9 +122,18 @@ static void notify_session_started(void)
 }
 
 #if CONFIG_RZI_LORAWAN_FUOTA_KEEPALIVE_INTERVAL_S > 0
+static bool keepalive_allowed(void)
+{
+	return atomic_get(&active) &&
+	       (state == RZI_FUOTA_STATE_READY || state == RZI_FUOTA_STATE_FAILED);
+}
+
 static void schedule_keepalive(void)
 {
-	k_work_schedule(&keepalive_work, K_SECONDS(CONFIG_RZI_LORAWAN_FUOTA_KEEPALIVE_INTERVAL_S));
+	if (keepalive_allowed()) {
+		k_work_schedule(&keepalive_work,
+				K_SECONDS(CONFIG_RZI_LORAWAN_FUOTA_KEEPALIVE_INTERVAL_S));
+	}
 }
 
 static void cancel_keepalive(void)
@@ -146,16 +154,17 @@ static void keepalive_work_handler(struct k_work *work)
 	int rc;
 
 	ARG_UNUSED(work);
-	if (!atomic_get(&active) || state == RZI_FUOTA_STATE_TRANSFERRING ||
-	    state == RZI_FUOTA_STATE_APPLYING) {
-		return;
+	/* Serialize submission and rearming with session changes and cancellation. */
+	k_mutex_lock(&lock, K_FOREVER);
+	if (keepalive_allowed()) {
+		rc = rzi_lorawan_send(CONFIG_RZI_LORAWAN_FUOTA_KEEPALIVE_PORT, payload,
+				      sizeof(payload), RZI_LORAWAN_MSG_UNCONFIRMED);
+		if (rc != 0 && rc != -RZI_ERR_BUSY && rc != -RZI_ERR_NOT_READY) {
+			LOG_WRN("FUOTA keepalive rejected: %d", rc);
+		}
+		schedule_keepalive();
 	}
-	rc = rzi_lorawan_send(CONFIG_RZI_LORAWAN_FUOTA_KEEPALIVE_PORT, payload, sizeof(payload),
-			      RZI_LORAWAN_MSG_UNCONFIRMED);
-	if (rc != 0 && rc != -RZI_ERR_BUSY && rc != -RZI_ERR_NOT_READY) {
-		LOG_WRN("FUOTA keepalive rejected: %d", rc);
-	}
-	schedule_keepalive();
+	k_mutex_unlock(&lock);
 }
 #else
 static void schedule_keepalive(void)
@@ -295,9 +304,9 @@ static void handle_joined(void)
 	schedule_keepalive();
 }
 
-static void handle_fuota_event(const struct rzi_lorawan_backend_event *event)
+static void handle_fuota_event(const struct rzi_lorawan_backend_fuota_event *event)
 {
-	switch (event->fuota.kind) {
+	switch (event->kind) {
 	case RZI_LORAWAN_BACKEND_FUOTA_CLOCK_SYNCED:
 		LOG_INF("FUOTA ALCSync clock synchronized");
 		break;
@@ -311,13 +320,13 @@ static void handle_fuota_event(const struct rzi_lorawan_backend_event *event)
 		break;
 	case RZI_LORAWAN_BACKEND_FUOTA_SESSION_ENDED:
 		if (state == RZI_FUOTA_STATE_TRANSFERRING && !image_ready) {
-			schedule_keepalive();
 			set_state_locked(RZI_FUOTA_STATE_READY);
+			schedule_keepalive();
 		}
 		break;
 	case RZI_LORAWAN_BACKEND_FUOTA_TRANSFER_DONE:
-		if (event->fuota.successful) {
-			int rc = detect_image_size(event->fuota.image_size);
+		if (event->successful) {
+			int rc = detect_image_size(event->image_size);
 
 			image_ready = true;
 			last_error = rc == -RZI_ERR_NO_DATA ? 0 : rc;
@@ -490,19 +499,22 @@ static void fuota_on_event(const struct rzi_lorawan_backend_event *event)
 	}
 
 	k_mutex_lock(&lock, K_FOREVER);
-	switch (event->type) {
-	case RZI_LORAWAN_BACKEND_JOINED:
-		handle_joined();
+	switch (event->kind) {
+	case RZI_LORAWAN_BACKEND_PUBLIC:
+		if (event->payload.notification.event.type == RZI_LORAWAN_EVENT_JOINED) {
+			handle_joined();
+		}
 		break;
 	case RZI_LORAWAN_BACKEND_STATE_CHANGED:
-		if (event->state == RZI_LORAWAN_PHASE_READY && state != RZI_FUOTA_STATE_IDLE) {
+		if (event->payload.state == RZI_LORAWAN_PHASE_READY &&
+		    state != RZI_FUOTA_STATE_IDLE) {
 			cancel_keepalive();
 			image_ready = false;
 			set_state_locked(RZI_FUOTA_STATE_IDLE);
 		}
 		break;
 	case RZI_LORAWAN_BACKEND_FUOTA:
-		handle_fuota_event(event);
+		handle_fuota_event(&event->payload.fuota);
 		break;
 	default:
 		break;
@@ -552,17 +564,10 @@ static void fuota_on_deinit(void)
 	k_mutex_unlock(&lock);
 }
 
-static int fuota_register(void)
-{
-	static const struct rzi_lorawan_service service = {
-		.on_initialized = fuota_on_initialized,
-		.on_stopping = fuota_on_stopping,
-		.on_stopped = fuota_on_stopped,
-		.on_deinit = fuota_on_deinit,
-		.on_event = fuota_on_event,
-	};
-
-	return rzi_lorawan_register_service(&service);
-}
-
-SYS_INIT(fuota_register, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
+RZI_LORAWAN_SERVICE_DEFINE(fuota_service) = {
+	.on_initialized = fuota_on_initialized,
+	.on_stopping = fuota_on_stopping,
+	.on_stopped = fuota_on_stopped,
+	.on_deinit = fuota_on_deinit,
+	.on_event = fuota_on_event,
+};

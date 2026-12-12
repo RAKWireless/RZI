@@ -33,8 +33,6 @@ struct rzi_at_lorawan_last_downlink {
 struct rzi_at_lorawan_context {
 	/** Last confirmed-uplink result exposed by AT+CFS. */
 	atomic_t confirmation_status;
-	/** Confirmation mode captured for the outstanding uplink. */
-	atomic_t tx_confirmed;
 	/** Protects retained downlink state. */
 	struct k_mutex state_lock;
 	/** Most recent unread application downlink. */

@@ -32,6 +32,15 @@ config RZI_LORA_BACKEND_USP
 
 endchoice
 
+config RZI_LORA_USP_RX_QUEUE_SIZE
+	int "Buffered P2P receive packets"
+	depends on RZI_LORA_BACKEND_USP
+	range 1 64
+	default 2
+	help
+	  Number of received packets held until the next poll. When full,
+	  the backend counts and drops the newest packet.
+
 config RZI_LORA_USP_RX_IRQ_WAKE
 	bool "Allow system STOP while P2P receive is listening (radio IRQ wake)"
 	depends on RZI_LORA_BACKEND_USP && PM

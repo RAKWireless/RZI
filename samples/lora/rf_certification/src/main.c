@@ -7,6 +7,7 @@
 #include <zephyr/random/random.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
+#include <rzi/init.h>
 #include <rzi/lora/lora.h>
 
 LOG_MODULE_REGISTER(rzi_rf_certification, LOG_LEVEL_INF);
@@ -283,6 +284,12 @@ int main(void)
 {
 	uint32_t counter = 0;
 	int rc;
+
+	rc = rzi_init();
+	if (rc != 0) {
+		LOG_ERR("rzi_init failed: %s", rzi_err_str(rc));
+		return rc;
+	}
 
 	memcpy(payload, HEADER, HEADER_SIZE);
 	for (size_t i = HEADER_SIZE; i < sizeof(payload); ++i) {

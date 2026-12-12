@@ -4,6 +4,7 @@
  * @file
  * @brief Exercise USP raw LoRa initialization without the RZI LoRaWAN service.
  */
+#include <rzi/init.h>
 #include <rzi/lora/lora.h>
 #include <zephyr/sys/printk.h>
 #include <zephyr/sys/util.h>
@@ -13,8 +14,13 @@ BUILD_ASSERT(!IS_ENABLED(CONFIG_RZI_LORAWAN));
 
 int main(void)
 {
-	int rc = rzi_lora_init(RZI_LORA_MOD_LORA);
+	int rc = rzi_init();
 
+	if (rc != 0) {
+		printk("rzi_init: %d\n", rc);
+		return rc;
+	}
+	rc = rzi_lora_init(RZI_LORA_MOD_LORA);
 	printk("rzi_lora_init: %d\n", rc);
 	return rc;
 }

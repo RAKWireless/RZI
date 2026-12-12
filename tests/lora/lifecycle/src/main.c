@@ -25,6 +25,7 @@ ZTEST(rzi_lora_lifecycle, test_stop_restart_and_deinit_contract)
 	zassert_ok(rzi_lora_register_callbacks(&callbacks));
 	zassert_ok(rzi_lora_init(RZI_LORA_MOD_LORA));
 	zassert_true(rzi_lora_is_active());
+	zassert_equal(rzi_lora_get_rx_drops(), 0U);
 	zassert_ok(rzi_lora_send(&payload, sizeof(payload)));
 	zassert_equal(atomic_get(&tx_callbacks), 1);
 
@@ -33,6 +34,7 @@ ZTEST(rzi_lora_lifecycle, test_stop_restart_and_deinit_contract)
 	zassert_ok(rzi_lora_stop());
 	zassert_ok(rzi_lora_init(RZI_LORA_MOD_FSK));
 	zassert_true(rzi_lora_is_active());
+	zassert_equal(rzi_lora_get_rx_drops(), 0U);
 	zassert_ok(rzi_lora_send(&payload, sizeof(payload)));
 	zassert_equal(atomic_get(&tx_callbacks), 2);
 

@@ -117,7 +117,7 @@ Radio IRQ -> board callback -> modem HAL -> radio planner IRQ flag
 USP thread:
   RAC handles IRQ -> MAC completion / RX windows
   -> LBM raises TXDONE -> modem_event_callback()
-  -> smtc_modem_get_event() -> backend handle_event()
+  -> smtc_modem_get_event() -> rzi_lorawan_usp_on_event()
   -> clear tx_pending -> publish backend result to fixed queue
 
 RZI dispatcher:
@@ -134,12 +134,16 @@ holds around `smtc_modem_run_engine()` and `smtc_rac_run_engine()`, so
 processes newly queued work immediately instead of waiting for its next
 timeout.
 
-`modem_event_callback()` and the handler installed with
-`rzi_usp_set_event_handler()` normally run in the USP thread with the lock
-held. If LBM reported RESET before a handler was installed, registration
-delivers the saved event synchronously on the registering thread under the
-same lock. Neither path may wait for the USP thread. Public RZI callbacks
-run later on the dispatcher.
+During startup, callers wait for the USP thread to finish HAL initialization
+without holding the engine mutex. They then recheck readiness under that
+mutex so only one caller starts RAC and LBM. An already initialized platform
+needs neither the wait nor the lock.
+
+LBM signals its startup RESET inside `smtc_modem_init()`. The platform
+reads it under the same lock, but LoRaWAN does not replay it when started.
+Raw LoRa receives its completions from RAC instead.
+Later LBM events can arrive inside a modem API call or on the engine thread;
+public LoRaWAN callbacks run on the RZI dispatcher in either case.
 
 ## Relation to the usp_zephyr samples
 

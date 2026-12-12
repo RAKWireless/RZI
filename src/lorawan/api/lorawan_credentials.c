@@ -519,9 +519,9 @@ int rzi_lorawan_credentials_set_channel_mask(const uint16_t *mask)
 	return rc;
 }
 
-int rzi_lorawan_credentials_build_config(struct rzi_lorawan_join_config *config)
+int rzi_lorawan_credentials_build_config(enum rzi_lorawan_region region,
+					 struct rzi_lorawan_join_config *config)
 {
-	enum rzi_lorawan_region region;
 	int rc = rzi_lorawan_check_thread();
 
 	if (rc != 0) {
@@ -529,10 +529,6 @@ int rzi_lorawan_credentials_build_config(struct rzi_lorawan_join_config *config)
 	}
 	if (config == NULL) {
 		return -RZI_ERR_INVALID;
-	}
-	rc = rzi_lorawan_get_region(&region);
-	if (rc != 0) {
-		return rc;
 	}
 
 	k_mutex_lock(&credential_lock, K_FOREVER);

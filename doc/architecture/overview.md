@@ -213,11 +213,12 @@ include/rzi/
 ```
 
 `err.h`, `init.h`, `version.h`, `network_mode.h`, and the lorawan, at, storage,
-and power headers are implemented. `rzi_init()` eagerly prepares parameter-free shared
-infrastructure such as storage so applications can fail early during boot.
+and power headers are implemented. `rzi_init()` prepares storage and the
+shared USP engine when enabled. USP radio applications must call it before
+starting either service.
 Services that require application configuration or own active hardware
-resources retain independent lifecycle APIs. Shared dependencies may also
-initialize lazily. `diagnostics/diagnostics.h` is still planned.
+resources retain independent lifecycle APIs. `diagnostics/diagnostics.h`
+is still planned.
 
 ## 6. LoRaWAN service
 
@@ -240,10 +241,18 @@ to subscribers outside the modem callback context. The private contract in
 `src/lorawan/backend/lorawan_backend.h` is implemented by one source under
 `src/lorawan/backend/`. Optional capability groups are typed ops tables hung
 directly on that contract; a NULL pointer means the backend does not implement
-the group. Optional services attach through `rzi_lorawan_register_service()` in
-`src/lorawan/lorawan_service.h`. The LoRaWAN service fans those hooks out after
-start and on every dispatched event; it does not name FUOTA or include service
-headers.
+the group. Optional services use `RZI_LORAWAN_SERVICE_DEFINE()` from
+`src/lorawan/lorawan_service.h` to place their hooks in a read-only Zephyr
+iterable section. The core walks this section for lifecycle and event hooks.
+It holds no registry lock and needs no runtime registration or table copies.
+
+When nested, the core acquires `lifecycle_lock`, `dispatch_lock`, then
+`state_lock`. Configuration and session changes share `state_lock`. The
+dispatcher uses a separate spinlock to copy the bounded subscriber table.
+It holds no locks while it calls public LoRaWAN subscribers. Stop holds only
+the lifecycle lock while it waits for the dispatcher to finish pending
+uplink completions and callbacks.
+
 FUOTA operations live in `src/lorawan/backend/ops/lorawan_fuota_ops.h` with the
 other backend ops tables.
 See [lorawan-api.md](../api/lorawan.md) for the normative API and concurrency

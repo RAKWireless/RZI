@@ -135,6 +135,8 @@ __must_check int rzi_at_register(const struct rzi_at_command *commands, size_t c
  *
  * @param io Synchronous output binding.
  *
+ * @pre If the AT worker uses USP radio commands, rzi_init() has succeeded.
+ *
  * @retval 0 Initialized.
  * @retval -RZI_ERR_INVALID io or write is NULL.
  * @retval -RZI_ERR_ALREADY The service has already been initialized.

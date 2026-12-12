@@ -16,25 +16,39 @@
 
 #define RZI_LORAWAN_USP_STACK_ID 0
 
-/** Take the USP lock; fails with -RZI_ERR_NOT_READY before LBM reported RESET. */
-int rzi_lorawan_usp_enter(void);
-/** Release the lock taken by rzi_lorawan_usp_enter() and return rc. */
-int rzi_lorawan_usp_finish(int rc);
+/** Acquire the USP lock and check service readiness under it.
+ * Returns 0 with the lock held, or -RZI_ERR_NOT_READY with the lock released.
+ */
+int rzi_lorawan_usp_lock(void);
+/** Release the held USP lock and return rc unchanged. */
+int rzi_lorawan_usp_unlock(int rc);
 /** With the lock held: -RZI_ERR_NOT_JOINED unless a session is active. */
 int rzi_lorawan_usp_require_joined(void);
+
+/* Event state and routing. Call under the USP lock, except for the FIFO reader. */
+void rzi_lorawan_usp_reset_traffic(void);
+void rzi_lorawan_usp_set_event_sink(rzi_lorawan_event_sink_t sink);
+bool rzi_lorawan_usp_events_active(void);
 void rzi_lorawan_usp_publish(const struct rzi_lorawan_backend_event *event);
-void rzi_lorawan_usp_handle_mac_result(const smtc_modem_event_t *source);
 bool rzi_lorawan_usp_tx_pending(void);
-/* Called under the USP lock after LBM accepts an uplink. */
-void rzi_lorawan_usp_uplink_accepted(void);
-enum rzi_lorawan_class_b_state rzi_lorawan_usp_class_b_state(void);
+void rzi_lorawan_usp_uplink_accepted(enum rzi_lorawan_message_type type);
+int usp_get_downlink(struct rzi_lorawan_downlink *downlink, uint8_t *data, uint8_t *remaining);
 
+/* Device class operations and modem notifications. */
 int usp_get_class(enum rzi_lorawan_class *device_class);
-uint16_t rzi_usp_region_rate_mask(void);
-
 int usp_set_class(enum rzi_lorawan_class device_class);
-int usp_is_busy(bool *busy);
+void rzi_lorawan_usp_reset_class(void);
+void rzi_lorawan_usp_handle_class_b_status(const smtc_modem_event_t *source);
+void rzi_lorawan_usp_handle_mac_result(const smtc_modem_event_t *source);
 
+#ifdef CONFIG_RZI_LORAWAN_FUOTA
+void rzi_lorawan_usp_fuota_register(bool enable);
+void rzi_lorawan_usp_fuota_reset_image(void);
+void rzi_lorawan_usp_handle_fuota_event(const smtc_modem_event_t *source);
+extern const struct rzi_lorawan_fuota_ops usp_fuota_ops;
+#endif
+
+/* Operation tables assembled in lorawan_backend_usp.c. */
 extern const struct rzi_lorawan_network_ops usp_network_ops;
 extern const struct rzi_lorawan_session_ops usp_session_ops;
 extern const struct rzi_lorawan_class_b_ops usp_class_b_ops;

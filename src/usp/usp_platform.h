@@ -8,17 +8,11 @@
 #define RZI_USP_PLATFORM_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include <smtc_modem_api.h>
 
 struct device;
-
-/**
- * Called in the USP thread with the USP lock held, once per LBM event.
- * @p event is NULL and @p error is a negative RZI_ERR_* value when the
- * event queue could not be read.
- */
-typedef void (*rzi_usp_event_handler_t)(const smtc_modem_event_t *event, int error);
 
 /**
  * Initialize the USP platform, the radio access controller and LoRa Basics
@@ -37,12 +31,13 @@ void rzi_usp_lock(void);
 /** Release rzi_usp_lock() and wake the engine to process queued work. */
 void rzi_usp_unlock(void);
 
-/**
- * Install the LBM event consumer with the USP lock held.
- * An actual RESET received without a handler is delivered once, with its payload.
- * Returns true if the modem already reset and there is no pending RESET to deliver.
- */
-bool rzi_usp_set_event_handler(rzi_usp_event_handler_t handler);
+/** True only after the public initializer has successfully started the platform. */
+bool rzi_usp_is_ready(void);
+
+/** Built-in LoRaWAN consumer, called under the USP lock. */
+void rzi_lorawan_usp_on_event(const smtc_modem_event_t *event);
+/** Report a failed modem read or an invalid event to the active service. */
+void rzi_lorawan_usp_on_error(int error);
 
 /** Map an LBM return code to 0 or a negative RZI_ERR_* value. */
 int rzi_usp_result(smtc_modem_return_code_t rc);

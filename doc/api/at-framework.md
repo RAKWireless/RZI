@@ -51,6 +51,10 @@ adapters must follow the same dependency direction. The BLE UART adapter is a
 reserved `0.0.0` boundary based on RUI3 `SERIAL_BLE0` and is not compiled.
 Zephyr USB CDC ACM uses the implemented UART adapter.
 
+For a USP radio command package, call `rzi_init()` successfully before
+starting the AT service or UART adapter. The worker can run radio commands
+as soon as it starts; it does not initialize the shared radio engine.
+
 The authoritative list of implemented commands and the compatibility limits of
 each command are documented in
 [`at-command-compatibility.md`](../compatibility/at-commands.md).

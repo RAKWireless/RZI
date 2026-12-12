@@ -9,6 +9,7 @@
 #include <rzi/at/at.h>
 #include <rzi/at/uart.h>
 #include <rzi/err.h>
+#include <rzi/init.h>
 #include <rzi/lorawan/lorawan.h>
 #include <rzi/version.h>
 
@@ -49,9 +50,14 @@ int main(void)
 		}
 	}
 
-	/* The AT service owns the UART from here on. */
-	int rc = rzi_at_uart_init(at_uart);
+	int rc = rzi_init();
 
+	if (rc != 0) {
+		return rc;
+	}
+
+	/* AT extensions may use the radio as soon as the worker starts. */
+	rc = rzi_at_uart_init(at_uart);
 	if (rc != 0) {
 		return rc;
 	}

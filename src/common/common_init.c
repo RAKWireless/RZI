@@ -11,6 +11,10 @@
 
 #include <rzi/err.h>
 
+#if defined(CONFIG_RZI_USP)
+#include "usp_platform.h"
+#endif
+
 #if defined(CONFIG_RZI_STORAGE)
 #include <rzi/storage/storage.h>
 #endif
@@ -25,6 +29,11 @@ int rzi_init(void)
 
 #if defined(CONFIG_RZI_STORAGE)
 	rc = rzi_storage_init();
+#endif
+#if defined(CONFIG_RZI_USP)
+	if (rc == 0) {
+		rc = rzi_usp_init();
+	}
 #endif
 	return rc;
 }

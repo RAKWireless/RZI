@@ -12,6 +12,9 @@
 
 #include <rzi/lorawan/lorawan.h>
 
+/** Account for missing modem notifications or missing FIFO frames. */
+void rzi_lorawan_note_modem_loss(unsigned int count, bool downlink);
+
 /* Call after checking the setter's input and backend capability. */
 int rzi_lorawan_prejoin_set(enum rzi_lorawan_prejoin_setting setting, uint8_t value,
 			    const uint8_t *distribution);
@@ -77,7 +80,7 @@ int rzi_lorawan_credentials_get_channel_mask(uint16_t *mask, bool *set);
 /** Store and persist a validated channel mask, or clear it when mask is NULL. */
 int rzi_lorawan_credentials_set_channel_mask(const uint16_t *mask);
 
-/* Caller serializes region access with config_lock. */
+/* Caller serializes region access with state_lock. */
 int rzi_lorawan_config_get_region(enum rzi_lorawan_region *region);
 int rzi_lorawan_config_set_region(enum rzi_lorawan_region region);
 int rzi_lorawan_config_get_net_id(uint32_t *net_id);
@@ -96,7 +99,8 @@ enum rzi_lorawan_uplink_mac_request {
 /** Read the optional MAC requests to schedule for an accepted uplink. */
 uint8_t rzi_lorawan_get_uplink_mac_requests(void);
 /** Fill one backend join configuration from the stored credentials. */
-int rzi_lorawan_credentials_build_config(struct rzi_lorawan_join_config *config);
+int rzi_lorawan_credentials_build_config(enum rzi_lorawan_region region,
+					 struct rzi_lorawan_join_config *config);
 
 /** Mark whether a join sequence currently owns the stored credentials. */
 void rzi_lorawan_credentials_set_join_active(bool active);

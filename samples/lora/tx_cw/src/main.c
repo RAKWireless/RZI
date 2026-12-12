@@ -3,6 +3,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <rzi/init.h>
 #include <rzi/lora/lora.h>
 
 LOG_MODULE_REGISTER(rzi_tx_cw, LOG_LEVEL_INF);
@@ -11,6 +12,12 @@ int main(void)
 {
 	const uint32_t duration_ms = CONFIG_APP_TX_CW_DURATION_S * MSEC_PER_SEC;
 	int rc;
+
+	rc = rzi_init();
+	if (rc != 0) {
+		LOG_ERR("rzi_init failed: %s", rzi_err_str(rc));
+		return rc;
+	}
 
 	LOG_INF("RZI continuous-wave test: %d Hz, %d dBm", CONFIG_APP_TX_CW_FREQUENCY_HZ,
 		CONFIG_APP_TX_CW_POWER_DBM);

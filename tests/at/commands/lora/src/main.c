@@ -78,7 +78,10 @@ static int fake_init(enum rzi_lorawan_region region, bool bypass, rzi_lorawan_ev
 
 static int fake_join(const struct rzi_lorawan_join_config *config)
 {
-	const struct rzi_lorawan_backend_event event = {.type = RZI_LORAWAN_BACKEND_JOINED};
+	const struct rzi_lorawan_backend_event event = {
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_JOINED,
+	};
 
 	ARG_UNUSED(config);
 	atomic_inc(&join_calls);
@@ -100,8 +103,9 @@ static int fake_send(uint8_t port, const uint8_t *data, size_t size,
 	ARG_UNUSED(data);
 	ARG_UNUSED(size);
 	const struct rzi_lorawan_backend_event event = {
-		.type = RZI_LORAWAN_BACKEND_TXDONE,
-		.tx_status = RZI_LORAWAN_EVENT_TXDONE_SENT,
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_TXDONE,
+		.payload.notification.event.txdone.status = RZI_LORAWAN_EVENT_TXDONE_SENT,
 	};
 
 	ARG_UNUSED(type);
@@ -288,7 +292,7 @@ ZTEST(rzi_at_lora_command, test_p2p_between_uplinks_preserves_join)
 	send_command("AT+JOIN\r", "+EVT:JOINED");
 	send_command("AT+SEND=10:AA\r", "+EVT:TX_DONE");
 	send_command("AT+PSEND=BEEF\r", "+EVT:TXP2P DONE");
-	send_command("AT+PRECV=500\r", "RXP2P:-80:0:BEEF");
+	send_command("AT+PRECV=500\r", "RXP2P:-80:-7:BEEF");
 	send_command("AT+NJS=?\r", "AT+NJS=1");
 	send_command("AT+SEND=10:BB\r", "+EVT:TX_DONE");
 	zassert_equal(atomic_get(&join_calls), before + 1);
@@ -302,7 +306,7 @@ ZTEST(rzi_at_lora_command, test_default_mode_stops_old_rx_and_allows_p2p)
 	send_command("AT+PRECV=?\r", "AT+PRECV=0\r\nOK");
 	send_command("AT+PSEND=AABB\r", "TXP2P DONE");
 	zassert_equal(active_modulation, RZI_LORA_MOD_LORA);
-	send_command("AT+PRECV=1200\r", "RXP2P:-80:0:AABB");
+	send_command("AT+PRECV=1200\r", "RXP2P:-80:-7:AABB");
 	send_command("AT+NWM=0\r", "\r\nOK\r\n");
 	assert_lora_restored();
 }

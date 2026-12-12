@@ -7,6 +7,8 @@
 #ifndef RZI_LORAWAN_SERVICE_H
 #define RZI_LORAWAN_SERVICE_H
 
+#include <zephyr/sys/iterable_sections.h>
+
 #include "backend/lorawan_backend.h"
 
 /**
@@ -28,12 +30,8 @@ struct rzi_lorawan_service {
 	void (*on_event)(const struct rzi_lorawan_backend_event *event);
 };
 
-/**
- * @brief Attach one optional LoRaWAN service.
- *
- * @param service Static-lifetime hook table.
- * @return Zero on success, otherwise a negative RZI_ERR_* value.
- */
-int rzi_lorawan_register_service(const struct rzi_lorawan_service *service);
+/** Define immutable hooks in ROM, available before the first LoRaWAN init. */
+#define RZI_LORAWAN_SERVICE_DEFINE(name)                                                           \
+	static const STRUCT_SECTION_ITERABLE(rzi_lorawan_service, name)
 
 #endif /* RZI_LORAWAN_SERVICE_H */

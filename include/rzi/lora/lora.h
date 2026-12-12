@@ -89,10 +89,10 @@ struct rzi_lora_callbacks {
 	 * @param data Decrypted payload bytes.
 	 * @param size Number of bytes in data.
 	 * @param rssi_dbm RSSI in dBm.
-	 * @param snr_quarter_db SNR in quarter-dB units.
+	 * @param snr_db SNR in whole dB.
 	 * @param user_data Pointer from this table.
 	 */
-	void (*rx_done)(const uint8_t *data, size_t size, int16_t rssi_dbm, int8_t snr_quarter_db,
+	void (*rx_done)(const uint8_t *data, size_t size, int16_t rssi_dbm, int8_t snr_db,
 			void *user_data);
 	/** Opaque pointer passed to every callback. */
 	void *user_data;
@@ -102,7 +102,8 @@ struct rzi_lora_callbacks {
  * @brief Register P2P callbacks.
  *
  * The table is copied before this function returns. A NULL function pointer
- * disables that notification.
+ * disables that notification. A delivery already in progress retains its
+ * previous callback and user_data until the callback returns.
  *
  * @param callbacks Callback table.
  *
@@ -116,6 +117,8 @@ __must_check int rzi_lora_register_callbacks(const struct rzi_lora_callbacks *ca
 
 /**
  * @brief Initialize the raw LoRa service in LoRa or FSK mode.
+ *
+ * @pre With the USP backend, rzi_init() has returned successfully.
  *
  * @param modulation Physical modulation used by later send and receive calls.
  *
@@ -260,6 +263,12 @@ bool rzi_lora_receive_active(void);
  * @note Thread context only.
  */
 void rzi_lora_poll(void);
+
+/**
+ * @brief Read the number of P2P packets dropped because the receive queue was full.
+ * @return Cumulative count since boot, wrapping at 32 bits. Zero for unbuffered backends.
+ */
+uint32_t rzi_lora_get_rx_drops(void);
 
 /**
  * @brief Start an RSSI measurement test.

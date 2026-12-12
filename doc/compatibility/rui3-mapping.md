@@ -48,7 +48,7 @@ Feature mapping does not promise signature, error, or timing compatibility. Mapp
 | `service_lora_get_cfm(void)` | `rzi_lorawan_get_confirmed(bool *enabled)` | Mapped | Stores the confirmation default; send still takes an explicit message type. |
 | `service_lora_set_cfm(SERVICE_LORA_CONFIRM_MODE cfm)` | `rzi_lorawan_set_confirmed(bool enabled)` | Mapped | Stores the confirmation default; send still takes an explicit message type. |
 | `service_lora_get_cfs(void)` | `rzi_lorawan_register_callbacks(const struct rzi_lorawan_callbacks *callbacks)` | Partial | No last-confirmation getter. Consume TXDONE status/error and retain results in the application. |
-| `service_lora_join(int32_t param1, int32_t param2, int32_t param3, int32_t param4)` | `rzi_lorawan_join(void)` / `rzi_lorawan_cancel_join(void)` | Partial | Use separate operations for start and cancel. The backend owns the retry policy. |
+| `service_lora_join(int32_t param1, int32_t param2, int32_t param3, int32_t param4)` | `rzi_lorawan_join(void)` / `rzi_lorawan_leave(void)` | Partial | Leave stops retries or ends the session. The backend owns the retry policy. |
 | `service_lora_get_nwm(void)` | `rzi_get_network_mode(enum rzi_network_mode *mode)` | Mapped | Persists mode only; no implicit service start/stop or radio arbitration. |
 | `service_lora_set_nwm(SERVICE_LORA_WORK_MODE nwm)` | `rzi_set_network_mode(enum rzi_network_mode mode)` | Mapped | Persists mode only; no implicit service start/stop or radio arbitration. |
 | `service_lora_get_njm(void)` | `rzi_lorawan_get_activation(enum rzi_lorawan_activation *mode)` | Mapped | OTAA/ABP enum; no separate commit argument. |
@@ -84,7 +84,7 @@ Feature mapping does not promise signature, error, or timing compatibility. Mapp
 | `service_lora_set_beacon_freq(uint32_t frequency)` | — | Unmapped | No public beacon-frequency setter. |
 | `service_lora_get_beacon_time(void)` | `rzi_lorawan_get_beacon_time(uint32_t *gps_time)` | Declared, unavailable | No current USP beacon-time query. |
 | `service_lora_get_rssi(void)` | `rzi_lorawan_get_last_rssi(int16_t *rssi_dbm)` | Mapped | RSSI of the latest application downlink, in dBm. |
-| `service_lora_get_snr(void)` | `rzi_lorawan_get_last_snr(int8_t *snr_quarter_db)` | Mapped | SNR of the latest application downlink, in quarter-dB units. |
+| `service_lora_get_snr(void)` | `rzi_lorawan_get_last_snr(int8_t *snr_db)` | Mapped | Whole dB, truncated toward zero. |
 | `service_lora_get_local_time(char *local_time)` | `rzi_lorawan_get_network_time(struct rzi_lorawan_network_time *time)` | Mapped | GPS seconds/subseconds structure, not a formatted UTC string. |
 | `service_lora_get_lorawan_version(char **version)` | `rzi_lorawan_get_protocol_version(const char **version)` | Mapped | Backend-owned static version string; no LmHandler types. |
 | `service_lora_get_rx2freq(void)` | `rzi_lorawan_get_rx2_frequency(uint32_t *frequency_hz)` | Declared, unavailable | Declared, but the current facade returns NOT_SUPPORTED; readiness checks can fail first. |
@@ -95,7 +95,7 @@ Feature mapping does not promise signature, error, or timing compatibility. Mapp
 | `service_lora_get_linkcheck(void)` | `rzi_lorawan_get_link_check_mode(enum rzi_lorawan_link_check_mode *mode)` | Mapped | Explicit mode with LINK_CHECK events. |
 | `service_lora_lptp_send(uint8_t port, bool ack, uint8_t *p_data, uint16_t len)` | — | Unmapped | No public LPTP fragmentation or dedicated completion callback; single-frame send is not equivalent. |
 | `service_lora_get_join_start(void)` | `rzi_lorawan_get_state(enum rzi_lorawan_state *state)` | Partial | Track an accepted join request in the application. The state query reports NOT_JOINED until activation succeeds. |
-| `service_lora_set_join_start(bool join_start)` | `rzi_lorawan_join(void)` / `rzi_lorawan_cancel_join(void)` | Mapped | Start and cancel use separate calls. |
+| `service_lora_set_join_start(bool join_start)` | `rzi_lorawan_join(void)` / `rzi_lorawan_leave(void)` | Mapped | Use join to start and leave to stop. |
 | `service_lora_get_auto_join(void)` | — | Unsupported | Applications start the join explicitly. The backend owns retries. |
 | `service_lora_set_auto_join(bool auto_join)` | — | Unsupported | Applications start the join explicitly. The backend owns retries. |
 | `service_lora_get_auto_join_period(void)` | — | Unsupported | Applications start the join explicitly. The backend owns retries. |

@@ -48,7 +48,7 @@ static int test_receive(uint32_t timeout_ms)
 		return 0;
 	}
 	if (last_size > 0U) {
-		rzi_lora_publish_rx(last_payload, last_size, -80, 0);
+		rzi_lora_publish_rx(last_payload, last_size, -80, -7);
 	}
 	return 0;
 }

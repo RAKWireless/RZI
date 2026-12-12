@@ -24,14 +24,13 @@ extern "C" {
 /**
  * @brief Eagerly initialize compiled-in shared RZI infrastructure.
  *
- * This initializes only parameter-free infrastructure that is safe to prepare
- * before individual services, currently storage when enabled. It does not
- * initialize LoRaWAN, raw LoRa, AT, or any service that requires application
- * configuration or owns an active hardware resource.
+ * Prepares storage when enabled and initializes the shared USP radio engine
+ * when a USP backend is built. It does not start the LoRaWAN, raw LoRa, or
+ * AT service, join a network, or start a radio transaction.
  *
- * Service APIs may initialize their own dependencies lazily, so calling this
- * function is optional. Applications can call it during boot to detect shared
- * infrastructure failures early.
+ * Call this during application startup before starting a USP radio service
+ * or an AT worker that uses one. Neither radio service initializes the
+ * engine on the caller's behalf.
  *
  * Repeated calls are idempotent. After a failed call, a later call retries
  * initialization.

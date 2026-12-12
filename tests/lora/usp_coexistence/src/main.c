@@ -43,9 +43,9 @@ void rzi_usp_unlock(void)
 {
 	k_mutex_unlock(&lock);
 }
-int rzi_usp_init(void)
+bool rzi_usp_is_ready(void)
 {
-	return 0;
+	return true;
 }
 uint32_t smtc_modem_hal_get_time_in_ms(void)
 {
@@ -194,6 +194,37 @@ ZTEST(usp_coexistence, test_preemption_respects_original_deadline)
 	zassert_true(rzi_lora_backend.receive_active());
 	zassert_ok(rzi_lora_backend.stop_for_switch());
 	zassert_false(rzi_lora_backend.receive_active());
+}
+
+ZTEST(usp_coexistence, test_rx_snr_in_db)
+{
+	const int8_t samples[] = {-7, 9};
+
+	zassert_ok(rzi_lora_backend.receive(65535));
+	for (size_t i = 0; i < ARRAY_SIZE(samples); i++) {
+		rx.smtc_rac_data_result.rx_size = 1;
+		rx.smtc_rac_data_result.snr_result = samples[i];
+		rx.scheduler_config.callback_post_radio_transaction(RP_STATUS_RX_PACKET);
+		rzi_lora_backend.poll();
+		zassert_equal(rzi_lora_publish_rx_fake.call_count, i + 1);
+		zassert_equal(rzi_lora_publish_rx_fake.arg3_val, samples[i]);
+	}
+	zassert_ok(rzi_lora_backend.stop_for_switch());
+}
+
+ZTEST(usp_coexistence, test_rx_queue_counts_dropped_packets)
+{
+	uint32_t before = rzi_lora_backend.rx_drops();
+
+	zassert_ok(rzi_lora_backend.receive(65535));
+	for (size_t i = 0; i <= CONFIG_RZI_LORA_USP_RX_QUEUE_SIZE; i++) {
+		rx.smtc_rac_data_result.rx_size = 1;
+		rx.scheduler_config.callback_post_radio_transaction(RP_STATUS_RX_PACKET);
+	}
+	zassert_equal(rzi_lora_backend.rx_drops(), before + 1);
+	rzi_lora_backend.poll();
+	zassert_equal(rzi_lora_publish_rx_fake.call_count, CONFIG_RZI_LORA_USP_RX_QUEUE_SIZE);
+	zassert_ok(rzi_lora_backend.stop_for_switch());
 }
 
 ZTEST_SUITE(usp_coexistence, NULL, NULL, prepare, finish, NULL);

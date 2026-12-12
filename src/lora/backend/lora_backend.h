@@ -43,6 +43,8 @@ struct rzi_lora_backend_api {
 	bool (*receive_active)(void);
 	/** Poll for deferred receive results. */
 	void (*poll)(void);
+	/** Count packets lost to the backend RX queue limit. */
+	uint32_t (*rx_drops)(void);
 };
 
 /** Selected backend, supplied by one backend translation unit. */
@@ -61,6 +63,6 @@ void rzi_lora_notify_poll(void);
 void rzi_lora_publish_tx_done(int error);
 
 /** Publish a received P2P payload to registered callbacks. */
-void rzi_lora_publish_rx(const uint8_t *data, size_t size, int16_t rssi_dbm, int8_t snr_quarter_db);
+void rzi_lora_publish_rx(const uint8_t *data, size_t size, int16_t rssi_dbm, int8_t snr_db);
 
 #endif /* RZI_LORA_BACKEND_H */

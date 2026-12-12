@@ -52,11 +52,17 @@ static const uint8_t fsk_sync_word[] = {0xC1, 0x94, 0xC1};
 struct rx_packet {
 	uint8_t size;
 	int16_t rssi_dbm;
-	int8_t snr_quarter_db;
+	int8_t snr_db;
 	uint8_t data[RZI_LORA_MAX_PAYLOAD];
 };
 
-K_MSGQ_DEFINE(rx_queue, sizeof(struct rx_packet), 2, 4);
+K_MSGQ_DEFINE(rx_queue, sizeof(struct rx_packet), CONFIG_RZI_LORA_USP_RX_QUEUE_SIZE, 4);
+static atomic_t rx_drops;
+
+static uint32_t usp_rx_drops(void)
+{
+	return (uint32_t)atomic_get(&rx_drops);
+}
 
 /* Protected by the USP lock, which RAC callbacks also run under. */
 static struct rzi_lora_config config;
@@ -301,7 +307,7 @@ static void on_rx_done(rp_status_t status)
 		struct rx_packet packet = {
 			.size = MIN(ctx->smtc_rac_data_result.rx_size, sizeof(packet.data)),
 			.rssi_dbm = ctx->smtc_rac_data_result.rssi_result,
-			.snr_quarter_db = (int8_t)(ctx->smtc_rac_data_result.snr_result * 4),
+			.snr_db = ctx->smtc_rac_data_result.snr_result,
 		};
 
 		memcpy(packet.data, rx_buffer, packet.size);
@@ -309,6 +315,8 @@ static void on_rx_done(rp_status_t status)
 			/* Keep the system awake until poll() delivers the packet. */
 			activity_get();
 			notify = true;
+		} else {
+			atomic_inc(&rx_drops);
 		}
 	}
 	if (rx_active) {
@@ -508,10 +516,10 @@ static int usp_stop_for_switch(void)
 
 static int usp_init(enum rzi_lora_modulation value)
 {
-	int rc = rzi_usp_init();
+	int rc;
 
-	if (rc != 0) {
-		return rc;
+	if (!rzi_usp_is_ready()) {
+		return -RZI_ERR_NOT_READY;
 	}
 	rzi_usp_lock();
 	rc = open_radio();
@@ -774,8 +782,7 @@ static void usp_poll(void)
 		rzi_lora_publish_tx_done(result);
 	}
 	while (k_msgq_get(&rx_queue, &packet, K_NO_WAIT) == 0) {
-		rzi_lora_publish_rx(packet.data, packet.size, packet.rssi_dbm,
-				    packet.snr_quarter_db);
+		rzi_lora_publish_rx(packet.data, packet.size, packet.rssi_dbm, packet.snr_db);
 	}
 	rzi_usp_lock();
 	activity_update();
@@ -801,4 +808,5 @@ const struct rzi_lora_backend_api rzi_lora_backend = {
 #endif
 	.receive_active = usp_receive_active,
 	.poll = usp_poll,
+	.rx_drops = usp_rx_drops,
 };

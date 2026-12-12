@@ -57,7 +57,8 @@ through devicetree, following the standard Zephyr convention:
   including one on external SPI flash.
 
 Boards without either definition fail at build time instead of writing to a
-wrong address at runtime. In LoRaWAN mode the sample initializes the stored
+wrong address at runtime. The sample calls ``rzi_init()`` before starting
+the AT worker. In LoRaWAN mode it initializes the stored
 region on the main thread before publishing the boot event. Wait for that
 event before sending ``AT+JOIN``. An early join returns ``AT_ERROR``.
 With both command packages enabled, set ``AT+BAND`` in P2P mode before

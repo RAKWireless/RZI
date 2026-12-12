@@ -12,31 +12,31 @@
 
 static int usp_get_dev_addr(uint32_t *dev_addr)
 {
-	int rc = rzi_lorawan_usp_enter();
+	int rc = rzi_lorawan_usp_lock();
 
 	if (rc != 0) {
 		return rc;
 	}
 	*dev_addr = lorawan_api_devaddr_get(RZI_LORAWAN_USP_STACK_ID);
-	return rzi_lorawan_usp_finish(0);
+	return rzi_lorawan_usp_unlock(0);
 }
 
 static int usp_copy_session_key(smtc_se_key_identifier_t key_id, uint8_t *key)
 {
 	smtc_se_return_code_t se_rc;
-	int rc = rzi_lorawan_usp_enter();
+	int rc = rzi_lorawan_usp_lock();
 
 	if (rc != 0) {
 		return rc;
 	}
 	se_rc = smtc_secure_element_get_key(key_id, key, RZI_LORAWAN_USP_STACK_ID);
 	if (se_rc == SMTC_SE_RC_SUCCESS) {
-		return rzi_lorawan_usp_finish(0);
+		return rzi_lorawan_usp_unlock(0);
 	}
 	if (se_rc == SMTC_SE_RC_ERROR) {
-		return rzi_lorawan_usp_finish(-RZI_ERR_NOT_SUPPORTED);
+		return rzi_lorawan_usp_unlock(-RZI_ERR_NOT_SUPPORTED);
 	}
-	return rzi_lorawan_usp_finish(-RZI_ERR_IO);
+	return rzi_lorawan_usp_unlock(-RZI_ERR_IO);
 }
 
 static int usp_get_nwk_skey(uint8_t *key)

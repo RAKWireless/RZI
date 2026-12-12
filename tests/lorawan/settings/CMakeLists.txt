@@ -6,5 +6,4 @@ project(rzi_lorawan_settings)
 target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../src/lorawan)
 target_sources(app PRIVATE src/main.c src/backend.c)
 zephyr_link_libraries(-Wl,--wrap=rzi_storage_write -Wl,--wrap=rzi_storage_read
-  -Wl,--wrap=rzi_storage_write_record -Wl,--wrap=rzi_storage_read_record
   -Wl,--wrap=rzi_storage_delete)
