@@ -37,7 +37,7 @@ Local checks:
 ```bash
 tools/ci/check-style.sh
 tools/ci/check-style.sh --fix
-ZEPHYR_BASE=<zephyr-checkout> tools/ci/check-compliance.sh origin/main..HEAD
+ZEPHYR_BASE=<zephyr-checkout> tools/ci/check-compliance.sh origin/develop..HEAD
 tools/docs/generate-doxygen.sh
 reuse lint
 tools/sbom/generate-sbom.sh --allow-dirty
@@ -509,11 +509,10 @@ line. Each commit ends with `Signed-off-by: Name <email>`. `git commit -s`
 adds that line from the configured committer. The local hook rejects a
 commit whose author line does not match that trailer. CI does not.
 
-PR branches are updated with rebase rather than merge. Merge through
-**Create a merge commit**, **Rebase and merge**, or **Squash and merge** after
-the applicable review requirements and a passing `CI required` gate. The designated maintainer has a PR-only review exception;
-CI still applies. See [CONTRIBUTING.md](https://github.com/RAKWireless/RZI/blob/main/CONTRIBUTING.md) for commands and
-[maintainer-workflow.md](maintainer-workflow.md) for repository protections.
+Rebase only short-lived branches onto their PR base. Keep `develop` and
+`main` intact. Follow the [branch workflow](maintainer-workflow.md#branch-workflow)
+for merge methods and the [contribution guide](https://github.com/RAKWireless/RZI/blob/main/CONTRIBUTING.md)
+for commands. All PRs require a passing `CI required` check.
 
 ## 10. Review checklist
 
