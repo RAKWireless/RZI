@@ -14,8 +14,12 @@
 
 #include <rzi/lora/lora.h>
 
+#include "../common/radio_band.h"
 #include "../common/radio_services.h"
 #include "backend/lora_backend.h"
+
+#define DEFAULT_HIGH_BAND_HZ 868000000U
+#define DEFAULT_LOW_BAND_HZ  470000000U
 
 /* Serialize configuration changes and callback snapshots. */
 static K_MUTEX_DEFINE(p2p_service_lock);
@@ -28,7 +32,7 @@ static void (*poll_wakeup)(void);
 static bool p2p_backend_prepared;
 static enum rzi_lora_modulation modulation = RZI_LORA_MOD_LORA;
 static struct rzi_lora_config config = {
-	.frequency_hz = 868000000U,
+	.frequency_hz = RZI_HAS_BAND_STRAP ? 0U : DEFAULT_HIGH_BAND_HZ,
 	.spreading_factor = 7U,
 	.bandwidth = 0U,
 	.coding_rate = 0U,
@@ -46,6 +50,21 @@ static atomic_t fallback_rx_active;
 static int check_thread(void)
 {
 	return k_is_in_isr() ? -RZI_ERR_ISR : 0;
+}
+
+/* Called under p2p_service_lock so an explicit configuration always wins over the default. */
+static int prepare_frequency(void)
+{
+	enum rzi_radio_band band = rzi_radio_band_get();
+
+	if (band == RZI_BAND_UNKNOWN) {
+		return -RZI_ERR_NOT_READY;
+	}
+	if (RZI_HAS_BAND_STRAP && config.frequency_hz == 0U) {
+		config.frequency_hz =
+			band == RZI_BAND_LOW ? DEFAULT_LOW_BAND_HZ : DEFAULT_HIGH_BAND_HZ;
+	}
+	return 0;
 }
 
 static void apply_cipher(uint8_t *data, size_t size, const struct rzi_lora_config *settings)
@@ -115,7 +134,10 @@ int rzi_lora_prepare(void)
 		k_mutex_unlock(&p2p_service_lock);
 		return 0;
 	}
-	rc = rzi_lora_backend.init(modulation);
+	rc = prepare_frequency();
+	if (rc == 0) {
+		rc = rzi_lora_backend.init(modulation);
+	}
 	if (rc == 0 && rzi_lora_backend.apply_config != NULL) {
 		rc = rzi_lora_backend.apply_config(&config);
 	}
@@ -171,7 +193,10 @@ int rzi_lora_get_config(struct rzi_lora_config *out)
 		return -RZI_ERR_INVALID;
 	}
 	k_mutex_lock(&p2p_service_lock, K_FOREVER);
-	*out = config;
+	rc = prepare_frequency();
+	if (rc == 0) {
+		*out = config;
+	}
 	k_mutex_unlock(&p2p_service_lock);
 	return rc;
 }
@@ -187,6 +212,10 @@ int rzi_lora_set_config(const struct rzi_lora_config *in)
 	    in->tx_power_dbm < 5 || in->tx_power_dbm > 22 || in->preamble_length < 5U ||
 	    in->coding_rate > 3U) {
 		return -RZI_ERR_INVALID;
+	}
+	rc = rzi_radio_check_frequency(in->frequency_hz);
+	if (rc != 0) {
+		return rc;
 	}
 	k_mutex_lock(&p2p_service_lock, K_FOREVER);
 	if (p2p_backend_prepared && rzi_lora_backend.apply_config != NULL) {
@@ -367,6 +396,10 @@ int rzi_lora_test_cw(uint32_t frequency_hz, int8_t power_dbm, uint32_t duration_
 	}
 	if (rzi_lora_backend.test_cw == NULL) {
 		return -RZI_ERR_NOT_SUPPORTED;
+	}
+	rc = rzi_radio_check_frequency(frequency_hz);
+	if (rc != 0) {
+		return rc;
 	}
 	return rzi_lora_backend.test_cw(frequency_hz, power_dbm, duration_ms);
 }

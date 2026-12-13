@@ -9,6 +9,7 @@
 
 #include <rzi/lorawan/multicast.h>
 
+#include "../../common/radio_band.h"
 #include "../backend/lorawan_backend.h"
 #include "../lorawan_priv.h"
 
@@ -31,6 +32,10 @@ int rzi_lorawan_add_multicast_session(const struct rzi_lorawan_multicast_session
 	    (unsigned int)session->data_rate > RZI_LORAWAN_DR_15 || session->frequency_hz == 0U ||
 	    session->group_id < -1 || session->group_id > 3) {
 		return -RZI_ERR_INVALID;
+	}
+	rc = rzi_radio_check_frequency(session->frequency_hz);
+	if (rc != 0) {
+		return rc;
 	}
 	ops = multicast_ops();
 	if (ops == NULL || ops->add == NULL) {

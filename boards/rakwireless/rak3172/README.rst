@@ -41,6 +41,26 @@ selects its blue/green aliases in its application overlay. These LEDs
 require the corresponding carrier wiring. AES and the watchdog are
 disabled by default; applications can enable the peripherals they use.
 
+RF band selection
+-----------------
+
+RAK3172 and RAK3172-F (on RAK3372-F) use the same PB12 resistor strap.
+RZI reads it once without internal pulls, then disconnects the input.
+Raw LoRa, FSK and LoRaWAN share the result.
+
+* High selects the H module. The defaults are 868 MHz and EU868.
+  Raw frequencies must be above 600 MHz and at most 960 MHz.
+  All supported LoRaWAN regions except CN470 are available.
+* Low selects the L module. The defaults are 470 MHz and CN470.
+  Raw frequencies must be between 150 and 600 MHz inclusive.
+  CN470 is the only supported low-band LoRaWAN region.
+
+These limits follow RUI3's configuration checks. A failed strap read leaves
+the radio unavailable. Explicit cross-band requests return ``-RZI_ERR_INVALID``.
+Reading the region preserves a compatible saved value and otherwise returns
+the module default. Reading alone does not write flash. Initialization
+persists the selected region as usual.
+
 Boot and storage
 ----------------
 

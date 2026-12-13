@@ -688,8 +688,9 @@ int rzi_lorawan_set_region(enum rzi_lorawan_region region)
 	if (rc != 0) {
 		return rc;
 	}
-	if ((unsigned int)region > RZI_LORAWAN_REGION_RU_864) {
-		return -RZI_ERR_INVALID;
+	rc = rzi_lorawan_check_region(region);
+	if (rc != 0) {
+		return rc;
 	}
 
 	k_mutex_lock(&lorawan_session_lock, K_FOREVER);
