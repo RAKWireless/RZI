@@ -14,7 +14,6 @@
 #include <rzi/at/uart.h>
 #include <rzi/err.h>
 #include <rzi/init.h>
-#include <rzi/lorawan/lorawan.h>
 #include <rzi/version.h>
 
 #define AT_UART_NODE DT_ALIAS(rzi_at_uart)
@@ -64,17 +63,6 @@ static const struct rzi_at_command user_commands[] = {
 
 /* --- AT service startup --------------------------------------------------- */
 
-#if defined(CONFIG_RZI_AT_COMMAND_LORAWAN)
-static int init_lorawan(void)
-{
-	enum rzi_lorawan_region region;
-	int rc;
-
-	rc = rzi_lorawan_get_region(&region);
-	return rc != 0 ? rc : rzi_lorawan_init(region);
-}
-#endif
-
 int main(void)
 {
 	if (!device_is_ready(at_uart)) {
@@ -104,13 +92,6 @@ int main(void)
 	if (rc != 0) {
 		return rc;
 	}
-
-#if defined(CONFIG_RZI_AT_COMMAND_LORAWAN)
-	rc = init_lorawan();
-	if (rc != 0) {
-		return rc;
-	}
-#endif
 
 	/* One unsolicited line in the +EVT form that RUI3 hosts already skip;
 	 * the value matches AT+VER.

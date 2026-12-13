@@ -38,11 +38,10 @@ BUILD_ASSERT(SMTC_MODEM_CHANNEL_MASK_MAX_LENGTH ==
 /* --- Backend state -------------------------------------------------------- */
 
 /* The USP lock protects service and session state shared with modem callbacks. */
-static bool service_ready;
+static bool lorawan_backend_ready;
 
-/* Modem settings applied together at service startup. */
-static smtc_modem_region_t region;
-static bool join_backoff_bypass;
+/* Selected region determines the channel mask used at join. */
+static smtc_modem_region_t modem_region;
 
 /* --- Region selection and modem configuration ----------------------------- */
 
@@ -70,43 +69,19 @@ static int map_region(enum rzi_lorawan_region value, smtc_modem_region_t *out)
 	return 0;
 }
 
-static int configure_service(void)
+/* Both startup and later region changes use the same validation and commit. */
+static int apply_region(smtc_modem_region_t selected)
 {
-	smtc_modem_return_code_t result = smtc_modem_set_region(STACK_ID, region);
-	int rc;
+	smtc_modem_return_code_t rc = smtc_modem_set_region(STACK_ID, selected);
 
 	/* map_region() already validated the ID. LBM rejects regions omitted at build time. */
-	if (result == SMTC_MODEM_RC_INVALID) {
+	if (rc == SMTC_MODEM_RC_INVALID) {
 		return -RZI_ERR_NOT_SUPPORTED;
 	}
-	if (result != SMTC_MODEM_RC_OK) {
-		return rzi_usp_result(result);
+	if (rc == SMTC_MODEM_RC_OK) {
+		modem_region = selected;
 	}
-	rc = rzi_usp_result(
-		smtc_modem_set_join_duty_cycle_backoff_bypass(STACK_ID, join_backoff_bypass));
-	if (rc != 0) {
-		return rc;
-	}
-
-	return 0;
-}
-
-static int start_service(void)
-{
-	int rc;
-
-	service_ready = false;
-	rzi_lorawan_usp_reset_class();
-	rzi_lorawan_usp_reset_traffic();
-#ifdef CONFIG_RZI_LORAWAN_FUOTA
-	rzi_lorawan_usp_fuota_reset_image();
-#endif
-	/* Credentials are applied by join(), which always carries the current values. */
-	rc = configure_service();
-	if (rc == 0) {
-		service_ready = true;
-	}
-	return rc;
+	return rzi_usp_result(rc);
 }
 
 /* Prejoin validation uses the regional rate mask before a network session exists. */
@@ -124,14 +99,14 @@ static int usp_get_region_data_rates(uint16_t *mask)
 /* --- Shared USP lock and session helpers ---------------------------------- */
 
 /*
- * Check readiness while holding the same lock as usp_stop(). On success,
+ * Check readiness while holding the engine lock. On success,
  * the caller keeps the lock until rzi_lorawan_usp_unlock(rc). On failure,
  * the caller can return immediately.
  */
 int rzi_lorawan_usp_lock(void)
 {
 	rzi_usp_lock();
-	if (!service_ready) {
+	if (!lorawan_backend_ready) {
 		rzi_usp_unlock();
 		return -RZI_ERR_NOT_READY;
 	}
@@ -158,14 +133,30 @@ int rzi_lorawan_usp_require_joined(void)
 
 /* --- LoRaWAN service lifecycle -------------------------------------------- */
 
-/* Detach LoRaWAN under the USP lock. The shared modem remains available to P2P. */
-static void deactivate_service(void)
+static int usp_set_region(enum rzi_lorawan_region value)
 {
-#ifdef CONFIG_RZI_LORAWAN_FUOTA
-	rzi_lorawan_usp_fuota_register(false);
-#endif
-	rzi_lorawan_usp_set_event_sink(NULL);
-	service_ready = false;
+	smtc_modem_region_t selected;
+	int rc = map_region(value, &selected);
+
+	if (rc != 0) {
+		return rc;
+	}
+	rc = rzi_lorawan_usp_lock();
+	if (rc != 0) {
+		return rc;
+	}
+	return rzi_lorawan_usp_unlock(apply_region(selected));
+}
+
+static int usp_set_backoff(bool enabled)
+{
+	int rc = rzi_lorawan_usp_lock();
+
+	if (rc != 0) {
+		return rc;
+	}
+	rc = rzi_usp_result(smtc_modem_set_join_duty_cycle_backoff_bypass(STACK_ID, enabled));
+	return rzi_lorawan_usp_unlock(rc);
 }
 
 /*
@@ -173,8 +164,7 @@ static void deactivate_service(void)
  * because this call establishes service readiness. Attach the event sink
  * only after the region and join backoff settings have been applied.
  */
-static int usp_init(enum rzi_lorawan_region selected_region, bool bypass_join_backoff,
-		    rzi_lorawan_event_sink_t sink)
+static int usp_init(enum rzi_lorawan_region selected_region, rzi_lorawan_event_sink_t sink)
 {
 	smtc_modem_region_t selected;
 	int rc;
@@ -186,36 +176,22 @@ static int usp_init(enum rzi_lorawan_region selected_region, bool bypass_join_ba
 		return -RZI_ERR_NOT_READY;
 	}
 	rzi_usp_lock();
-	region = selected;
-	join_backoff_bypass = bypass_join_backoff;
-	rc = start_service();
+	rc = apply_region(selected);
+	if (rc == 0) {
+		rc = rzi_usp_result(smtc_modem_set_join_duty_cycle_backoff_bypass(STACK_ID, false));
+	}
 	if (rc != 0) {
 		return rzi_lorawan_usp_unlock(rc);
 	}
+	rzi_lorawan_usp_reset_class();
+	rzi_lorawan_usp_reset_traffic();
+	lorawan_backend_ready = true;
 	rzi_lorawan_usp_set_event_sink(sink);
 #ifdef CONFIG_RZI_LORAWAN_FUOTA
+	rzi_lorawan_usp_fuota_reset_image();
 	rzi_lorawan_usp_fuota_register(true);
 #endif
 	return rzi_lorawan_usp_unlock(0);
-}
-
-/* Keep the sink attached until the pending uplink completes and leave succeeds. */
-static int usp_stop(void)
-{
-	int rc = 0;
-
-	rzi_usp_lock();
-	if (rzi_lorawan_usp_tx_pending()) {
-		rc = -RZI_ERR_BUSY;
-	} else if (rzi_lorawan_usp_events_active()) {
-		rc = rzi_usp_result(smtc_modem_leave_network(STACK_ID));
-		if (rc == 0) {
-			deactivate_service();
-			rzi_lorawan_usp_reset_class();
-		}
-	}
-	rzi_usp_unlock();
-	return rc;
 }
 
 /* --- OTAA and ABP activation ---------------------------------------------- */
@@ -245,7 +221,7 @@ static int configure_channel_mask(const struct rzi_lorawan_join_config *config)
 	uint8_t mask[SMTC_MODEM_CHANNEL_MASK_MAX_LENGTH];
 	smtc_modem_return_code_t result;
 
-	if (region != SMTC_MODEM_REGION_US_915 && region != SMTC_MODEM_REGION_AU_915) {
+	if (modem_region != SMTC_MODEM_REGION_US_915 && modem_region != SMTC_MODEM_REGION_AU_915) {
 		return 0;
 	}
 	if (!config->channel_mask_set) {
@@ -384,7 +360,8 @@ const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 	.prejoin = &usp_prejoin_ops,
 	.capabilities = USP_CAPABILITIES,
 	.base = {.init = usp_init,
-		 .stop = usp_stop,
+		 .set_region = usp_set_region,
+		 .set_join_backoff_bypass = usp_set_backoff,
 		 .join = usp_join,
 		 .leave = usp_leave,
 		 .send = usp_send,

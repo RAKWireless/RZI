@@ -24,16 +24,12 @@ extern "C" {
 /**
  * @brief Eagerly initialize compiled-in shared RZI infrastructure.
  *
- * Prepares storage when enabled and initializes the shared USP radio engine
- * when a USP backend is built. It does not start the LoRaWAN, raw LoRa, or
- * AT service, join a network, or start a radio transaction.
+ * Prepares storage, the shared radio engine and all enabled LoRaWAN and
+ * P2P services. No join, send, receive or test is started by this call.
+ * Start the AT worker separately after successful initialization.
  *
- * Call this during application startup before starting a USP radio service
- * or an AT worker that uses one. Neither radio service initializes the
- * engine on the caller's behalf.
- *
- * Repeated calls are idempotent. After a failed call, a later call retries
- * initialization.
+ * Repeated calls preserve sessions, settings and callbacks. Retry this
+ * entry point if startup fails. Check for success before using radio APIs.
  *
  * @retval 0 Shared infrastructure initialized.
  * @retval -RZI_ERR_ISR Called from an ISR.

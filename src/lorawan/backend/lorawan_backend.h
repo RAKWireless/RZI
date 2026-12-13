@@ -108,12 +108,11 @@ struct rzi_lorawan_base_ops {
 	 * a negative RZI_ERR_* on failure. On success the service is READY; there is
 	 * no separate readiness event. A modem RESET notification only reports its count.
 	 */
-	int (*init)(enum rzi_lorawan_region region, bool join_backoff_bypass,
-		    rzi_lorawan_event_sink_t event_sink);
-	/** Stop radio work and detach the sink. NULL means stop is unsupported. */
-	int (*stop)(void);
-	/** Release stopped backend resources. NULL means no additional resources. */
-	int (*deinit)(void);
+	int (*init)(enum rzi_lorawan_region region, rzi_lorawan_event_sink_t event_sink);
+	/** Apply a region without changing the service lifetime. */
+	int (*set_region)(enum rzi_lorawan_region region);
+	/** Change the development-only join backoff override. */
+	int (*set_join_backoff_bypass)(bool enabled);
 	/** Request network activation using the supplied copied credentials. */
 	int (*join)(const struct rzi_lorawan_join_config *config);
 	/** Stop activation and retries or leave an established session. */
@@ -155,7 +154,7 @@ struct rzi_lorawan_prejoin_ops {
  * A NULL optional ops pointer means the whole group is unsupported. A NULL
  * optional member inside a table returns -RZI_ERR_NOT_SUPPORTED. Class B,
  * multicast, and FUOTA tables must be present exactly when their capability
- * bits are set; rzi_lorawan_init() asserts this. Network, session, MAC, and
+ * bits are set; rzi_init() asserts this. Network, session, MAC, and
  * certification tables have no capability bit.
  */
 struct rzi_lorawan_backend_api {

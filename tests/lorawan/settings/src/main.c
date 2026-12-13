@@ -1,11 +1,13 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <zephyr/ztest.h>
+#include <rzi/init.h>
 #include <rzi/lorawan/lorawan.h>
 #include <rzi/storage/storage.h>
 #include <string.h>
 #include "lorawan_priv.h"
 
+extern enum rzi_lorawan_region fake_region;
 static bool fail_write;
 static bool fail_delete;
 static unsigned int reads;
@@ -154,6 +156,7 @@ ZTEST(rzi_lorawan_settings, test_service_owned_settings)
 	zassert_equal(rzi_lorawan_get_net_id(&net_id), -RZI_ERR_NO_DATA);
 	zassert_equal(writes, write_count);
 
+	zassert_ok(rzi_init());
 	zassert_ok(rzi_lorawan_set_region(RZI_LORAWAN_REGION_AU_915));
 	zassert_ok(rzi_lorawan_set_confirmed(false));
 	zassert_ok(rzi_lorawan_set_retries(5));
@@ -166,6 +169,7 @@ ZTEST(rzi_lorawan_settings, test_service_owned_settings)
 	zassert_equal(rzi_lorawan_set_retries(2), -RZI_ERR_IO);
 	zassert_equal(rzi_lorawan_set_net_id(0x654321), -RZI_ERR_IO);
 	zassert_equal(rzi_lorawan_set_region(RZI_LORAWAN_REGION_EU_868), -RZI_ERR_IO);
+	zassert_equal(fake_region, RZI_LORAWAN_REGION_AU_915);
 	fail_write = false;
 	zassert_ok(rzi_lorawan_get_confirmed(&confirmed));
 	zassert_false(confirmed);

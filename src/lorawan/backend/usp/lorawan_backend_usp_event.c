@@ -31,14 +31,12 @@ void rzi_lorawan_usp_reset_traffic(void)
 	pending_downlink_count = 0;
 }
 
-void rzi_lorawan_usp_set_event_sink(rzi_lorawan_event_sink_t sink)
+rzi_lorawan_event_sink_t rzi_lorawan_usp_set_event_sink(rzi_lorawan_event_sink_t sink)
 {
-	event_sink = sink;
-}
+	rzi_lorawan_event_sink_t previous = event_sink;
 
-bool rzi_lorawan_usp_events_active(void)
-{
-	return event_sink != NULL;
+	event_sink = sink;
+	return previous;
 }
 
 /* --- Event delivery to the LoRaWAN core ----------------------------------- */

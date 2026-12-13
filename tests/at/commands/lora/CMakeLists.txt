@@ -10,7 +10,7 @@ target_include_directories(app PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../../../../src/lorawan
   ${CMAKE_CURRENT_SOURCE_DIR}/../../../../src/at
 )
-zephyr_link_libraries(-Wl,--wrap=rzi_lora_init -Wl,--wrap=rzi_lora_stop_for_switch)
+zephyr_link_libraries(-Wl,--wrap=rzi_lora_switch_modulation)
 if(CONFIG_RZI_AT_NVM)
   zephyr_link_libraries(-Wl,--wrap=rzi_storage_write_record)
 endif()

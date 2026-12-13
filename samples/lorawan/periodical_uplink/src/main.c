@@ -330,9 +330,9 @@ int main(void)
 		return rc;
 	}
 
-	rc = rzi_lorawan_init(LORAWAN_REGION);
+	rc = rzi_lorawan_set_region(LORAWAN_REGION);
 	if (rc != 0) {
-		LOG_ERR("rzi_lorawan_init failed: %s", rzi_err_str(rc));
+		LOG_ERR("rzi_lorawan_set_region failed: %s", rzi_err_str(rc));
 		return rc;
 	}
 

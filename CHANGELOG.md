@@ -24,8 +24,16 @@
   `CONFIG_RZI_AT_MAX_EXTENSIONS` from application configurations.
 - USP now reports the build-time LBM version through `rzi_lorawan_get_protocol_version()`.
   The first query during modem test mode now succeeds instead of returning `-RZI_ERR_BUSY`.
+- Call `rzi_init()` once to prepare all enabled radio services. Replace
+  `rzi_lorawan_init(region)` with `rzi_lorawan_set_region(region)` and
+  `rzi_lora_init(modulation)` with `rzi_lora_set_modulation(modulation)`.
+  Remove service-level stop and deinit calls. Leave the network, stop RX
+  or stop a test explicitly. Registered callbacks remain in place.
 - During an OTAA attempt, leave returns busy through the receive windows.
-  Cancel before launch or between retries.
+  Cancel before launch or between retries. End the pending activation or
+  active session before changing region.
+
+
 - The P2P `rx_done` callback now receives SNR in whole dB. Use the signed
   value directly. The `+EVT:RXP2P` format and units stay the same.
 - LoRaWAN reads and clears only registered settings in `lorawan`. If a test
@@ -57,8 +65,7 @@
   radio tests require the device to leave the network first. TOFF releases
   exclusive mode so that the host can request JOIN immediately.
 
-- Applications using `AT+JOIN` must initialize LoRaWAN with
-  `rzi_lorawan_init()` first. Until then the command returns `AT_ERROR`.
+- Applications using `AT+JOIN` must call `rzi_init()` before starting AT.
   The AT package no longer allocates a dedicated 4 KiB initialization stack.
 
 - RAK3172 and RAK3372-F follow the RAK19007 LED aliases, with `led0` for
@@ -134,7 +141,7 @@
   raw LoRa, or their AT command worker. Service initialization no longer
   starts the shared engine implicitly.
 - LoRaWAN no longer replays modem resets that happened before the service
-  started. Use the return value of `rzi_lorawan_init()` to confirm startup;
+  started. Use the return value of `rzi_init()` to confirm startup;
   the `RESET` callback reports only the modem reset count. It no longer
   reconfigures LoRaWAN or generates a failed TXDONE.
 

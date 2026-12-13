@@ -5,8 +5,8 @@
  * @brief Shared Semtech USP platform for LoRaWAN and raw LoRa.
  *
  * rzi_init() starts the radio access controller (RAC) and LoRa Basics
- * Modem (LBM) once. Both backends share the engine and its mutex but
- * configure their own services separately.
+ * Modem (LBM) once. Both backends share the engine and its mutex and
+ * attach their services before rzi_init() returns.
  */
 
 #include <zephyr/device.h>

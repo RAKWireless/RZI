@@ -79,7 +79,7 @@ AT thread: rzi_lorawan_send(port, data, size, type)
   -> rzi_lorawan_backend.base.send()
   -> USP enter / rzi_usp_lock()
   -> smtc_modem_request_uplink()
-  -> success: tx_pending=true
+  -> success: uplink_pending=true
   -> USP finish / unlock / wake engine
   -> return acceptance (AT replies OK)
 
@@ -118,7 +118,7 @@ USP thread:
   RAC handles IRQ -> MAC completion / RX windows
   -> LBM raises TXDONE -> modem_event_callback()
   -> smtc_modem_get_event() -> rzi_lorawan_usp_on_event()
-  -> clear tx_pending -> publish backend result to fixed queue
+  -> clear uplink_pending -> publish backend result to fixed queue
 
 RZI dispatcher:
   dequeue -> convert to public event -> subscribers / AT events

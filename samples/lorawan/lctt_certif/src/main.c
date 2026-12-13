@@ -138,9 +138,9 @@ int main(void)
 		LOG_ERR("Credentials failed: %s", rzi_err_str(rc));
 		return rc;
 	}
-	rc = rzi_lorawan_init(LORAWAN_REGION);
+	rc = rzi_lorawan_set_region(LORAWAN_REGION);
 	if (rc != 0) {
-		LOG_ERR("LoRaWAN init failed: %s", rzi_err_str(rc));
+		LOG_ERR("Region selection failed: %s", rzi_err_str(rc));
 		return rc;
 	}
 

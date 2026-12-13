@@ -7,37 +7,27 @@
 #include <zephyr/sys/atomic.h>
 #include <zephyr/ztest.h>
 
+#include <rzi/init.h>
 #include <rzi/at/at.h>
 #include <rzi/lora/lora.h>
 #include <rzi/network_mode.h>
 
-static atomic_t init_error;
-static atomic_t stop_error;
-static atomic_t stop_calls;
+static atomic_t switch_error;
 static enum rzi_lora_modulation active_modulation;
 
-int __real_rzi_lora_init(enum rzi_lora_modulation modulation);
-int __real_rzi_lora_stop_for_switch(void);
+int __real_rzi_lora_switch_modulation(enum rzi_lora_modulation modulation, bool force);
 
-int __wrap_rzi_lora_init(enum rzi_lora_modulation modulation)
+int __wrap_rzi_lora_switch_modulation(enum rzi_lora_modulation modulation, bool force)
 {
-	int rc = (int)atomic_set(&init_error, 0);
+	int rc = (int)atomic_set(&switch_error, 0);
 
 	if (rc == 0) {
-		rc = __real_rzi_lora_init(modulation);
+		rc = __real_rzi_lora_switch_modulation(modulation, force);
 	}
 	if (rc == 0) {
 		active_modulation = modulation;
 	}
 	return rc;
-}
-
-int __wrap_rzi_lora_stop_for_switch(void)
-{
-	int rc = (int)atomic_set(&stop_error, 0);
-
-	atomic_inc(&stop_calls);
-	return rc != 0 ? rc : __real_rzi_lora_stop_for_switch();
 }
 
 #if defined(CONFIG_RZI_AT_NVM)
@@ -68,10 +58,9 @@ static rzi_lorawan_event_sink_t wan_sink;
 static atomic_t joined;
 static atomic_t join_calls;
 
-static int fake_init(enum rzi_lorawan_region region, bool bypass, rzi_lorawan_event_sink_t sink)
+static int fake_init(enum rzi_lorawan_region region, rzi_lorawan_event_sink_t sink)
 {
 	ARG_UNUSED(region);
-	ARG_UNUSED(bypass);
 	wan_sink = sink;
 	return 0;
 }
@@ -189,10 +178,8 @@ static void *setup(void)
 {
 	const struct rzi_at_io io = {.write = io_write};
 
+	zassert_ok(rzi_init());
 	zassert_ok(rzi_at_init(&io, NULL, 0));
-#if defined(CONFIG_RZI_LORAWAN)
-	zassert_ok(rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868));
-#endif
 	return NULL;
 }
 
@@ -201,8 +188,7 @@ static void prepare_lora(void *fixture)
 	int64_t deadline = k_uptime_get() + 1000;
 
 	ARG_UNUSED(fixture);
-	atomic_clear(&init_error);
-	atomic_clear(&stop_error);
+	atomic_clear(&switch_error);
 	send_command("AT+NWM=0\r", "\r\nOK\r\n");
 	while (!rzi_lora_is_active() && k_uptime_get() < deadline) {
 		k_sleep(K_MSEC(1));
@@ -239,24 +225,24 @@ ZTEST(rzi_at_lora_command, test_invalid_mode_preserves_receiver)
 
 ZTEST(rzi_at_lora_command, test_same_mode_does_not_restart_radio)
 {
-	atomic_val_t before = atomic_get(&stop_calls);
-
+	send_command("AT+PRECV=65535\r", "\r\nOK\r\n");
 	send_command("AT+NWM=0\r", "\r\nOK\r\n");
-	zassert_equal(atomic_get(&stop_calls), before);
+	zassert_true(rzi_lora_receive_active());
+	send_command("AT+PRECV=0\r", "\r\nOK\r\n");
 	assert_lora_restored();
 }
 
-ZTEST(rzi_at_lora_command, test_stop_failure_keeps_previous_mode)
+ZTEST(rzi_at_lora_command, test_switch_failure_keeps_previous_mode)
 {
-	atomic_set(&stop_error, -RZI_ERR_IO);
+	atomic_set(&switch_error, -RZI_ERR_IO);
 	send_command("AT+NWM=2\r", "\r\nAT_ERROR\r\n");
 	assert_lora_restored();
 }
 
-ZTEST(rzi_at_lora_command, test_init_failure_restores_previous_mode)
+ZTEST(rzi_at_lora_command, test_busy_preserves_previous_mode)
 {
-	atomic_set(&init_error, -RZI_ERR_IO);
-	send_command("AT+NWM=2\r", "\r\nAT_ERROR\r\n");
+	atomic_set(&switch_error, -RZI_ERR_BUSY);
+	send_command("AT+NWM=2\r", "\r\nAT_BUSY_ERROR\r\n");
 	assert_lora_restored();
 }
 
@@ -306,9 +292,14 @@ ZTEST(rzi_at_lora_command, test_default_mode_stops_old_rx_and_allows_p2p)
 	send_command("AT+PRECV=?\r", "AT+PRECV=0\r\nOK");
 	send_command("AT+PSEND=AABB\r", "TXP2P DONE");
 	zassert_equal(active_modulation, RZI_LORA_MOD_LORA);
-	send_command("AT+PRECV=1200\r", "RXP2P:-80:-7:AABB");
+	send_command("AT+PRECV=65535\r", "RXP2P:-80:-7:AABB");
+	send_command("AT+NWM=1\r", "\r\nOK\r\n");
+	/* Read back the preference before sampling RX. A prior event can precede OK. */
+	send_command("AT+NWM=?\r", "AT+NWM=1\r\nOK\r\n");
+	zassert_true(rzi_lora_receive_active());
 	send_command("AT+NWM=0\r", "\r\nOK\r\n");
 	assert_lora_restored();
+	zassert_false(rzi_lora_receive_active());
 }
 #endif
 

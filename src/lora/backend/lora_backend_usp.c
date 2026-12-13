@@ -56,28 +56,31 @@ struct rx_packet {
 	uint8_t data[RZI_LORA_MAX_PAYLOAD];
 };
 
-K_MSGQ_DEFINE(rx_queue, sizeof(struct rx_packet), CONFIG_RZI_LORA_USP_RX_QUEUE_SIZE, 4);
-static atomic_t rx_drops;
+K_MSGQ_DEFINE(p2p_rx_queue, sizeof(struct rx_packet), CONFIG_RZI_LORA_USP_RX_QUEUE_SIZE, 4);
+static atomic_t p2p_rx_drop_count;
 
 static uint32_t usp_rx_drops(void)
 {
-	return (uint32_t)atomic_get(&rx_drops);
+	return (uint32_t)atomic_get(&p2p_rx_drop_count);
 }
 
 /* Protected by the USP lock, which RAC callbacks also run under. */
 static struct rzi_lora_config config;
 static enum rzi_lora_modulation modulation = RZI_LORA_MOD_LORA;
-static bool tx_open;
-static bool rx_open;
-#ifdef CONFIG_LORA_BASICS_MODEM_TEST_MODE
-static bool test_mode;
-#endif
-static bool tx_busy;
-static bool rx_active;
-static bool rx_cancel_pending;
-static bool rx_continuous;
-static bool test_rx;
-static K_SEM_DEFINE(rx_cancelled, 0, 1);
+
+/* RAC reservations persist while individual transactions start and finish. */
+static bool rac_tx_reserved;
+static bool rac_rx_reserved;
+static bool modem_test_active;
+
+static bool p2p_tx_in_flight;
+static bool p2p_rx_active;
+static bool p2p_rx_cancel_pending;
+static bool continuous_rx_enabled;
+static bool rx_for_test;
+
+/* A test stop can wait for the RAC abort callback. */
+static K_SEM_DEFINE(p2p_rx_cancel_done, 0, 1);
 static void expire_rx(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(rx_expiry, expire_rx);
 static int64_t rx_deadline_ms;
@@ -86,18 +89,18 @@ static uint8_t rx_buffer[RZI_LORA_MAX_PAYLOAD];
 
 /* Zero and negative values are undelivered completion results. */
 #define TX_NO_RESULT 1
-static atomic_t tx_result = ATOMIC_INIT(TX_NO_RESULT);
+static atomic_t pending_tx_result = ATOMIC_INIT(TX_NO_RESULT);
 
 /* Protected by the USP mutex. Keep the reference until poll drains completions. */
-static bool activity_held;
+static bool p2p_pm_lock_held;
 
 static void activity_get(void)
 {
-	if (!activity_held) {
+	if (!p2p_pm_lock_held) {
 #ifdef CONFIG_PM
 		pm_policy_state_all_lock_get();
 #endif
-		activity_held = true;
+		p2p_pm_lock_held = true;
 	}
 }
 
@@ -108,17 +111,18 @@ static void activity_get(void)
  */
 static bool rx_holds_pm(void)
 {
-	return !IS_ENABLED(CONFIG_RZI_LORA_USP_RX_IRQ_WAKE) && rx_active;
+	return !IS_ENABLED(CONFIG_RZI_LORA_USP_RX_IRQ_WAKE) && p2p_rx_active;
 }
 
 static void activity_update(void)
 {
-	if (activity_held && !tx_busy && !rx_holds_pm() && !rx_cancel_pending &&
-	    atomic_get(&tx_result) == TX_NO_RESULT && k_msgq_num_used_get(&rx_queue) == 0U) {
+	if (p2p_pm_lock_held && !p2p_tx_in_flight && !rx_holds_pm() && !p2p_rx_cancel_pending &&
+	    atomic_get(&pending_tx_result) == TX_NO_RESULT &&
+	    k_msgq_num_used_get(&p2p_rx_queue) == 0U) {
 #ifdef CONFIG_PM
 		pm_policy_state_all_lock_put();
 #endif
-		activity_held = false;
+		p2p_pm_lock_held = false;
 	}
 }
 
@@ -267,8 +271,8 @@ static void on_tx_done(rp_status_t status)
 		error = -RZI_ERR_IO;
 		break;
 	}
-	tx_busy = false;
-	atomic_set(&tx_result, error);
+	p2p_tx_in_flight = false;
+	atomic_set(&pending_tx_result, error);
 	rzi_lora_notify_poll();
 }
 
@@ -276,7 +280,7 @@ static int submit_rx_window(void)
 {
 	uint32_t window_ms = RX_WINDOW_MS;
 
-	if (!rx_continuous) {
+	if (!continuous_rx_enabled) {
 		int64_t remaining = rx_deadline_ms - k_uptime_get();
 
 		if (remaining <= 0) {
@@ -293,16 +297,16 @@ static void on_rx_done(rp_status_t status)
 	bool notify = false;
 	bool again;
 
-	if (rx_cancel_pending) {
-		rx_cancel_pending = false;
-		k_sem_give(&rx_cancelled);
+	if (p2p_rx_cancel_pending) {
+		p2p_rx_cancel_pending = false;
+		k_sem_give(&p2p_rx_cancel_done);
 	}
 	/* RAC timestamps wrap at 32 bits. Subtract the event age from 64-bit uptime. */
 	int64_t now = k_uptime_get();
 	uint32_t event_age = (uint32_t)now - ctx->smtc_rac_data_result.radio_end_timestamp_ms;
-	bool in_window = rx_continuous || now - event_age < rx_deadline_ms;
+	bool in_window = continuous_rx_enabled || now - event_age < rx_deadline_ms;
 
-	if (rx_active && in_window && status == RP_STATUS_RX_PACKET &&
+	if (p2p_rx_active && in_window && status == RP_STATUS_RX_PACKET &&
 	    ctx->smtc_rac_data_result.rx_size > 0U) {
 		struct rx_packet packet = {
 			.size = MIN(ctx->smtc_rac_data_result.rx_size, sizeof(packet.data)),
@@ -311,26 +315,26 @@ static void on_rx_done(rp_status_t status)
 		};
 
 		memcpy(packet.data, rx_buffer, packet.size);
-		if (k_msgq_put(&rx_queue, &packet, K_NO_WAIT) == 0) {
+		if (k_msgq_put(&p2p_rx_queue, &packet, K_NO_WAIT) == 0) {
 			/* Keep the system awake until poll() delivers the packet. */
 			activity_get();
 			notify = true;
 		} else {
-			atomic_inc(&rx_drops);
+			atomic_inc(&p2p_rx_drop_count);
 		}
 	}
-	if (rx_active) {
+	if (p2p_rx_active) {
 		/*
 		 * A timed receive ends with its first packet or its timeout. Windows
 		 * cut short by higher-priority radio use resume until the deadline.
 		 */
-		again = rx_continuous || status == RP_STATUS_TASK_ABORTED;
+		again = continuous_rx_enabled || status == RP_STATUS_TASK_ABORTED;
 		if (!again || submit_rx_window() != 0) {
-			rx_active = false;
+			p2p_rx_active = false;
 		}
 	}
-	if (!rx_active) {
-		test_rx = false;
+	if (!p2p_rx_active) {
+		rx_for_test = false;
 		(void)k_work_cancel_delayable(&rx_expiry);
 	}
 	activity_update();
@@ -343,14 +347,14 @@ static int open_radio(void)
 {
 	smtc_rac_context_t *ctx;
 
-	if (tx_open && rx_open) {
+	if (rac_tx_reserved && rac_rx_reserved) {
 		return 0;
 	}
-	if (!tx_open) {
+	if (!rac_tx_reserved) {
 		if (smtc_rac_open_radio(TX_ID) != TX_ID) {
 			return -RZI_ERR_NO_RESOURCE;
 		}
-		tx_open = true;
+		rac_tx_reserved = true;
 	}
 	if (smtc_rac_open_radio(RX_ID) != RX_ID) {
 		int rc = rac_result(smtc_rac_close_radio(TX_ID));
@@ -358,10 +362,10 @@ static int open_radio(void)
 		if (rc != 0) {
 			return rc;
 		}
-		tx_open = false;
+		rac_tx_reserved = false;
 		return -RZI_ERR_NO_RESOURCE;
 	}
-	rx_open = true;
+	rac_rx_reserved = true;
 	ctx = smtc_rac_get_context(TX_ID);
 	ctx->smtc_rac_data_buffer_setup.tx_payload_buffer = tx_buffer;
 	ctx->smtc_rac_data_buffer_setup.size_of_tx_payload_buffer = sizeof(tx_buffer);
@@ -376,18 +380,18 @@ static int open_radio(void)
 /* USP lock held. An aborted RAC request can complete on a later engine pass. */
 static int cancel_rx(void)
 {
-	if (!rx_active) {
+	if (!p2p_rx_active) {
 		return 0;
 	}
 	activity_get();
-	k_sem_reset(&rx_cancelled);
-	rx_cancel_pending = true;
-	rx_active = false;
+	k_sem_reset(&p2p_rx_cancel_done);
+	p2p_rx_cancel_pending = true;
+	p2p_rx_active = false;
 	int rc = rac_result(smtc_rac_abort_radio_submit(RX_ID));
 
 	if (rc != 0) {
-		rx_active = true;
-		rx_cancel_pending = false;
+		p2p_rx_active = true;
+		p2p_rx_cancel_pending = false;
 		activity_update();
 	} else {
 		(void)k_work_cancel_delayable(&rx_expiry);
@@ -406,7 +410,7 @@ static void expire_rx(struct k_work *work)
 {
 	ARG_UNUSED(work);
 	rzi_usp_lock();
-	if (rx_active && !rx_continuous) {
+	if (p2p_rx_active && !continuous_rx_enabled) {
 		if (k_uptime_get() >= rx_deadline_ms) {
 			(void)cancel_rx();
 		} else {
@@ -416,6 +420,7 @@ static void expire_rx(struct k_work *work)
 	rzi_usp_unlock();
 }
 
+#ifdef CONFIG_LORA_BASICS_MODEM_TEST_MODE
 static int abort_p2p(void)
 {
 	int rc = cancel_rx();
@@ -423,23 +428,22 @@ static int abort_p2p(void)
 	if (rc != 0) {
 		return rc;
 	}
-	if (tx_busy) {
+	if (p2p_tx_in_flight) {
 		rc = rac_result(smtc_rac_abort_radio_submit(TX_ID));
 		if (rc != 0) {
 			return rc;
 		}
 	}
 	/* RAC may finish cancellation on the next engine pass. */
-	return rx_cancel_pending || tx_busy ? -RZI_ERR_BUSY : 0;
+	return p2p_rx_cancel_pending || p2p_tx_in_flight ? -RZI_ERR_BUSY : 0;
 }
 
-#ifdef CONFIG_LORA_BASICS_MODEM_TEST_MODE
 /* With the lock held. Test mode suspends LoRaWAN until leave_test_mode(). */
 static int enter_test_mode(void)
 {
 	int rc;
 
-	if (test_mode) {
+	if (modem_test_active) {
 		return 0;
 	}
 #ifdef CONFIG_RZI_LORAWAN
@@ -462,7 +466,7 @@ static int enter_test_mode(void)
 	}
 	rc = rzi_usp_result(smtc_modem_test_start());
 	if (rc == 0) {
-		test_mode = true;
+		modem_test_active = true;
 	}
 	activity_update();
 	return rc;
@@ -472,12 +476,12 @@ static int leave_test_mode(void)
 {
 	int rc;
 
-	if (!test_mode) {
+	if (!modem_test_active) {
 		return 0;
 	}
 	rc = rzi_usp_result(smtc_modem_test_stop());
 	if (rc == 0) {
-		test_mode = false;
+		modem_test_active = false;
 	}
 	return rc;
 }
@@ -492,23 +496,29 @@ static int leave_test_mode(void)
 static int ordinary_radio_access(void)
 {
 #if defined(CONFIG_RZI_LORAWAN) && defined(CONFIG_LORA_BASICS_MODEM_TEST_MODE)
-	return test_mode ? -RZI_ERR_BUSY : 0;
+	return modem_test_active ? -RZI_ERR_BUSY : 0;
 #else
 	return leave_test_mode();
 #endif
 }
 
-static int usp_stop_for_switch(void)
+static int usp_set_modulation(enum rzi_lora_modulation value)
 {
-	rzi_usp_lock();
-	int rc = ordinary_radio_access();
+	int rc = 0;
 
-	if (rc == 0 &&
-	    (tx_busy || atomic_get(&tx_result) != TX_NO_RESULT || k_msgq_num_used_get(&rx_queue))) {
+	rzi_usp_lock();
+	if (p2p_tx_in_flight || atomic_get(&pending_tx_result) != TX_NO_RESULT ||
+	    k_msgq_num_used_get(&p2p_rx_queue) || p2p_rx_cancel_pending || modem_test_active ||
+	    rx_for_test) {
 		rc = -RZI_ERR_BUSY;
+	} else {
+		rc = cancel_rx();
+		if (rc == 0 && p2p_rx_cancel_pending) {
+			rc = -RZI_ERR_BUSY;
+		}
 	}
 	if (rc == 0) {
-		rc = cancel_rx();
+		modulation = value;
 	}
 	rzi_usp_unlock();
 	return rc;
@@ -530,48 +540,6 @@ static int usp_init(enum rzi_lora_modulation value)
 	return rc;
 }
 
-static int usp_stop(void)
-{
-	int rc;
-
-	rzi_usp_lock();
-	rc = abort_p2p();
-	if (rc != 0) {
-		rzi_usp_unlock();
-		return rc;
-	}
-	rc = leave_test_mode();
-	rzi_usp_unlock();
-	atomic_set(&tx_result, TX_NO_RESULT);
-	k_msgq_purge(&rx_queue);
-	rzi_usp_lock();
-	activity_update();
-	rzi_usp_unlock();
-	return rc;
-}
-
-static int usp_deinit(void)
-{
-	int rc = 0;
-
-	rzi_usp_lock();
-	/* Release in reverse order. Keep ownership on error for a retry. */
-	if (rx_open) {
-		rc = rac_result(smtc_rac_close_radio(RX_ID));
-		if (rc == 0) {
-			rx_open = false;
-		}
-	}
-	if (rc == 0 && tx_open) {
-		rc = rac_result(smtc_rac_close_radio(TX_ID));
-		if (rc == 0) {
-			tx_open = false;
-		}
-	}
-	rzi_usp_unlock();
-	return rc;
-}
-
 static int usp_apply(const struct rzi_lora_config *next)
 {
 	rzi_usp_lock();
@@ -586,14 +554,14 @@ static int usp_send(const uint8_t *data, size_t size)
 
 	rzi_usp_lock();
 	rc = ordinary_radio_access();
-	if (rc == 0 && (tx_busy || atomic_get(&tx_result) != TX_NO_RESULT)) {
+	if (rc == 0 && (p2p_tx_in_flight || atomic_get(&pending_tx_result) != TX_NO_RESULT)) {
 		rc = -RZI_ERR_BUSY;
 	}
 	if (rc == 0) {
 		activity_get();
 		memcpy(tx_buffer, data, size);
 		rc = submit(TX_ID, true, (uint16_t)size, 0U);
-		tx_busy = rc == 0;
+		p2p_tx_in_flight = rc == 0;
 	}
 	activity_update();
 	rzi_usp_unlock();
@@ -610,18 +578,18 @@ static int start_receive(uint32_t timeout_ms, bool for_test)
 	if (timeout_ms == 0U) {
 		return cancel_rx();
 	}
-	if (rx_active || rx_cancel_pending) {
+	if (p2p_rx_active || p2p_rx_cancel_pending) {
 		return -RZI_ERR_BUSY;
 	}
 	if (!IS_ENABLED(CONFIG_RZI_LORA_USP_RX_IRQ_WAKE)) {
 		activity_get();
 	}
-	rx_continuous = timeout_ms == RX_CONTINUOUS;
+	continuous_rx_enabled = timeout_ms == RX_CONTINUOUS;
 	rx_deadline_ms = k_uptime_get() + timeout_ms;
 	rc = submit_rx_window();
-	rx_active = rc == 0;
-	test_rx = rx_active && for_test;
-	if (rx_active && !rx_continuous) {
+	p2p_rx_active = rc == 0;
+	rx_for_test = p2p_rx_active && for_test;
+	if (p2p_rx_active && !continuous_rx_enabled) {
 		schedule_rx_expiry();
 	}
 	activity_update();
@@ -641,7 +609,7 @@ static int usp_receive(uint32_t timeout_ms)
 /* If the first test action fails, release the mode we just acquired. */
 static int finish_test_start(int rc, bool previously_owned)
 {
-	if (rc != 0 && !previously_owned && test_mode) {
+	if (rc != 0 && !previously_owned && modem_test_active) {
 		int cleanup = leave_test_mode();
 
 		if (cleanup != 0) {
@@ -656,7 +624,7 @@ static int usp_test_rssi(void)
 	int rc;
 
 	rzi_usp_lock();
-	bool previously_owned = test_mode;
+	bool previously_owned = modem_test_active;
 
 	rc = enter_test_mode();
 	if (rc == 0) {
@@ -673,7 +641,7 @@ static int usp_test_get_rssi(int16_t *rssi_dbm)
 	int rc = -RZI_ERR_NOT_READY;
 
 	rzi_usp_lock();
-	if (test_mode) {
+	if (modem_test_active) {
 		rc = rzi_usp_result(smtc_modem_test_get_rssi(&raw));
 	}
 	rzi_usp_unlock();
@@ -689,7 +657,7 @@ static int usp_test_cw(uint32_t frequency_hz, int8_t power_dbm, uint32_t duratio
 
 	ARG_UNUSED(duration_ms);
 	rzi_usp_lock();
-	bool previously_owned = test_mode;
+	bool previously_owned = modem_test_active;
 
 	rc = enter_test_mode();
 	if (rc == 0) {
@@ -716,7 +684,7 @@ static int usp_test_tx(uint32_t packet_count)
 	int rc;
 
 	rzi_usp_lock();
-	bool previously_owned = test_mode;
+	bool previously_owned = modem_test_active;
 
 	rc = enter_test_mode();
 	if (rc == 0) {
@@ -747,15 +715,15 @@ static int usp_test_stop(void)
 	int rc = 0;
 
 	rzi_usp_lock();
-	if (test_mode) {
+	if (modem_test_active) {
 		rc = leave_test_mode();
-	} else if (test_rx) {
+	} else if (rx_for_test) {
 		rc = cancel_rx();
 	}
-	bool pending = rc == 0 && test_rx && rx_cancel_pending;
+	bool pending = rc == 0 && rx_for_test && p2p_rx_cancel_pending;
 
 	rzi_usp_unlock();
-	if (pending && k_sem_take(&rx_cancelled, K_MSEC(250)) != 0) {
+	if (pending && k_sem_take(&p2p_rx_cancel_done, K_MSEC(250)) != 0) {
 		return -RZI_ERR_BUSY;
 	}
 	return rc;
@@ -767,7 +735,7 @@ static bool usp_receive_active(void)
 	bool receiving;
 
 	rzi_usp_lock();
-	receiving = rx_active && (rx_continuous || k_uptime_get() < rx_deadline_ms);
+	receiving = p2p_rx_active && (continuous_rx_enabled || k_uptime_get() < rx_deadline_ms);
 	rzi_usp_unlock();
 	return receiving;
 }
@@ -776,12 +744,12 @@ static void usp_poll(void)
 {
 	struct rx_packet packet;
 
-	int result = atomic_set(&tx_result, TX_NO_RESULT);
+	int result = atomic_set(&pending_tx_result, TX_NO_RESULT);
 
 	if (result != TX_NO_RESULT) {
 		rzi_lora_publish_tx_done(result);
 	}
-	while (k_msgq_get(&rx_queue, &packet, K_NO_WAIT) == 0) {
+	while (k_msgq_get(&p2p_rx_queue, &packet, K_NO_WAIT) == 0) {
 		rzi_lora_publish_rx(packet.data, packet.size, packet.rssi_dbm, packet.snr_db);
 	}
 	rzi_usp_lock();
@@ -791,9 +759,7 @@ static void usp_poll(void)
 
 const struct rzi_lora_backend_api rzi_lora_backend = {
 	.init = usp_init,
-	.stop = usp_stop,
-	.stop_for_switch = usp_stop_for_switch,
-	.deinit = usp_deinit,
+	.set_modulation = usp_set_modulation,
 	.apply_config = usp_apply,
 	.send = usp_send,
 	.receive = usp_receive,

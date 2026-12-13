@@ -215,7 +215,7 @@ for example `rzi_init()` and `rzi_get_network_mode()`. Do not invent a service
 prefix just to fit the service-specific form.
 
 ```c
-rzi_lorawan_init()
+rzi_init()
 rzi_lorawan_join()
 rzi_lorawan_send()
 rzi_lorawan_register_callbacks()
@@ -225,10 +225,9 @@ rzi_at_uart_init()
 
 - Use `init` to bring up a service. Do not expose a separate `start`
   operation unless initialization and processing are distinct lifecycle
-  phases. `rzi_init()` is limited to parameter-free shared infrastructure
-  that is safe to initialize eagerly and repeatedly. LoRaWAN, raw LoRa, AT,
-  and other services requiring configuration or active resources own their
-  service-specific initialization.
+  phases. `rzi_init()` prepares shared infrastructure and attaches the
+  enabled LoRaWAN and raw LoRa services once. Keep radio transactions
+  explicit. Initialize AT separately with the application transport.
 - Use `stop` to end active processing while retaining configuration,
   subscribers, and resources intended for restart. Use `deinit` only when it
   additionally releases backend resources or callback references. A successful

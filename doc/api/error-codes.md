@@ -49,9 +49,9 @@ value returned by an API.
 | `RZI_ERR_DENIED` | 1016 | Caller is not allowed to perform this operation |
 | `RZI_ERR_INVALID_STATE` | 1017 | Service lifecycle does not allow this operation |
 
-`RZI_ERR_ALREADY` means the requested state or object is already present:
-a second `init`, or a duplicate AT command name. A setting
-changed after `rzi_lorawan_init` returns `RZI_ERR_INVALID_STATE`. `RZI_ERR_NO_DEVICE` means the hardware
+`RZI_ERR_ALREADY` can indicate a duplicate command or callback registration.
+A region change during activation or an active session returns `RZI_ERR_BUSY`.
+`RZI_ERR_NO_DEVICE` means the hardware
 device is missing. An adapter or service that is not active returns
 `RZI_ERR_NOT_READY`.
 

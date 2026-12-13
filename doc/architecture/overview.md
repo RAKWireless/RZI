@@ -246,12 +246,12 @@ the group. Optional services use `RZI_LORAWAN_SERVICE_DEFINE()` from
 iterable section. The core walks this section for lifecycle and event hooks.
 It holds no registry lock and needs no runtime registration or table copies.
 
-When nested, the core acquires `lifecycle_lock`, `dispatch_lock`, then
-`state_lock`. Configuration and session changes share `state_lock`. The
-dispatcher uses a separate spinlock to copy the bounded subscriber table.
-It holds no locks while it calls public LoRaWAN subscribers. Stop holds only
-the lifecycle lock while it waits for the dispatcher to finish pending
-uplink completions and callbacks.
+The shared startup path uses `radio_init_lock` to serialize calls to
+`rzi_init()`. The LoRaWAN core uses `lorawan_session_lock` for join, leave,
+uplink submission, session settings and cached downlink measurements.
+Leave takes `dispatch_lock` before `lorawan_session_lock`. The dispatcher
+copies the subscriber table under a separate spinlock and releases the
+dispatcher mutex while invoking public LoRaWAN subscribers.
 
 FUOTA operations live in `src/lorawan/backend/ops/lorawan_fuota_ops.h` with the
 other backend ops tables.
@@ -292,11 +292,9 @@ The state is updated before `STATE_CHANGED` is dispatched, and
 `rzi_lorawan_get_state()` maps the internal idle and joining phases to the public `NOT_JOINED` state. Backend-specific
 `active` or `joined` fields remain private implementation details.
 
-Service lifecycle uses `init` / `stop` / `deinit`: `stop` drains callbacks and
-retains configuration and subscribers for restart; `deinit` additionally
-releases service-specific backend resources and application callback tables.
-The shared USP platform stays initialized after both services exit. The modem
-and RAC schedule radio activity; the engine waits between events and deadlines.
+The application calls `rzi_init()` once. Enabled radio services stay
+attached until reset. Leaving a session or ending reception preserves the
+subscriptions. The modem and RAC share the radio and wait between operations.
 
 AT and FUOTA subscribe through the same dispatcher. Applications may
 register additional subscribers. Queue overflow is reported with

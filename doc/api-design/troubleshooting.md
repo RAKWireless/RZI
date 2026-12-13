@@ -15,13 +15,12 @@ Distinguish rejection, known failure, and unknown outcomes. These are applicatio
 | init error | Return code, radio availability, supported region, repeated init. | Check the failing configuration or resource and retry. USP does not wait for a later RESET to complete startup. |
 | Join rejected | Negative return from `rzi_lorawan_join()`. | Address the return code before submitting another request. |
 | JOINFAIL repeats | Effective keys, region, channel mask, and gateway coverage. | The backend schedules further attempts. Cancel the pending sequence before restarting with corrected settings. |
-| Leave returns BUSY | Check for an outstanding uplink or modem activity. | Wait for completion, then retry `rzi_lorawan_leave()`. |
+| Leave returns BUSY | Check for an active JOIN attempt or pending uplink. | Retry after the attempt or uplink. A busy response leaves the request active. |
 | send BUSY | Prior outstanding send. | Wait for its result; use unknown-outcome handling if missing. |
 | Other send error | NOT_JOINED/NOT_READY/arguments. | Restore activation or correct input. This request was rejected. |
 | TXDONE | Status and error. | SENT means transmitted with no ACK reported. CONFIRMED means ACK received. Retry per policy. ACK does not prove application-server processing. |
 | Accepted send, no TXDONE | RESET/OVERFLOW, blocked callbacks. | Record unknown outcome after deadline. Timeout does not cancel; busy=false does not prove no transmission. Deduplicate before retry. |
 | RESET/OVERFLOW | State/session, known outcomes. | Reconcile state and restore session if needed. `rzi_lorawan_get_dropped_event_mask()` identifies affected RZI event types. LBM event loss has no corresponding RZI queue mask. |
-| stop/deinit error | Traffic, prohibited callback context. | Retain references, retry from allowed thread. Stop may already have succeeded. |
 
 <a id="exception-matrix"></a>
 

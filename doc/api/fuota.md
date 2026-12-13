@@ -20,7 +20,7 @@ with `rzi_fuota_register_callbacks()`. Protocol and reassembly run
 automatically when `CONFIG_RZI_LORAWAN_FUOTA=y`:
 
 ```text
-rzi_init() -> rzi_lorawan_init(region) -> automatic rzi_fuota_init()
+rzi_init() -> automatic rzi_fuota_init()
   -> init returns -> application requests OTAA join -> JOINED
   -> start ALCSync and request MAC DeviceTime
   -> periodic uplink (ChirpStack advances unicast steps from this)

@@ -143,19 +143,19 @@ static int usp_send(uint8_t port, const uint8_t *data, size_t size,
 	if (rc != 0) {
 		return rc;
 	}
-	if (tx_pending) {
+	if (rzi_lorawan_usp_tx_pending()) {
 		return rzi_lorawan_usp_unlock(-RZI_ERR_BUSY);
 	}
 	rc = rzi_usp_result(smtc_modem_request_uplink(
 		STACK_ID, port, type == RZI_LORAWAN_MSG_CONFIRMED, data, size));
 	if (rc == 0) {
-		tx_pending = true;
+		rzi_lorawan_usp_uplink_accepted(type);
 	}
 	return rzi_lorawan_usp_unlock(rc);
 }
 ```
 
-`rzi_lorawan_usp_lock()` checks service readiness under the shared USP lock. It returns with the lock held on success and releases it on failure. `rzi_lorawan_usp_unlock(rc)` releases the lock and returns the supplied result. `tx_pending` limits concurrency and is set only after successful modem submission.
+`rzi_lorawan_usp_lock()` checks service readiness under the shared USP lock. It returns with the lock held on success and releases it on failure. `rzi_lorawan_usp_unlock(rc)` releases the lock and returns the supplied result. `uplink_pending` limits concurrency and is set only after successful modem submission.
 
 On TXDONE, [rzi_lorawan_usp_on_event](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp_event.c) clears the flag and queues the public-format result. The [dispatcher](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c) delivers it to subscribers. See [3.3](call-paths.md#call-send).
 
@@ -253,9 +253,9 @@ Copy bytes within the callback, then hand off the copy. Do not retain the pointe
 
 Document save/apply timing and rollback. An error can follow completed partial work.
 
-For example, `rzi_lorawan_init(region)` saves the region before calling the
-backend. If the backend rejects initialization, the saved region is still
-available to the next call. The service state returns to `NOT_READY`.
+For example, `rzi_lorawan_set_region()` applies the selection, then saves
+it. A failed write triggers rollback. If rollback also fails, the caller
+must set a valid region before joining.
 
 Source: [LoRaWAN service initialization](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c).
 

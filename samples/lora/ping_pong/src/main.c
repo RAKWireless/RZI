@@ -99,9 +99,9 @@ static int start_radio(void)
 		LOG_ERR("LoRa config failed: %s", rzi_err_str(rc));
 		return rc;
 	}
-	rc = rzi_lora_init(RZI_LORA_MOD_LORA);
+	rc = rzi_lora_set_modulation(RZI_LORA_MOD_LORA);
 	if (rc != 0) {
-		LOG_ERR("LoRa init failed: %s", rzi_err_str(rc));
+		LOG_ERR("Modulation selection failed: %s", rzi_err_str(rc));
 		return rc;
 	}
 	return 0;

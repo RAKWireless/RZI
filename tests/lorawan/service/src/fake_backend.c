@@ -33,10 +33,6 @@ int fake_join_failures;
 int fake_join_error;
 int fake_join_attempts;
 int fake_leave_calls;
-int fake_stop_calls;
-int fake_stop_error;
-int fake_deinit_calls;
-int fake_deinit_error;
 bool fake_start_error_event;
 bool fake_join_hold;
 /* Keep uplinks outstanding until fake_complete_tx(). */
@@ -115,11 +111,9 @@ void fake_complete_join(void)
 	join_attempt(NULL);
 }
 
-static int fake_init(enum rzi_lorawan_region region, bool join_backoff_bypass,
-		     rzi_lorawan_event_sink_t event_sink)
+static int fake_init(enum rzi_lorawan_region region, rzi_lorawan_event_sink_t event_sink)
 {
-	zassert_equal(region, RZI_LORAWAN_REGION_US_915);
-	zassert_true(join_backoff_bypass);
+	ARG_UNUSED(region);
 	fake_sink = event_sink;
 	session_joined = false;
 	return fake_start_error_event ? -RZI_ERR_IO : 0;
@@ -166,28 +160,17 @@ static int fake_leave(void)
 	return 0;
 }
 
-static int fake_stop(void)
+enum rzi_lorawan_region fake_region;
+
+static int fake_set_region(enum rzi_lorawan_region region)
 {
-	fake_stop_calls++;
-	if (fake_stop_error != 0) {
-		return fake_stop_error;
-	}
-	k_mutex_lock(&lock, K_FOREVER);
-	joining = false;
-	session_joined = false;
-	tx_pending = false;
-	(void)k_work_cancel_delayable(&join_work);
-	k_mutex_unlock(&lock);
+	fake_region = region;
 	return 0;
 }
 
-static int fake_deinit(void)
+static int fake_set_backoff(bool enabled)
 {
-	fake_deinit_calls++;
-	if (fake_deinit_error != 0) {
-		return fake_deinit_error;
-	}
-	fake_sink = NULL;
+	ARG_UNUSED(enabled);
 	return 0;
 }
 
@@ -830,8 +813,8 @@ const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 	.prejoin = IS_ENABLED(CONFIG_TEST_LORAWAN_PREJOIN) ? &fake_prejoin_ops : NULL,
 	.capabilities = FAKE_CAPABILITIES,
 	.base.init = fake_init,
-	.base.stop = fake_stop,
-	.base.deinit = fake_deinit,
+	.base.set_region = fake_set_region,
+	.base.set_join_backoff_bypass = fake_set_backoff,
 	.base.join = fake_join,
 	.base.leave = fake_leave,
 	.base.send = fake_send,

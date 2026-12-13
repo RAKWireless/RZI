@@ -48,10 +48,8 @@ P2P LoRa and FSK follow activity-based power ownership:
 
 An initialized P2P service alone is not an active receive operation. Ending
 TX must not release the protection of a receive operation that remains active.
-Failures, explicit stop, timeout, and deinit balance activity ownership.
-USP stop/deinit can return BUSY while RAC completes cancellation; keep polling
-and retry. A new receive request returns BUSY while another RX or its
-cancellation is pending; stop reception first before starting another window.
+A new receive request returns BUSY while another RX or its cancellation is
+pending. Stop reception before starting another window.
 Shared-radio ownership must be respected when putting the radio to sleep.
 
 USP buffers up to `CONFIG_RZI_LORA_USP_RX_QUEUE_SIZE` packets (default 2).
@@ -74,22 +72,17 @@ not require adding a dedicated raw-radio dispatcher thread.
 
 ## Lifecycle
 
-`rzi_lora_init()` selects LoRa or FSK operation and applies the stored
-configuration. Calling it while active returns `-RZI_ERR_ALREADY`.
-With USP, call `rzi_init()` at boot before `rzi_lora_init()`; raw LoRa
-does not initialize the shared engine itself. LoRaWAN startup is not required.
+Call `rzi_init()` once at boot. It reserves the P2P transmit and receive
+contexts and installs internal callbacks. The service stays ready while idle.
+It defaults to LoRa. Select FSK with `rzi_lora_set_modulation(RZI_LORA_MOD_FSK)`.
+Changing modulation preserves application subscriptions and ends the previous
+receive window. Repeating the current selection leaves reception unchanged.
 
-`rzi_lora_stop()` ends receive, transmit, or certification-test activity while
-retaining configuration, callbacks, and backend resources needed for a fast
-restart. It is idempotent; after success, `init` may select either modulation
-again. A backend without a safe stop operation returns
-`-RZI_ERR_NOT_SUPPORTED` and remains active.
-
-`rzi_lora_deinit()` first stops the service, then releases backend resources
-and clears the callback table. Configuration remains available for the next
-`init`. A stop or release failure preserves ownership so the caller may retry.
-Callers serialize stop/deinit with send, receive, poll, and their callbacks;
-the current raw-radio API does not own a dispatcher thread.
+An in-flight transmission, an undelivered result, pending RX cancellation or a
+radio test can make a change return `-RZI_ERR_BUSY`. Call `rzi_lora_poll()`
+to deliver pending results. Retry the change after the conflict clears.
+Use `rzi_lora_receive(0)` to end reception and `rzi_lora_test_stop()` to end a
+test. Remove old service startup, stop and teardown calls.
 
 ## Backends
 

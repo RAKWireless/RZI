@@ -17,9 +17,16 @@ uint32_t smtc_modem_hal_get_time_in_ms(void)
 	return k_uptime_get_32();
 }
 
+bool fail_rx_open;
+unsigned int open_count;
+
 uint8_t smtc_rac_open_radio(smtc_rac_priority_t priority)
 {
 	zassert_true(rzi_usp_is_ready(), "P2P allocated a radio before rzi_init()");
+	if (fail_rx_open && priority == RAC_VERY_LOW_PRIORITY) {
+		return UINT8_MAX;
+	}
+	open_count++;
 	return priority;
 }
 
@@ -45,6 +52,7 @@ smtc_rac_return_code_t smtc_rac_abort_radio_submit(uint8_t id)
 
 smtc_rac_return_code_t smtc_rac_close_radio(uint8_t id)
 {
+	open_count--;
 	ARG_UNUSED(id);
 	return SMTC_RAC_SUCCESS;
 }

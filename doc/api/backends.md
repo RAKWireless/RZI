@@ -14,7 +14,7 @@ Remove `CONFIG_RZI_LORAWAN_BACKEND_ZEPHYR`, its worker settings, and
 `CONFIG_LORAWAN_REGION_*` settings. Keep `CONFIG_LORA=n` and
 `CONFIG_LORAWAN=n`. Use the product board's USP transceiver binding
 and call `rzi_init()` before selecting the LoRaWAN region with
-`rzi_lorawan_init()`.
+`rzi_lorawan_set_region()`.
 Reconfigure in a fresh build directory. Explicit USP selections remain valid.
 
 USP manages OTAA DevNonce in its own modem context. RZI has no importer
@@ -89,7 +89,7 @@ USP / LoRa Basics Modem is the reference. The private contract in
 - reports stack-side event loss as `ERROR` with `-RZI_ERR_OVERFLOW`;
 - sets `RZI_LORAWAN_CAP_CLASS_B`, `RZI_LORAWAN_CAP_MULTICAST`, and
   `RZI_LORAWAN_CAP_FUOTA` exactly when the matching ops table is non-NULL.
-  `rzi_lorawan_init()` asserts this. Class C has a capability bit and no ops
+  `rzi_init()` asserts this. Class C has a capability bit and no ops
   table. USP derives those bits from `CONFIG_LORA_BASICS_MODEM_CLASS_B`,
   `_CLASS_C`, `_MULTICAST`, and `CONFIG_RZI_LORAWAN_FUOTA`. Network, session,
   MAC, and certification tables have no capability bit; a NULL table makes
@@ -116,13 +116,11 @@ LoRaWAN backend and the raw LoRa backend. It is backend support, not a feature
 module: it has no public header under `include/rzi/`, and `src/usp/` is on the
 library include path so backends write `#include "usp_platform.h"`.
 
-- the application's `rzi_init()` call prepares the shared engine before
-  starting either radio service. Its USP initializer validates the modem
-  and consumes the startup RESET under the USP lock. Failed starts can be
-  retried by calling `rzi_init()` again;
-- stopping or deinitializing a service releases only its own resources. The
-  initialized engine continues to wait for events and deadlines, even when
-  neither service is active; a later service start needs no resume operation;
+- `rzi_init()` prepares the shared engine and attaches all selected services.
+  It consumes the startup RESET under the USP lock. A failed start can be
+  retried by calling `rzi_init()` again.
+- Services stay attached. The engine waits for events and deadlines between
+  operations.
 - `rzi_usp_lock()` / `rzi_usp_unlock()` take the recursive `rac_api_mutex`;
   unlock wakes the USP thread so queued requests run promptly;
 - the build selects the LoRaWAN event path before modem startup. Raw LoRa
@@ -137,7 +135,7 @@ The files in `src/lorawan/backend/usp/` share the `lorawan_backend_usp` prefix.
 
 | File | Responsibility |
 | --- | --- |
-| `lorawan_backend_usp.c` | Configure the region, start and stop the service, manage activation, submit uplinks and assemble the operation tables. |
+| `lorawan_backend_usp.c` | Configure the region, attach the service, manage activation, submit uplinks and assemble the operation tables. |
 | `_event.c` | Route modem events, track pending uplinks and drain downlinks when the dispatcher requests them. |
 | `_class.c` | Select Class A/B/C and track Class B readiness and ping slots. |
 | `_network.c` | Configure ADR, data rates and channel access, monitor link state and check transmit limits. |

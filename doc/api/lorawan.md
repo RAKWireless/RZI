@@ -44,7 +44,7 @@ separate `CONFIG_RZI_LORA` and `include/rzi/lora/lora.h`.
 Configure the credentials and initialize the service before joining:
 
 ```text
-set credentials -> init(region) -> join() -> JOINED -> send
+rzi_init() -> register callbacks -> set region and credentials -> join() -> JOINED -> send
 ```
 
 - DevEUI, AppEUI, AppKey, GenAppKey, and ABP credentials are stored before join;
@@ -108,10 +108,11 @@ Invalid values return an error. Setters skip writes of unchanged cached values.
 Use the service APIs to keep the cache consistent. A zero channel mask clears
 the channel restriction.
 
-`rzi_lorawan_get_region()` restores the configured region before initialization.
-To start with it, read the region and pass it to `rzi_lorawan_init(region)`.
-An explicit `init(region)` overrides and persists that region; applications
-that hardcode a region deliberately replace the saved selection.
+`rzi_init()` loads the saved region or a board-compatible default. Use
+`rzi_lorawan_get_region()` to read it. To select a different region, call
+`rzi_lorawan_set_region()` before joining. The service applies the new
+region before saving it. A failed save rolls the modem back. If rollback
+also fails, set a valid region successfully before joining.
 
 `rzi_lorawan_send()` still accepts an explicit confirmed/unconfirmed type;
 call `get_confirmed()` when the application wants the stored default. `RETY`
@@ -138,41 +139,30 @@ static const struct rzi_lorawan_callbacks callbacks = {
     .user_data = context,
 };
 
-rzi_init(); /* Shared engine first; check each return before continuing. */
+rzi_init(); /* Check each return value before continuing. */
 rzi_lorawan_register_callbacks(&callbacks);
+rzi_lorawan_set_region(RZI_LORAWAN_REGION_EU_868);
 rzi_lorawan_set_dev_eui(dev_eui, sizeof(dev_eui));
 rzi_lorawan_set_app_eui(app_eui, sizeof(app_eui));
 rzi_lorawan_set_app_key(app_key, sizeof(app_key));
 rzi_lorawan_set_activation(RZI_LORAWAN_ACTIVATION_OTAA);
-rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868);
-/* init() blocks until the backend can accept a join */
 rzi_lorawan_join();
 ```
 
-Rules:
+Call `rzi_init()` once at boot. It prepares all enabled radio services.
+Retry the same call on startup failure. Repeating a successful call preserves
+the current session, settings, subscriptions and pending results. The modem's
+startup RESET is consumed internally. Runtime RESET events report their count.
 
-1. Callbacks may be registered before `init`. Doing so is recommended so
-   no early event is missed;
-2. `set_region` stores a region for channel-mask commands before `init`.
-   `set_join_backoff_bypass` may be called only before `init`. After
-   `init` both return `-RZI_ERR_INVALID_STATE`. `init` overwrites the
-   stored region;
-3. `init` returns `-RZI_ERR_ALREADY` while the service is active. After a
-   successful `stop` or `deinit`, it may be called again;
-4. `rzi_lorawan_init()` configures the backend synchronously. With USP,
-   the application must have called `rzi_init()` successfully; otherwise
-   service startup returns `-RZI_ERR_NOT_READY`. P2P need not be started.
-   A startup error is returned to the caller and can be retried.
-   Success means a join can be requested, not that the device has joined;
-5. While LoRaWAN is active, USP forwards a modem `RESET` with its original count.
-   It does not reconfigure the modem, change join state, or synthesize a TX completion.
-   Resets before the service starts are not replayed;
-6. `stop` cancels join activity, leaves the network, drains accepted uplink
-   completions and callbacks, and retains configuration and subscribers.
-   `deinit` additionally releases backend resources and public callback
-   references. Neither operation erases persistent settings;
-7. While the state is `NOT_READY`, APIs that require a ready backend return
-   `-RZI_ERR_NOT_READY`.
+- Configure the region while idle. An accepted join request (including the
+  first scheduling delay and retry intervals), an active session or an
+  exclusive test makes `rzi_lorawan_set_region()` return `-RZI_ERR_BUSY`.
+  The rejected change leaves the previous selection intact.
+- Cancel the request or leave the session explicitly before changing region.
+  Check that leave succeeded, then set the region and request a new join when
+  needed. Changing region never starts a join.
+- For development tests only, configure the join backoff override after
+  initialization. It has its own modem constraints.
 
 The public lifecycle states are:
 
@@ -182,8 +172,7 @@ NOT_READY -> NOT_JOINED -> JOINED
                  +------------+
 ```
 
-`rzi_lorawan_get_state()` reports `NOT_READY` before initialization, during
-startup, or after stop.
+`rzi_lorawan_get_state()` reports `NOT_READY` until initialization succeeds.
 Once the backend is ready, it reports `NOT_JOINED` both before activation and while
 a join request is in flight. A successful `join()` return means the request was
 accepted. During activation another join request and changes to supported prejoin
@@ -196,17 +185,9 @@ activation and changes the service state to `RZI_LORAWAN_STATE_JOINED`.
 `JOINFAIL` reports one failed attempt while the backend stays in
 charge of retries.
 
-`rzi_lorawan_stop()` is idempotent. It may return `-RZI_ERR_BUSY` while an
-uplink or optional service owns a non-cancellable operation, and
-`-RZI_ERR_NOT_SUPPORTED` when the selected backend has no safe stop primitive.
-It cannot be called from a LoRaWAN callback because it waits for the dispatcher
-to drain. `rzi_lorawan_deinit()` first applies the same stop contract, then
-releases backend resources and clears registered application callbacks. A
-failed stop or deinit preserves ownership so the caller can retry.
-
 ### Join-backoff status
 
-After `rzi_lorawan_init()` returns, applications may query
+After `rzi_init()` returns, applications may query
 `rzi_lorawan_get_join_backoff(uint32_t *remaining_s)` before, during, or after
 joining. USP/LBM reports the remaining join-backoff restriction in seconds,
 using LBM's seconds clock. An expired deadline, a joined session, or an
@@ -258,9 +239,11 @@ for the old activation. A callback already running may finish.
 
 | State when leave runs | Result |
 | --- | --- |
-| Service stopped or starting | `-RZI_ERR_NOT_READY` |
+| Initialization incomplete | `-RZI_ERR_NOT_READY` |
 | Initialized and idle | Success without calling the backend |
-| Joining or joined | Stop retries or end the session and return to idle on success |
+| Before the first attempt or between attempts | Cancel the pending request. No further Join-Request for this activation. |
+| Attempt running, including TX, RX1, RX2 and the gaps between them | `-RZI_ERR_BUSY`. This attempt continues. Retry cancellation during the next waiting interval. |
+| Joined | End the session and return to idle on success. |
 | Uplink outstanding or modem busy | `-RZI_ERR_BUSY`. Retry after the operation finishes. |
 
 Leave keeps the service initialized, so the application can call
@@ -460,13 +443,23 @@ The dispatcher delivers events serially to a snapshot of subscribers.
 USP/LBM callback -> private event queue -> RZI dispatcher -> subscribers
 ```
 
-Callbacks run in thread context with the USP/LBM `rac_api_mutex` released.
-They may call non-blocking RZI LoRaWAN APIs.
+**Return promptly from `on_event()`.** One slow subscriber delays the others
+and all later events. Never wait inside a callback for the dispatcher to
+deliver another event. Copy any data you need and defer lengthy work to
+another thread.
 
-Callbacks must return quickly and must not block for long. One slow
-subscriber delays the others. Public LoRaWAN callbacks run without the
-dispatcher mutex, so another thread can call `rzi_lorawan_leave()` while a
-callback runs. Stop waits for in-flight delivery before returning.
+Callbacks run in thread context with both the USP/LBM `rac_api_mutex` and
+the LoRaWAN session mutex released. They may call non-blocking RZI LoRaWAN APIs.
+You can also call `rzi_lorawan_leave()` from a callback or another thread.
+For example, a `JOINFAIL` callback can request cancellation of further
+retries. Check the return value. If it returns `-RZI_ERR_BUSY`, the request
+did not cancel the retries. Do not wait or loop in the callback.
+
+If a callback successfully ends the activation, the dispatcher skips the
+remaining subscribers for that activation's current `JOINED` or `JOINFAIL`
+event. A callback already in progress
+may finish, and queued TXDONE and DOWNDATA events can still be delivered.
+Leave keeps both services available.
 
 Each public event type has room for its first pending notification. A burst
 of other events cannot displace TXDONE or JOINED. Only the current activation
@@ -532,8 +525,8 @@ uses this subset:
 - `-RZI_ERR_INVALID`: invalid argument, enum, or port;
 - `-RZI_ERR_ISR`: a thread-context API was called from an ISR;
 - `-RZI_ERR_NOT_READY`: the service or backend is not ready;
-- `-RZI_ERR_ALREADY`: repeated `init`, or the same callback subscriber;
-- `-RZI_ERR_INVALID_STATE`: a setting changed after `init`;
+- `-RZI_ERR_ALREADY`: duplicate callback subscriber;
+- `-RZI_ERR_INVALID_STATE` for an invalid operation or dependency state.
 - `-RZI_ERR_BUSY`: a conflicting asynchronous operation is already in
   flight;
 - `-RZI_ERR_NOT_SUPPORTED`: the selected backend does not support the
@@ -560,7 +553,7 @@ semantics as described in [LoRaWAN backends](backends.md).
 
 - Provide the optional-package capability mask and the mandatory `is_busy`
   operation.
-- Accept the region, join-backoff bypass setting and event sink at `init`.
+- Accept the region and event sink at startup. Apply region and backoff changes separately.
 - Copy join credentials and outgoing payloads before returning.
 - Implement `base.get_downlink` when signaling DOWNDATA. Each read fills
   the dispatcher buffer and returns the unread frame count.
@@ -572,7 +565,7 @@ semantics as described in [LoRaWAN backends](backends.md).
 backend contract. A NULL table means the backend does not implement that
 group; a NULL member still returns `-RZI_ERR_NOT_SUPPORTED`. The Class B,
 multicast, and FUOTA capability bits stay aligned with their non-NULL
-pointers; `rzi_lorawan_init()` asserts this with `CONFIG_ASSERT`. Core public
+pointers. The core checks these at startup with `CONFIG_ASSERT`. Core public
 APIs are always compiled except FUOTA, which remains Kconfig-gated.
 
 A new backend implements the lifecycle operations and fills in the tables it
@@ -580,10 +573,10 @@ has. Applications should not have to change the public call flow.
 
 ## 9. Compatibility policy
 
-This interface replaces the early v0.1 `rzi_lorawan_init(config)` and
-`rzi_lorawan_get_event()`. RZI has not published a stable 1.0 ABI, so it
-does not keep compatibility wrappers that would create dual event consumers
-or ambiguous semantics. Later breaking public ABI changes must:
+Migrate old applications to one `rzi_init()` call and optional
+`rzi_lorawan_set_region()`. Remove per-service startup and teardown calls.
+Use `rzi_lorawan_leave()` to end a session and unregister callbacks explicitly
+when their owners go away. Later breaking public ABI changes must:
 
 1. Update this document and the public header;
 2. Update every RZI sample, the AT service, and integrated applications;

@@ -157,15 +157,16 @@ AT+APPKEY=00112233445566778899AABBCCDDEEFF
 
 ### Join
 
-With USP, the application must call `rzi_init()` before starting AT.
-It must then successfully call `rzi_lorawan_init(region)` before
-`AT+JOIN` or `AT+JOIN=1` can start activation. A start command received
-while the service is stopped or initializing returns `AT_ERROR`. The host
-must send a new command once the service is ready. The RUI3 form
+Call `rzi_init()` before starting AT. The service is then ready for
+`AT+JOIN`. The RUI3 form
 `AT+JOIN=<start>:<auto_join>:<interval>:<attempts>` also accepts optional
 trailing fields. Only `start` affects the operation. On USP, a value of
 `0` calls `rzi_lorawan_leave()` to stop pending activation or leave an active
-session. The AT command also returns `OK` when the service is idle or stopped.
+session. Cancellation is allowed before the first attempt and during a retry
+interval. During TX or the wait for RX1/RX2 it returns `AT_BUSY_ERROR`.
+A busy cancellation is never deferred. An idle service returns `OK`.
+While joining or joined, `AT+BAND` changes return `AT_BUSY_ERROR`. Wait for
+a successful `AT+JOIN=0` before changing the region.
 
 `auto_join` (0 or 1), `interval` (7 through 255), and `attempts` (0 through
 255) are validated for RUI3 syntax compatibility. These values are ignored

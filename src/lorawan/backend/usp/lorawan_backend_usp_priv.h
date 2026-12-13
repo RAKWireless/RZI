@@ -27,8 +27,7 @@ int rzi_lorawan_usp_require_joined(void);
 
 /* Event state and routing. Call under the USP lock, except for the FIFO reader. */
 void rzi_lorawan_usp_reset_traffic(void);
-void rzi_lorawan_usp_set_event_sink(rzi_lorawan_event_sink_t sink);
-bool rzi_lorawan_usp_events_active(void);
+rzi_lorawan_event_sink_t rzi_lorawan_usp_set_event_sink(rzi_lorawan_event_sink_t sink);
 void rzi_lorawan_usp_publish(const struct rzi_lorawan_backend_event *event);
 bool rzi_lorawan_usp_tx_pending(void);
 void rzi_lorawan_usp_uplink_accepted(enum rzi_lorawan_message_type type);

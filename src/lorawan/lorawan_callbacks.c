@@ -81,14 +81,6 @@ int rzi_lorawan_unregister_callbacks(const struct rzi_lorawan_callbacks *callbac
 	return rc;
 }
 
-void rzi_lorawan_callbacks_clear(void)
-{
-	k_spinlock_key_t key = k_spin_lock(&lorawan_subscribers_lock);
-
-	memset(callback_slots, 0, sizeof(callback_slots));
-	k_spin_unlock(&lorawan_subscribers_lock, key);
-}
-
 void rzi_lorawan_callbacks_snapshot(struct rzi_lorawan_subscribers *snapshot)
 {
 	snapshot->count = 0;

@@ -15,6 +15,4 @@ struct rzi_lorawan_subscribers {
 };
 
 void rzi_lorawan_callbacks_snapshot(struct rzi_lorawan_subscribers *snapshot);
-void rzi_lorawan_callbacks_clear(void);
-
 #endif /* RZI_LORAWAN_CALLBACKS_H */

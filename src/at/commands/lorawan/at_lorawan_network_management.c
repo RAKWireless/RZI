@@ -128,7 +128,6 @@ static int handle_band(const struct rzi_at_request *request, void *user_data)
 		return rc;
 	}
 
-	/* The core needs the region before init for the channel-mask commands. */
 	rc = rzi_at_lorawan_set_region(region);
 	if (rc != 0) {
 		return rc;

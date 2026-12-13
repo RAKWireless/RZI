@@ -250,9 +250,7 @@ int rzi_at_lorawan_set_class(enum rzi_lorawan_class device_class)
 
 int rzi_at_lorawan_set_region(enum rzi_lorawan_region region)
 {
-	int rc = rzi_lorawan_set_region(region);
-
-	return rc == -RZI_ERR_INVALID_STATE ? -RZI_ERR_BUSY : rc;
+	return rzi_lorawan_set_region(region);
 }
 
 int rzi_at_lorawan_join_start(void)

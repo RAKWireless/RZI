@@ -20,7 +20,7 @@ int main(void)
 		printk("rzi_init: %d\n", rc);
 		return rc;
 	}
-	rc = rzi_lora_init(RZI_LORA_MOD_LORA);
-	printk("rzi_lora_init: %d\n", rc);
+	rc = rzi_lora_set_modulation(RZI_LORA_MOD_LORA);
+	printk("rzi_lora_set_modulation: %d\n", rc);
 	return rc;
 }

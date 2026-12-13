@@ -8,18 +8,20 @@
 #include <zephyr/sys/atomic.h>
 #include <zephyr/ztest.h>
 
+#include <rzi/init.h>
 #include <rzi/lorawan/fuota.h>
 #include <rzi/lorawan/lorawan.h>
 
 #include "backend/lorawan_backend.h"
 
 K_SEM_DEFINE(fuota_sem, 0, 8);
-static K_SEM_DEFINE(transfer_release, 0, 1);
+static K_SEM_DEFINE(callback_release, 0, 1);
 static K_SEM_DEFINE(keepalive, 0, 1);
 
 struct fuota_stats {
 	atomic_t state;
 	atomic_t complete;
+	atomic_t wait_result;
 };
 
 static rzi_lorawan_event_sink_t fake_sink;
@@ -27,11 +29,9 @@ static bool session_joined;
 static atomic_t clock_sync_calls;
 static uint8_t fake_image[] = {0x11, 0x22, 0x33, 0x44};
 
-static int fake_init(enum rzi_lorawan_region region, bool join_backoff_bypass,
-		     rzi_lorawan_event_sink_t event_sink)
+static int fake_init(enum rzi_lorawan_region region, rzi_lorawan_event_sink_t event_sink)
 {
 	ARG_UNUSED(region);
-	ARG_UNUSED(join_backoff_bypass);
 	session_joined = false;
 	fake_sink = event_sink;
 	return 0;
@@ -53,18 +53,6 @@ static int fake_join(const struct rzi_lorawan_join_config *config)
 static int fake_leave(void)
 {
 	session_joined = false;
-	return 0;
-}
-
-static int fake_stop(void)
-{
-	session_joined = false;
-	return 0;
-}
-
-static int fake_deinit(void)
-{
-	fake_sink = NULL;
 	return 0;
 }
 
@@ -132,8 +120,6 @@ static int fake_is_busy(bool *busy)
 const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 	.capabilities = RZI_LORAWAN_CAP_CLASS_C | RZI_LORAWAN_CAP_FUOTA,
 	.base.init = fake_init,
-	.base.stop = fake_stop,
-	.base.deinit = fake_deinit,
 	.base.join = fake_join,
 	.base.leave = fake_leave,
 	.base.send = fake_send,
@@ -150,7 +136,7 @@ static void on_state_changed(enum rzi_fuota_state next, void *user_data)
 	atomic_set(&stats->state, next);
 	k_sem_give(&fuota_sem);
 	if (next == RZI_FUOTA_STATE_TRANSFERRING) {
-		zassert_ok(k_sem_take(&transfer_release, K_SECONDS(3)));
+		atomic_set(&stats->wait_result, k_sem_take(&callback_release, K_SECONDS(3)));
 	}
 }
 
@@ -171,7 +157,7 @@ static void wait_for(unsigned int count)
 
 ZTEST(rzi_lorawan_fuota, test_session_and_image_access)
 {
-	struct fuota_stats stats = {0};
+	static struct fuota_stats stats;
 	const struct rzi_fuota_callbacks fuota_callbacks = {
 		.state_changed = on_state_changed,
 		.complete = on_complete,
@@ -190,8 +176,11 @@ ZTEST(rzi_lorawan_fuota, test_session_and_image_access)
 		.payload.fuota.successful = true,
 	};
 
+	k_sem_reset(&fuota_sem);
+	k_sem_reset(&keepalive);
+	atomic_set(&clock_sync_calls, 0);
 	zassert_ok(rzi_fuota_register_callbacks(&fuota_callbacks));
-	zassert_ok(rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868));
+	zassert_ok(rzi_init());
 	zassert_true((rzi_lorawan_get_capabilities() & RZI_LORAWAN_CAP_FUOTA) != 0U);
 	zassert_ok(rzi_lorawan_join());
 	wait_for(1);
@@ -213,8 +202,9 @@ ZTEST(rzi_lorawan_fuota, test_session_and_image_access)
 		});
 	}
 	fake_sink(&done);
-	k_sem_give(&transfer_release);
+	k_sem_give(&callback_release);
 	wait_for(2);
+	zassert_ok(atomic_get(&stats.wait_result));
 	zassert_equal(atomic_get(&stats.state), RZI_FUOTA_STATE_COMPLETE);
 	zassert_ok(atomic_get(&stats.complete));
 	zassert_equal(k_sem_take(&keepalive, K_MSEC(1100)), -EAGAIN);
@@ -225,13 +215,18 @@ ZTEST(rzi_lorawan_fuota, test_session_and_image_access)
 	zassert_mem_equal(image, fake_image, sizeof(fake_image));
 	zassert_ok(rzi_lorawan_set_class(RZI_LORAWAN_CLASS_C));
 	zassert_equal(rzi_fuota_apply(), -RZI_ERR_NOT_SUPPORTED);
-	zassert_ok(rzi_lorawan_stop());
+	wait_for(2); /* Applying, then back to complete. */
+	zassert_ok(rzi_lorawan_leave());
+	wait_for(1);
 	zassert_ok(rzi_fuota_get_status(&status));
 	zassert_equal(status.state, RZI_FUOTA_STATE_IDLE);
 	zassert_false(status.image_ready);
 
-	zassert_ok(rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868));
-	zassert_ok(rzi_lorawan_deinit());
+	zassert_ok(rzi_init());
+	zassert_ok(rzi_lorawan_join());
+	wait_for(1);
+	zassert_ok(rzi_lorawan_leave());
+	wait_for(1);
 }
 
 ZTEST_SUITE(rzi_lorawan_fuota, NULL, NULL, NULL, NULL, NULL);

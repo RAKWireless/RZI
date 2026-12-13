@@ -8,6 +8,7 @@
 #include <zephyr/sys/atomic.h>
 #include <zephyr/ztest.h>
 
+#include <rzi/init.h>
 #include <rzi/at/at.h>
 #include <rzi/lorawan/lorawan.h>
 
@@ -78,11 +79,15 @@ static int io_write(const uint8_t *data, size_t size, void *user_data)
 
 static void send_command_until(const char *command, const char *expected);
 
-static int fake_init(enum rzi_lorawan_region region, bool join_backoff_bypass,
-		     rzi_lorawan_event_sink_t event_sink)
+static int fake_set_region(enum rzi_lorawan_region region)
+{
+	ARG_UNUSED(region);
+	return 0;
+}
+
+static int fake_init(enum rzi_lorawan_region region, rzi_lorawan_event_sink_t event_sink)
 {
 	zassert_equal(region, RZI_LORAWAN_REGION_EU_868);
-	zassert_false(join_backoff_bypass);
 	init_calls++;
 	if (init_error != 0) {
 		/* The AT command arrives while the application is still in init(). */
@@ -123,8 +128,13 @@ static int fake_join(const struct rzi_lorawan_join_config *config)
 	return 0;
 }
 
+static atomic_t attempt_running;
+
 static int fake_leave(void)
 {
+	if (atomic_get(&attempt_running)) {
+		return -RZI_ERR_BUSY;
+	}
 	atomic_clear(&fake_joined);
 	return 0;
 }
@@ -195,7 +205,7 @@ static const struct rzi_lorawan_class_b_ops fake_class_b_ops;
 const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 	.capabilities = RZI_LORAWAN_CAP_CLASS_B | RZI_LORAWAN_CAP_CLASS_C,
 	.base.init = fake_init,
-	.base.stop = fake_leave,
+	.base.set_region = fake_set_region,
 	.base.join = fake_join,
 	.base.leave = fake_leave,
 	.base.send = fake_send,
@@ -223,7 +233,8 @@ static void wait_for_output(const char *expected)
 		int64_t remaining = deadline - k_uptime_get();
 
 		zassert_true(remaining > 0);
-		zassert_ok(k_sem_take(&output_ready, K_MSEC(remaining)));
+		zassert_ok(k_sem_take(&output_ready, K_MSEC(remaining)), "expected %s, got %s",
+			   expected, output);
 		k_mutex_lock(&output_lock, K_FOREVER);
 		found = strstr(output, expected) != NULL;
 		k_mutex_unlock(&output_lock);
@@ -256,6 +267,12 @@ static void *setup(void)
 	};
 
 	zassert_ok(rzi_at_init(&io, NULL, 0));
+	init_error = -RZI_ERR_TIMEOUT;
+	zassert_equal(rzi_init(), -RZI_ERR_TIMEOUT);
+	zassert_equal(init_calls, 1);
+	init_error = 0;
+	zassert_ok(rzi_init());
+	zassert_equal(init_calls, 2);
 	return NULL;
 }
 
@@ -362,16 +379,7 @@ ZTEST(rzi_at_lorawan_command, test_rui3_compatible_otaa_workflow)
 	send_command_until("AT+CLASS=C\r", "\r\nOK\r\n");
 	send_command_until("AT+CLASS=?\r", "AT+CLASS=C");
 
-	send_command_until("AT+JOIN\r", "\r\nAT_ERROR\r\n");
-	zassert_equal(init_calls, 0);
-
-	init_error = -RZI_ERR_TIMEOUT;
-	zassert_equal(rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868), -RZI_ERR_TIMEOUT);
-	send_command_until("AT+JOIN=1\r", "\r\nAT_ERROR\r\n");
-	zassert_equal(init_calls, 1);
-
-	init_error = 0;
-	zassert_ok(rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868));
+	zassert_ok(rzi_init());
 	zassert_equal(atomic_get(&join_calls), 0);
 	send_command_until("AT+CLASS=?\r", "AT+CLASS=C");
 	atomic_set(&defer_join_completion, 1);
@@ -459,8 +467,7 @@ ZTEST(rzi_at_lorawan_command, test_rui3_compatible_otaa_workflow)
 	send_command_until("AT+RECV=?\r", "AT+RECV=");
 
 	/* A backend rejection of the deferred class is not a join failure. */
-	zassert_ok(rzi_lorawan_stop());
-	zassert_ok(rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868));
+	zassert_ok(rzi_lorawan_leave());
 	send_command_until("AT+CLASS=C\r", "\r\nOK\r\n");
 	atomic_set(&class_error, -RZI_ERR_BUSY);
 	send_command_until("AT+JOIN\r", "+EVT:CLASS_SET_FAILED");
@@ -473,8 +480,7 @@ ZTEST(rzi_at_lorawan_command, test_rui3_compatible_otaa_workflow)
 	send_command_until("AT+CLASS=?\r", "AT+CLASS=A");
 
 	/* On the next cold join, stop waits for the post-join class application. */
-	zassert_ok(rzi_lorawan_stop());
-	zassert_ok(rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868));
+	zassert_ok(rzi_lorawan_leave());
 	send_command_until("AT+CLASS=?\r", "AT+CLASS=C");
 	atomic_set(&block_class, 1);
 	send_command_until("AT+JOIN\r", "\r\nOK\r\n");
@@ -488,9 +494,13 @@ ZTEST(rzi_at_lorawan_command, test_rui3_compatible_otaa_workflow)
 	wait_for_output("\r\nOK\r\n");
 	send_command_until("AT+NJS=?\r", "AT+NJS=0");
 
-	/* Stop a pending activation, repeat while idle, then join again. */
+	/* Reject cancellation during the attempt. Accept it in the waiting interval. */
 	atomic_set(&defer_join_completion, 1);
 	send_command_until("AT+JOIN\r", "\r\nOK\r\n");
+	atomic_set(&attempt_running, 1);
+	send_command_until("AT+JOIN=0\r", "AT_BUSY_ERROR");
+	send_command_until("AT+JOIN\r", "AT_BUSY_ERROR");
+	atomic_clear(&attempt_running);
 	send_command_until("AT+JOIN=0\r", "\r\nOK\r\n");
 	send_command_until("AT+JOIN=0\r", "\r\nOK\r\n");
 	send_command_until("AT+JOIN\r", "+EVT:JOINED");

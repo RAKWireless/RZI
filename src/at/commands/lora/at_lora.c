@@ -21,8 +21,6 @@ static __maybe_unused void ignore_result(int result)
 	ARG_UNUSED(result);
 }
 
-static const struct rzi_lora_callbacks callbacks;
-
 static int hex_nibble(char value)
 {
 	if (value >= '0' && value <= '9') {
@@ -94,53 +92,15 @@ int rzi_at_lora_parse_bool(const char *argument, bool *value)
 	return -RZI_ERR_INVALID;
 }
 
-/* AT commands and the extension run on the same worker. */
-static enum rzi_lora_modulation active_modulation;
-
-static int activate(enum rzi_network_mode mode)
+static enum rzi_lora_modulation mode_modulation(enum rzi_network_mode mode)
 {
-	enum rzi_lora_modulation next =
-		mode == RZI_NETWORK_MODE_P2P_FSK ? RZI_LORA_MOD_FSK : RZI_LORA_MOD_LORA;
-	int rc;
-
-	if (rzi_lora_is_active()) {
-		if (active_modulation == next) {
-			return 0;
-		}
-		rc = rzi_lora_stop_for_switch();
-		if (rc != 0) {
-			return rc;
-		}
-	}
-	rc = rzi_lora_register_callbacks(&callbacks);
-	if (rc == 0) {
-		rc = rzi_lora_init(next);
-	}
-	if (rc == 0) {
-		active_modulation = next;
-	}
-	return rc;
+	return mode == RZI_NETWORK_MODE_P2P_FSK ? RZI_LORA_MOD_FSK : RZI_LORA_MOD_LORA;
 }
 
 int rzi_at_lora_on_network_mode(enum rzi_network_mode mode)
 {
-	if (mode == RZI_NETWORK_MODE_LORAWAN) {
-		if (IS_ENABLED(CONFIG_RZI_AT_COMMAND_LORAWAN)) {
-			return rzi_lora_stop_for_switch();
-		}
-		return rzi_lora_deinit();
-	}
-	int rc = activate(mode);
-
-	if (rc != 0 && !rzi_lora_is_active() &&
-	    rzi_at_get_network_mode() != RZI_NETWORK_MODE_LORAWAN) {
-		int restore = activate(rzi_at_get_network_mode());
-
-		if (restore != 0) {
-			return restore;
-		}
-	}
-	return rc;
+	/* A preference change ends the old RX even when both modes use LoRa. */
+	return rzi_lora_switch_modulation(mode_modulation(mode), true);
 }
 
 int rzi_at_lora_ensure_active(void)
@@ -150,7 +110,7 @@ int rzi_at_lora_ensure_active(void)
 	if (mode == RZI_NETWORK_MODE_LORAWAN && !IS_ENABLED(CONFIG_RZI_AT_COMMAND_LORAWAN)) {
 		return -RZI_ERR_BUSY;
 	}
-	return activate(mode);
+	return rzi_lora_set_modulation(mode_modulation(mode));
 }
 
 static void on_tx_done(int error, void *user_data)
@@ -178,12 +138,6 @@ static const struct rzi_lora_callbacks callbacks = {
 	.rx_done = on_rx_done,
 };
 
-/*
- * USP init is deeper than the main stack. Arm it here and run it on the
- * AT thread, which is sized for smtc_modem_init.
- */
-static bool p2p_start_pending;
-
 static int extension_init(void)
 {
 	int rc = rzi_lora_register_callbacks(&callbacks);
@@ -192,20 +146,11 @@ static int extension_init(void)
 		return rc;
 	}
 	rzi_lora_set_poll_wakeup(rzi_at_wake);
-	p2p_start_pending = rzi_at_get_network_mode() != RZI_NETWORK_MODE_LORAWAN;
-	return 0;
+	return rzi_lora_set_modulation(mode_modulation(rzi_at_get_network_mode()));
 }
 
 static void extension_process(void)
 {
-	if (p2p_start_pending) {
-		p2p_start_pending = false;
-		if (rzi_at_get_network_mode() != RZI_NETWORK_MODE_LORAWAN &&
-		    rzi_at_lora_ensure_active() != 0 &&
-		    !IS_ENABLED(CONFIG_RZI_AT_COMMAND_LORAWAN)) {
-			(void)rzi_at_restore_default_network_mode();
-		}
-	}
 	rzi_lora_poll();
 }
 

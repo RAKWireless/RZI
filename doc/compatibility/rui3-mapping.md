@@ -21,7 +21,7 @@ Feature mapping does not promise signature, error, or timing compatibility. Mapp
 
 | RUI3 C declaration | RZI public API / destination | Mapping | Differences and limits |
 | --- | --- | --- | --- |
-| `service_lora_init(SERVICE_LORA_BAND band)` | `rzi_lorawan_init(enum rzi_lorawan_region region)` | Mapped | Successful return reports initialization completion. |
+| `service_lora_init(SERVICE_LORA_BAND band)` | `rzi_lorawan_set_region(enum rzi_lorawan_region region)` | Mapped | Select a region after `rzi_init()`. |
 | `service_lora_schedule_auto_join(void)` | `rzi_lorawan_join(void)` | Partial | The caller chooses when to start. The backend schedules subsequent attempts. |
 | `service_lora_get_band(void)` | `rzi_lorawan_get_region(enum rzi_lorawan_region *region)` | Mapped | RZI region enum; no EU433/LA915. Set only while inactive. |
 | `service_lora_set_band(SERVICE_LORA_BAND band)` | `rzi_lorawan_set_region(enum rzi_lorawan_region region)` | Mapped | RZI region enum; no EU433/LA915. Set only while inactive. |
@@ -148,7 +148,7 @@ Feature mapping does not promise signature, error, or timing compatibility. Mapp
 | --- | --- | --- | --- |
 | `service_lora_p2p_get_nwm(void)` | `rzi_get_network_mode(enum rzi_network_mode *mode)` | Mapped | Persists mode; caller coordinates service lifecycle. |
 | `service_lora_p2p_set_nwm(SERVICE_LORA_WORK_MODE nwm)` | `rzi_set_network_mode(enum rzi_network_mode mode)` | Mapped | Persists mode; caller coordinates service lifecycle. |
-| `service_lora_p2p_init(void)` | `rzi_lora_init(enum rzi_lora_modulation modulation)` | Mapped | Explicit LoRa/FSK modulation. |
+| `service_lora_p2p_init(void)` | `rzi_lora_set_modulation(enum rzi_lora_modulation modulation)` | Mapped | Explicit LoRa/FSK modulation. |
 | `service_lora_p2p_config(void)` | `rzi_lora_set_config(const struct rzi_lora_config *config)` | Mapped | Complete configuration replaces applying scattered settings. |
 | `service_lora_p2p_send(uint8_t *p_data, uint8_t len, bool cad_enable)` | `rzi_lora_send(const uint8_t *data, size_t size)` | Mapped | No cad_enable argument; CAD uses config.cad. |
 | `service_lora_p2p_recv(uint32_t timeout)` | `rzi_lora_receive(uint32_t timeout_ms)` | Mapped | Milliseconds: zero stops reception; 65535 selects continuous reception. |

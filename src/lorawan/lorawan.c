@@ -21,57 +21,44 @@
 #include "lorawan_callbacks.h"
 #include "lorawan_priv.h"
 #include "lorawan_service.h"
-#ifdef CONFIG_RZI_LORAWAN_BACKEND_USP
-#include "usp_platform.h"
-#endif
+#include "../common/radio_services.h"
 
 /* --- Service locks and dispatcher synchronization ------------------------- */
 
 /*
- * Acquire nested mutexes in the order shown. Stop keeps only lifecycle_lock
- * while waiting for the dispatcher to finish callbacks and drain the queue.
+ * Serialize join, leave and uplink submission with session configuration.
+ * Also protects the prejoin batch, its result and the last downlink metrics.
  */
-static K_MUTEX_DEFINE(lifecycle_lock);
 static K_MUTEX_DEFINE(dispatch_lock);
 static K_MUTEX_DEFINE(lorawan_session_lock);
 
-/* Wakeups coalesce. Stop waits for a pass that observed its drain request. */
-static K_SEM_DEFINE(dispatch_drained, 0, 1);
-static atomic_t drain_requested;
+/* One wakeup lets the dispatcher drain all queued events. */
 static K_SEM_DEFINE(lorawan_dispatch_wakeup, 0, 1);
 
 /* --- Service phase and session state -------------------------------------- */
 
-/* Accept events during init. Join requests require the service hooks to finish. */
-enum backend_state {
-	BACKEND_STOPPED,
-	BACKEND_INITIALIZING,
-	BACKEND_STARTED,
-};
+static atomic_t lorawan_phase = ATOMIC_INIT(RZI_LORAWAN_PHASE_STOPPED);
 
-static atomic_t backend_state = ATOMIC_INIT(BACKEND_STOPPED);
-static atomic_t service_state = ATOMIC_INIT(RZI_LORAWAN_PHASE_STOPPED);
-
-/* lorawan_session_lock protects configuration, the active join and cached downlink metrics. */
+/* Region and device class shared by the application and dispatcher. */
+static bool region_config_valid;
 static enum rzi_lorawan_region configured_region = RZI_LORAWAN_REGION_EU_868;
 static enum rzi_lorawan_class configured_class = RZI_LORAWAN_CLASS_A;
-static bool configured_join_backoff_bypass;
 
 /*
- * The event sink reads join_generation without taking lorawan_session_lock. A successful
- * leave or stop advances it so queued results from the old session expire.
+ * The event sink reads join_generation without taking lorawan_session_lock.
+ * A successful leave advances it so queued results from the old session expire.
  */
 static atomic_t join_generation;
 static uint32_t active_join_generation;
 
-/* Under lorawan_session_lock, requested distinguishes an unset option from a zero value. */
+/* requested distinguishes an unset option from a zero value. */
 static struct {
 	uint32_t requested;
 	uint8_t values[RZI_LORAWAN_PREJOIN_SETTING_COUNT];
 	uint8_t distribution[RZI_LORAWAN_DR_DISTRIBUTION_LENGTH];
 } prejoin;
 
-/* Keep the result under lorawan_session_lock and expose it only for the matching join. */
+/* Expose the result only for the matching join. */
 static struct rzi_lorawan_prejoin_result prejoin_result;
 static uint32_t prejoin_result_generation;
 
@@ -89,7 +76,7 @@ static struct {
 
 BUILD_ASSERT(RZI_LORAWAN_EVENT_ERROR < 31, "public event types must fit in the overflow mask");
 
-/* The dispatcher transfers pending type bits into the read-and-clear mask. */
+/* The dispatcher moves pending overflow bits to the mask read by the application. */
 static atomic_t pending_overflow_mask;
 static atomic_t dropped_event_mask;
 
@@ -108,7 +95,7 @@ struct pending_event {
 };
 
 static struct k_spinlock lorawan_event_queue_lock;
-static sys_dlist_t pending = SYS_DLIST_STATIC_INIT(&pending);
+static sys_dlist_t pending_events = SYS_DLIST_STATIC_INIT(&pending_events);
 K_MEM_SLAB_DEFINE_STATIC_TYPE(repeat_event_pool, struct pending_event,
 			      CONFIG_RZI_LORAWAN_EVENT_QUEUE_SIZE);
 
@@ -127,7 +114,7 @@ static struct pending_event *reserved_slot(const struct rzi_lorawan_backend_even
 		return &notifications[event->payload.notification.event.type];
 	}
 #ifdef CONFIG_RZI_LORAWAN_FUOTA
-	static struct pending_event ready;
+	static struct pending_event ready_event_slot;
 	static struct pending_event fuota[RZI_LORAWAN_BACKEND_FUOTA_REBOOT_REQUESTED + 1];
 
 	if (event->kind == RZI_LORAWAN_BACKEND_FUOTA &&
@@ -136,14 +123,13 @@ static struct pending_event *reserved_slot(const struct rzi_lorawan_backend_even
 	}
 	if (event->kind == RZI_LORAWAN_BACKEND_STATE_CHANGED &&
 	    event->payload.state == RZI_LORAWAN_PHASE_READY) {
-		return &ready;
+		return &ready_event_slot;
 	}
 #endif
 	return NULL;
 }
 
-/* Under lorawan_event_queue_lock, unlink a superseded entry so submit_event() can append it at the
- * tail. */
+/* With lorawan_event_queue_lock held, move a superseded event to the tail on resubmission. */
 static struct pending_event *queue_entry(struct rzi_lorawan_backend_event *event)
 {
 	struct pending_event *entry = reserved_slot(event);
@@ -179,7 +165,7 @@ static void submit_event(const struct rzi_lorawan_backend_event *source)
 	struct rzi_lorawan_backend_event event = *source;
 	struct rzi_lorawan_event *notification = &event.payload.notification.event;
 
-	if (event.kind != RZI_LORAWAN_BACKEND_STATE_CHANGED && !atomic_get(&backend_state)) {
+	if (event.kind != RZI_LORAWAN_BACKEND_STATE_CHANGED && !rzi_radio_services_ready()) {
 		return;
 	}
 
@@ -197,7 +183,7 @@ static void submit_event(const struct rzi_lorawan_backend_event *source)
 
 	if (entry != NULL) {
 		entry->event = event;
-		sys_dlist_append(&pending, &entry->node);
+		sys_dlist_append(&pending_events, &entry->node);
 	} else {
 		atomic_or(&pending_overflow_mask,
 			  OVERFLOW_PENDING | (event.kind == RZI_LORAWAN_BACKEND_PUBLIC
@@ -212,7 +198,7 @@ static void submit_event(const struct rzi_lorawan_backend_event *source)
 static bool take_event(struct rzi_lorawan_backend_event *event)
 {
 	k_spinlock_key_t key = k_spin_lock(&lorawan_event_queue_lock);
-	sys_dnode_t *node = sys_dlist_get(&pending);
+	sys_dnode_t *node = sys_dlist_get(&pending_events);
 
 	if (node == NULL) {
 		k_spin_unlock(&lorawan_event_queue_lock, key);
@@ -244,7 +230,7 @@ static void publish_state(enum rzi_lorawan_phase state)
 
 static enum rzi_lorawan_phase get_service_state(void)
 {
-	return (enum rzi_lorawan_phase)atomic_get(&service_state);
+	return (enum rzi_lorawan_phase)atomic_get(&lorawan_phase);
 }
 
 bool rzi_lorawan_owns_session(void)
@@ -257,7 +243,7 @@ bool rzi_lorawan_owns_session(void)
 static void transition_state(enum rzi_lorawan_phase next)
 {
 	enum rzi_lorawan_phase previous =
-		(enum rzi_lorawan_phase)atomic_set(&service_state, (atomic_val_t)next);
+		(enum rzi_lorawan_phase)atomic_set(&lorawan_phase, (atomic_val_t)next);
 
 	if (previous != next) {
 		publish_state(next);
@@ -506,11 +492,6 @@ static void dispatch(const struct rzi_lorawan_backend_event *event)
 	struct rzi_lorawan_subscribers subscribers;
 	const struct rzi_lorawan_event *result = &notification->event;
 
-	/* After shutdown, still deliver accepted TX completions and internal phase changes. */
-	if (!atomic_get(&backend_state) && !is_public_event(event, RZI_LORAWAN_EVENT_TXDONE) &&
-	    event->kind != RZI_LORAWAN_BACKEND_STATE_CHANGED) {
-		return;
-	}
 	if (event->kind != RZI_LORAWAN_BACKEND_PUBLIC) {
 		notify_services(event);
 		return;
@@ -539,7 +520,7 @@ static void dispatch(const struct rzi_lorawan_backend_event *event)
 		subscriber->on_event(result, subscriber->user_data);
 	}
 	k_mutex_lock(&dispatch_lock, K_FOREVER);
-	if (atomic_get(&backend_state) && notification_is_current(notification)) {
+	if (notification_is_current(notification)) {
 		notify_services(event);
 	}
 }
@@ -555,9 +536,6 @@ static void dispatch_downlinks(struct rzi_lorawan_backend_event *event)
 	uint8_t remaining;
 
 	do {
-		if (!atomic_get(&backend_state)) {
-			return;
-		}
 		int rc = rzi_lorawan_backend.base.get_downlink(&result->downlink, data, &remaining);
 
 		if (rc != 0) {
@@ -580,8 +558,6 @@ static void dispatcher(void *unused1, void *unused2, void *unused3)
 
 	for (;;) {
 		k_sem_take(&lorawan_dispatch_wakeup, K_FOREVER);
-		/* A stop requested during this pass wakes us again for a final drain. */
-		bool drain = atomic_clear(&drain_requested);
 		bool received;
 
 		do {
@@ -605,9 +581,6 @@ static void dispatcher(void *unused1, void *unused2, void *unused3)
 			}
 			k_mutex_unlock(&dispatch_lock);
 		} while (received);
-		if (drain) {
-			k_sem_give(&dispatch_drained);
-		}
 	}
 }
 
@@ -623,18 +596,12 @@ int rzi_lorawan_check_thread(void)
 
 int rzi_lorawan_check_ready(void)
 {
-	enum rzi_lorawan_phase state;
 	int rc = rzi_lorawan_check_thread();
 
 	if (rc != 0) {
 		return rc;
 	}
-	state = get_service_state();
-	if (!atomic_get(&backend_state) || state == RZI_LORAWAN_PHASE_STOPPED ||
-	    state == RZI_LORAWAN_PHASE_STARTING) {
-		return -RZI_ERR_NOT_READY;
-	}
-	return 0;
+	return rzi_radio_services_ready() ? 0 : -RZI_ERR_NOT_READY;
 }
 
 int rzi_lorawan_get_state(enum rzi_lorawan_state *state)
@@ -642,7 +609,7 @@ int rzi_lorawan_get_state(enum rzi_lorawan_state *state)
 	if (state == NULL) {
 		return -RZI_ERR_INVALID;
 	}
-	if (atomic_get(&backend_state) == BACKEND_INITIALIZING) {
+	if (!rzi_radio_services_ready()) {
 		*state = RZI_LORAWAN_STATE_NOT_READY;
 		return 0;
 	}
@@ -693,11 +660,6 @@ int rzi_lorawan_get_dropped_event_mask(uint32_t *mask)
 
 /* --- Configuration and backend requirements ------------------------------- */
 
-static int check_context(void)
-{
-	return rzi_lorawan_check_ready();
-}
-
 void rzi_lorawan_note_class(enum rzi_lorawan_class device_class)
 {
 	k_mutex_lock(&lorawan_session_lock, K_FOREVER);
@@ -707,22 +669,36 @@ void rzi_lorawan_note_class(enum rzi_lorawan_class device_class)
 
 int rzi_lorawan_set_region(enum rzi_lorawan_region region)
 {
-	int rc = 0;
+	const struct rzi_lorawan_base_ops *base = &rzi_lorawan_backend.base;
+	int rc = rzi_lorawan_check_thread();
 
-	if (k_is_in_isr()) {
-		return -RZI_ERR_ISR;
+	if (rc != 0) {
+		return rc;
 	}
 	if ((unsigned int)region > RZI_LORAWAN_REGION_RU_864) {
 		return -RZI_ERR_INVALID;
 	}
 
 	k_mutex_lock(&lorawan_session_lock, K_FOREVER);
-	if (get_service_state() != RZI_LORAWAN_PHASE_STOPPED || atomic_get(&backend_state)) {
-		rc = -RZI_ERR_INVALID_STATE;
+	if (!rzi_radio_services_ready()) {
+		rc = -RZI_ERR_NOT_READY;
+	} else if (get_service_state() != RZI_LORAWAN_PHASE_READY) {
+		/* Also covers the interval before LBM starts its first JOIN task. */
+		rc = -RZI_ERR_BUSY;
+	} else if (base->set_region == NULL) {
+		rc = -RZI_ERR_NOT_SUPPORTED;
 	} else {
+		rc = base->set_region(region);
+	}
+	if (rc == 0) {
 		rc = rzi_lorawan_config_set_region(region);
 		if (rc == 0) {
 			configured_region = region;
+			region_config_valid = true;
+		} else if (base->set_region(configured_region) != 0) {
+			/* Fail closed until a later set_region reconciles both values. */
+			region_config_valid = false;
+			rc = -RZI_ERR_IO;
 		}
 	}
 	k_mutex_unlock(&lorawan_session_lock);
@@ -731,20 +707,15 @@ int rzi_lorawan_set_region(enum rzi_lorawan_region region)
 
 int rzi_lorawan_set_join_backoff_bypass(bool enabled)
 {
-	int rc = 0;
+	int rc = rzi_lorawan_check_ready();
 
-	if (k_is_in_isr()) {
-		return -RZI_ERR_ISR;
+	if (rc != 0) {
+		return rc;
 	}
-
-	k_mutex_lock(&lorawan_session_lock, K_FOREVER);
-	if (get_service_state() != RZI_LORAWAN_PHASE_STOPPED || atomic_get(&backend_state)) {
-		rc = -RZI_ERR_INVALID_STATE;
-	} else {
-		configured_join_backoff_bypass = enabled;
+	if (!rzi_lorawan_backend.base.set_join_backoff_bypass) {
+		return -RZI_ERR_NOT_SUPPORTED;
 	}
-	k_mutex_unlock(&lorawan_session_lock);
-	return rc;
+	return rzi_lorawan_backend.base.set_join_backoff_bypass(enabled);
 }
 
 static __maybe_unused bool capability_matches(uint32_t capability, const void *ops)
@@ -779,187 +750,46 @@ static void check_backend_contract(void)
 	__ASSERT(rzi_lorawan_backend.base.is_busy != NULL, "backend must report busy");
 }
 
-/* --- Service initialization and shutdown ---------------------------------- */
+/* --- One-time attachment from rzi_init() ---------------------------------- */
 
-static int stop_locked(void);
-
-int rzi_lorawan_init(enum rzi_lorawan_region region)
+int rzi_lorawan_prepare(void)
 {
-	bool bypass;
+	enum rzi_lorawan_region region;
+	bool joined = false;
 	int rc;
 
-	if (k_is_in_isr()) {
-		return -RZI_ERR_ISR;
-	}
-	if ((unsigned int)region > RZI_LORAWAN_REGION_RU_864) {
-		return -RZI_ERR_INVALID;
-	}
-
-	if (k_current_get() == rzi_lorawan_dispatcher) {
-		return -RZI_ERR_DENIED;
-	}
-#ifdef CONFIG_RZI_LORAWAN_BACKEND_USP
-	if (!rzi_usp_is_ready()) {
-		return -RZI_ERR_NOT_READY;
-	}
-#endif
 	check_backend_contract();
-	k_mutex_lock(&lifecycle_lock, K_FOREVER);
-	k_mutex_lock(&lorawan_session_lock, K_FOREVER);
-	if (atomic_get(&backend_state) ||
-	    !atomic_cas(&service_state, RZI_LORAWAN_PHASE_STOPPED, RZI_LORAWAN_PHASE_STARTING)) {
-		k_mutex_unlock(&lorawan_session_lock);
-		k_mutex_unlock(&lifecycle_lock);
-		return -RZI_ERR_ALREADY;
-	}
-	publish_state(RZI_LORAWAN_PHASE_STARTING);
-	rc = rzi_lorawan_config_set_region(region);
+	rc = rzi_lorawan_config_get_region(&region);
 	if (rc != 0) {
-		transition_state(RZI_LORAWAN_PHASE_STOPPED);
-		k_mutex_unlock(&lorawan_session_lock);
-		k_mutex_unlock(&lifecycle_lock);
 		return rc;
 	}
+
+	transition_state(RZI_LORAWAN_PHASE_STARTING);
+	rc = rzi_lorawan_backend.base.init(region, submit_event);
+	if (rc != 0) {
+		transition_state(RZI_LORAWAN_PHASE_STOPPED);
+		return rc;
+	}
+
+	k_mutex_lock(&lorawan_session_lock, K_FOREVER);
 	configured_region = region;
-	bypass = configured_join_backoff_bypass;
-	k_mutex_unlock(&lorawan_session_lock);
-
-	atomic_set(&backend_state, BACKEND_INITIALIZING);
-	/* The backend blocks until it is configured, or fails. */
-	rc = rzi_lorawan_backend.base.init(region, bypass, submit_event);
+	region_config_valid = true;
+	rc = rzi_lorawan_backend.base.is_joined(&joined);
 	if (rc != 0) {
-		atomic_clear(&backend_state);
 		transition_state(RZI_LORAWAN_PHASE_STOPPED);
-	} else {
-		bool joined = false;
-
-		k_mutex_lock(&lorawan_session_lock, K_FOREVER);
-		if (get_service_state() == RZI_LORAWAN_PHASE_STARTING) {
-			int joined_rc = rzi_lorawan_backend.base.is_joined(&joined);
-
-			if (joined_rc == 0 && joined) {
-				transition_state(RZI_LORAWAN_PHASE_JOINED);
-			} else if (joined_rc != -RZI_ERR_NOT_READY) {
-				transition_state(RZI_LORAWAN_PHASE_READY);
-			}
-		}
 		k_mutex_unlock(&lorawan_session_lock);
-		/* Hooks can query the configured backend before join requests are admitted. */
-		STRUCT_SECTION_FOREACH(rzi_lorawan_service, service) {
-			if (service->on_initialized != NULL) {
-				service->on_initialized();
-			}
-		}
-		atomic_set(&backend_state, BACKEND_STARTED);
+		return rc;
 	}
-	k_mutex_unlock(&lifecycle_lock);
-	return rc;
-}
-
-/* The caller holds lifecycle_lock. The dispatcher cannot wait for its own drain. */
-static int stop_locked(void)
-{
-	bool started;
-	int rc = 0;
-
-	/* Serialize backend shutdown with event preparation and internal services. */
-	k_mutex_lock(&dispatch_lock, K_FOREVER);
-	started = atomic_get(&backend_state) != BACKEND_STOPPED;
-	if (started) {
-		if (rzi_lorawan_backend.base.stop == NULL) {
-			rc = -RZI_ERR_NOT_SUPPORTED;
-			goto out_unlock_dispatch;
-		}
-		STRUCT_SECTION_FOREACH(rzi_lorawan_service, service) {
-			if (service->on_stopping != NULL) {
-				rc = service->on_stopping();
-				if (rc != 0) {
-					goto out_unlock_dispatch;
-				}
-			}
-		}
-	}
-
-	/* Service hooks may wait for a worker using send(), which takes lorawan_session_lock. */
-	k_mutex_lock(&lorawan_session_lock, K_FOREVER);
-	if (started) {
-		rc = rzi_lorawan_backend.base.stop();
-		if (rc != 0) {
-			k_mutex_unlock(&lorawan_session_lock);
-			goto out_unlock_dispatch;
-		}
-		atomic_clear(&backend_state);
-		atomic_inc(&join_generation);
-		prejoin.requested = 0;
-		prejoin_result.requested = 0;
-	}
-	rzi_lorawan_credentials_set_join_active(false);
-	note_class_locked(RZI_LORAWAN_CLASS_A);
-	last_downlink.valid = false;
+	transition_state(joined ? RZI_LORAWAN_PHASE_JOINED : RZI_LORAWAN_PHASE_READY);
 	k_mutex_unlock(&lorawan_session_lock);
+
+	/* Attach internal consumers before the public startup gate opens. */
 	STRUCT_SECTION_FOREACH(rzi_lorawan_service, service) {
-		if (service->on_stopped != NULL) {
-			service->on_stopped();
+		if (service->on_initialized != NULL) {
+			service->on_initialized();
 		}
 	}
-	transition_state(RZI_LORAWAN_PHASE_STOPPED);
-
-out_unlock_dispatch:
-	k_mutex_unlock(&dispatch_lock);
-	if (rc != 0) {
-		return rc;
-	}
-	/* The dispatcher must reacquire dispatch_lock to finish any in-flight callback. */
-	atomic_set(&drain_requested, 1);
-	k_sem_give(&lorawan_dispatch_wakeup);
-	k_sem_take(&dispatch_drained, K_FOREVER);
 	return 0;
-}
-
-static int check_lifecycle_context(void)
-{
-	if (k_is_in_isr()) {
-		return -RZI_ERR_ISR;
-	}
-	return k_current_get() == rzi_lorawan_dispatcher ? -RZI_ERR_DENIED : 0;
-}
-
-int rzi_lorawan_stop(void)
-{
-	int rc = check_lifecycle_context();
-
-	if (rc != 0) {
-		return rc;
-	}
-	k_mutex_lock(&lifecycle_lock, K_FOREVER);
-	rc = stop_locked();
-	k_mutex_unlock(&lifecycle_lock);
-	return rc;
-}
-
-int rzi_lorawan_deinit(void)
-{
-	int rc = check_lifecycle_context();
-
-	if (rc != 0) {
-		return rc;
-	}
-	k_mutex_lock(&lifecycle_lock, K_FOREVER);
-	rc = stop_locked();
-	if (rc == 0 && rzi_lorawan_backend.base.deinit != NULL) {
-		rc = rzi_lorawan_backend.base.deinit();
-	}
-	if (rc == 0) {
-		/* Stop preserves registrations for restart. Deinit drops them after the drain. */
-		rzi_lorawan_callbacks_clear();
-		STRUCT_SECTION_FOREACH(rzi_lorawan_service, service) {
-			if (service->on_deinit != NULL) {
-				service->on_deinit();
-			}
-		}
-	}
-	k_mutex_unlock(&lifecycle_lock);
-	return rc;
 }
 
 /* --- Join and leave ------------------------------------------------------- */
@@ -974,7 +804,10 @@ int rzi_lorawan_join(void)
 	}
 
 	k_mutex_lock(&lorawan_session_lock, K_FOREVER);
-	rc = atomic_get(&backend_state) == BACKEND_STARTED ? check_context() : -RZI_ERR_NOT_READY;
+	rc = rzi_lorawan_check_ready();
+	if (rc == 0 && !region_config_valid) {
+		rc = -RZI_ERR_NOT_READY;
+	}
 	if (rc == 0 && get_service_state() != RZI_LORAWAN_PHASE_READY) {
 		rc = -RZI_ERR_BUSY;
 	}
@@ -1015,14 +848,14 @@ int rzi_lorawan_leave(void)
 
 	k_mutex_lock(&dispatch_lock, K_FOREVER);
 	k_mutex_lock(&lorawan_session_lock, K_FOREVER);
-	rc = check_context();
+	rc = rzi_lorawan_check_ready();
 	if (rc == 0 && rzi_lorawan_owns_session()) {
 		/* Leave cancels pending activation or ends an established session. */
 		rc = rzi_lorawan_backend.base.leave();
 		if (rc == 0) {
 			atomic_inc(&join_generation);
 			rzi_lorawan_credentials_set_join_active(false);
-			rzi_power_set_class_c_active(false);
+			note_class_locked(RZI_LORAWAN_CLASS_A);
 			transition_state(RZI_LORAWAN_PHASE_READY);
 		}
 	}
@@ -1041,7 +874,7 @@ static bool message_type_valid(enum rzi_lorawan_message_type type)
 static int check_joined(void)
 {
 	bool joined = false;
-	int rc = check_context();
+	int rc = rzi_lorawan_check_ready();
 
 	if (rc != 0) {
 		return rc;
@@ -1089,7 +922,7 @@ int rzi_lorawan_send_empty(bool with_port, uint8_t port, enum rzi_lorawan_messag
 	if ((with_port && (port == 0 || port > 223)) || !message_type_valid(type)) {
 		return -RZI_ERR_INVALID;
 	}
-	rc = check_context();
+	rc = rzi_lorawan_check_ready();
 	if (rc != 0) {
 		return rc;
 	}
@@ -1118,7 +951,7 @@ int rzi_lorawan_set_class(enum rzi_lorawan_class device_class)
 	if ((unsigned int)device_class > RZI_LORAWAN_CLASS_C) {
 		return -RZI_ERR_INVALID;
 	}
-	rc = check_context();
+	rc = rzi_lorawan_check_ready();
 	if (rc != 0) {
 		return rc;
 	}
@@ -1145,7 +978,7 @@ int rzi_lorawan_is_joined(bool *joined)
 	if (joined == NULL) {
 		return -RZI_ERR_INVALID;
 	}
-	rc = check_context();
+	rc = rzi_lorawan_check_ready();
 	return rc != 0 ? rc : rzi_lorawan_backend.base.is_joined(joined);
 }
 
@@ -1167,6 +1000,8 @@ int rzi_lorawan_get_region(enum rzi_lorawan_region *region)
 	k_mutex_lock(&lorawan_session_lock, K_FOREVER);
 	if (get_service_state() == RZI_LORAWAN_PHASE_STOPPED) {
 		rc = rzi_lorawan_config_get_region(&configured_region);
+	} else if (!region_config_valid) {
+		rc = -RZI_ERR_NOT_READY;
 	}
 	if (rc == 0) {
 		*region = configured_region;

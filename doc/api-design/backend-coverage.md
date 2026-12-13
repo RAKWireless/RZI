@@ -14,7 +14,7 @@ LoRaWAN has one embedded base table and eight optional domain tables. Assignment
 
 | Group | Responsibility | USP assigned / slots | Conditions/gaps |
 | --- | --- | --- | --- |
-| [base](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/lorawan_backend.h) | Lifecycle, join/leave, send, basic state | 10 / 11 | init, join, leave, send, set_class, is_joined, is_busy required; other members follow their nullability contract. |
+| [base](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/lorawan_backend.h) | Startup, region, backoff, join/leave, send, basic state | 12 / 12 | init, join, leave, send, set_class, is_joined, is_busy required; other members follow their nullability contract. |
 | [prejoin](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/lorawan_backend.h) | Regional uplink rates for staged settings | 1 / 1 | Table presence enables staging before join. |
 | [network](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/ops/lorawan_network_ops.h) | ADR, DR, NbTrans, duty cycle, backoff, LBT, CSMA | 35 / 35 | 31 assignments without CSMA; members can be absent individually. |
 | [session](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/ops/lorawan_session_ops.h) | Identity/key reads | 3 / 6 | DevAddr/NwkSKey/AppSKey provided; NetID and two DevNonce operations absent. |
@@ -23,7 +23,7 @@ LoRaWAN has one embedded base table and eight optional domain tables. Assignment
 | [multicast](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/ops/lorawan_multicast_ops.h) | Sessions | 5 / 5 | Requires MULTICAST. |
 | [certification](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/ops/lorawan_certification_ops.h) | Mode/port | 4 / 4 | Requires CERTIFICATION; no separate capability bit. |
 | [fuota](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/ops/lorawan_fuota_ops.h) | Sync, images, reboot | 4 / 4 | Requires RZI_LORAWAN_FUOTA; backend owns packages. |
-| **LoRaWAN total** | Nine groups | **70 / 78** | Maximum assigned union, with eight absent members. |
+| **LoRaWAN total** | Nine groups | **72 / 79** | Maximum assigned union, with seven absent members. |
 | [Raw LoRa](https://github.com/RAKWireless/RZI/blob/main/src/lora/backend/lora_backend_usp.c) | RAC traffic, configuration, tests, poll | 15 / 15 | 8 assignments without TEST_MODE; separate from LoRaWAN total. |
 
 Credentials, masks, and schemas belong to the service and enter the backend through join config; no separate credential/channel ops. Class C uses a bit and base.set_class.
@@ -36,7 +36,7 @@ Credentials, masks, and schemas belong to the service and enter the backend thro
 - NetID uses a stored fallback without session.get_net_id. Both DevNonce APIs return NOT_SUPPORTED on USP.
 - Capabilities report Class B/C, multicast, and FUOTA, not complete per-function availability.
 
-The 70 / 78 total counts assigned operation slots in the source.
+The 72 / 79 total counts assigned operation slots in the source.
 
 <a id="build-selection"></a>
 
@@ -56,7 +56,7 @@ Kconfig selects features, CMake selects sources, and the linker retains code/dat
 | `CONFIG_RZI_LORAWAN_FUOTA`, `CONFIG_IMG_MANAGER` | FUOTA/backend integration and optional image-copy/upgrade path respectively. |
 | `CONFIG_RZI_STORAGE`, `CONFIG_RZI_POWER` | Storage/Power. Without Storage, LoRaWAN settings stay in RAM and Network Mode is unsupported. Modem context is separate; system PM uses CONFIG_PM. |
 
-USP cannot coexist with Zephyr LoRaWAN/LoRa driver selections. FUOTA selects LBM dependencies; inspect final .config. Stop releases runtime activity, not queues/dispatchers/static stacks from the image.
+USP cannot coexist with Zephyr LoRaWAN/LoRa driver selections. FUOTA selects LBM dependencies; inspect final .config. Ending a session leaves the dispatcher and queues available for the next join.
 
 <a id="trim-profile"></a>
 

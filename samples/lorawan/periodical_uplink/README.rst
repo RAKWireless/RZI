@@ -11,7 +11,7 @@ This sample joins with OTAA and sends an unconfirmed counter on port 101.
 It uses a single event callback, like the USP example.
 
 1. Call ``rzi_init()`` from ``main()``. Supply the activation credentials and
-   initialize LoRaWAN. In the default build, the sample then enables ADR
+   select the region. In the default build, the sample then enables ADR
    and selects Class A.
 2. Call ``rzi_lorawan_join()`` once to start activation. If the request is
    rejected, log the error and return.
@@ -334,7 +334,7 @@ Failed calls print an ``RZI_ERR_*`` name from ``include/rzi/err.h``.
 Configuration or initialization fails right after boot
    The log identifies the failed API call and its RZI error. For
    ``rzi_lorawan_set_dev_eui`` or ``rzi_lorawan_set_app_key``, check the
-   property lengths in ``app.overlay``. For ``rzi_lorawan_init``, check
+   property lengths in ``app.overlay``. For ``rzi_lorawan_set_region``, check
    ``LORAWAN_REGION`` in ``src/main.c``.
 
 ``CLASS_B: READY`` is missing after joining

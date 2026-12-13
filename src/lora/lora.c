@@ -14,12 +14,18 @@
 
 #include <rzi/lora/lora.h>
 
+#include "../common/radio_services.h"
 #include "backend/lora_backend.h"
 
-static K_MUTEX_DEFINE(lock);
-static struct k_spinlock wake_lock;
+/* Serialize configuration changes and callback snapshots. */
+static K_MUTEX_DEFINE(p2p_service_lock);
+
+/* The radio completion path only needs the poll wakeup hook. */
+static struct k_spinlock p2p_poll_wakeup_lock;
 static void (*poll_wakeup)(void);
-static atomic_t active;
+
+/* The backend can be attached before LoRaWAN finishes shared startup. */
+static bool p2p_backend_prepared;
 static enum rzi_lora_modulation modulation = RZI_LORA_MOD_LORA;
 static struct rzi_lora_config config = {
 	.frequency_hz = 868000000U,
@@ -33,7 +39,9 @@ static struct rzi_lora_config config = {
 	.fsk_deviation = 5000U,
 };
 static struct rzi_lora_callbacks callbacks;
-static atomic_t rx_active;
+
+/* Used only when the backend cannot report RX activity. */
+static atomic_t fallback_rx_active;
 
 static int check_thread(void)
 {
@@ -54,9 +62,9 @@ void rzi_lora_publish_tx_done(int error)
 {
 	struct rzi_lora_callbacks snapshot;
 
-	k_mutex_lock(&lock, K_FOREVER);
+	k_mutex_lock(&p2p_service_lock, K_FOREVER);
 	snapshot = callbacks;
-	k_mutex_unlock(&lock);
+	k_mutex_unlock(&p2p_service_lock);
 	if (snapshot.tx_done != NULL) {
 		snapshot.tx_done(error, snapshot.user_data);
 	}
@@ -72,10 +80,10 @@ void rzi_lora_publish_rx(const uint8_t *data, size_t size, int16_t rssi_dbm, int
 		return;
 	}
 	memcpy(payload, data, copy);
-	k_mutex_lock(&lock, K_FOREVER);
+	k_mutex_lock(&p2p_service_lock, K_FOREVER);
 	snapshot = callbacks;
 	apply_cipher(payload, copy, &config);
-	k_mutex_unlock(&lock);
+	k_mutex_unlock(&p2p_service_lock);
 	if (snapshot.rx_done != NULL) {
 		snapshot.rx_done(payload, copy, rssi_dbm, snr_db, snapshot.user_data);
 	}
@@ -91,13 +99,37 @@ int rzi_lora_register_callbacks(const struct rzi_lora_callbacks *table)
 	if (table == NULL) {
 		return -RZI_ERR_INVALID;
 	}
-	k_mutex_lock(&lock, K_FOREVER);
+	k_mutex_lock(&p2p_service_lock, K_FOREVER);
 	callbacks = *table;
-	k_mutex_unlock(&lock);
+	k_mutex_unlock(&p2p_service_lock);
 	return 0;
 }
 
-int rzi_lora_init(enum rzi_lora_modulation value)
+/* Called only from rzi_init(). A retry reuses both RAC reservations. */
+int rzi_lora_prepare(void)
+{
+	int rc;
+
+	k_mutex_lock(&p2p_service_lock, K_FOREVER);
+	if (p2p_backend_prepared) {
+		k_mutex_unlock(&p2p_service_lock);
+		return 0;
+	}
+	rc = rzi_lora_backend.init(modulation);
+	if (rc == 0 && rzi_lora_backend.apply_config != NULL) {
+		rc = rzi_lora_backend.apply_config(&config);
+	}
+	p2p_backend_prepared = rc == 0;
+	k_mutex_unlock(&p2p_service_lock);
+	return rc;
+}
+
+bool rzi_lora_is_active(void)
+{
+	return rzi_radio_services_ready();
+}
+
+int rzi_lora_switch_modulation(enum rzi_lora_modulation value, bool force)
 {
 	int rc = check_thread();
 
@@ -107,94 +139,25 @@ int rzi_lora_init(enum rzi_lora_modulation value)
 	if (value != RZI_LORA_MOD_LORA && value != RZI_LORA_MOD_FSK) {
 		return -RZI_ERR_INVALID;
 	}
-	if (rzi_lora_backend.init == NULL) {
-		return -RZI_ERR_NOT_SUPPORTED;
+	if (!rzi_lora_is_active()) {
+		return -RZI_ERR_NOT_READY;
 	}
-	k_mutex_lock(&lock, K_FOREVER);
-	if (atomic_get(&active)) {
-		k_mutex_unlock(&lock);
-		return -RZI_ERR_ALREADY;
-	}
-	rc = rzi_lora_backend.init(value);
-	if (rc != 0) {
-		k_mutex_unlock(&lock);
-		return rc;
-	}
-	if (rzi_lora_backend.apply_config != NULL) {
-		rc = rzi_lora_backend.apply_config(&config);
-	}
-	if (rc != 0) {
-		if (rzi_lora_backend.stop != NULL) {
-			(void)rzi_lora_backend.stop();
+
+	k_mutex_lock(&p2p_service_lock, K_FOREVER);
+	if (force || modulation != value) {
+		rc = rzi_lora_backend.set_modulation(value);
+		if (rc == 0) {
+			modulation = value;
+			atomic_clear(&fallback_rx_active);
 		}
-		k_mutex_unlock(&lock);
-		return rc;
 	}
-	modulation = value;
-	atomic_set(&active, 1);
-	k_mutex_unlock(&lock);
-	return 0;
-}
-
-static int stop_radio(int (*stop)(void))
-{
-	int rc = check_thread();
-
-	if (rc != 0) {
-		return rc;
-	}
-	k_mutex_lock(&lock, K_FOREVER);
-	if (!atomic_get(&active)) {
-		atomic_clear(&rx_active);
-		k_mutex_unlock(&lock);
-		return 0;
-	}
-	if (stop == NULL) {
-		k_mutex_unlock(&lock);
-		return -RZI_ERR_NOT_SUPPORTED;
-	}
-	rc = stop();
-	if (rc == 0) {
-		atomic_clear(&active);
-		atomic_clear(&rx_active);
-	}
-	k_mutex_unlock(&lock);
+	k_mutex_unlock(&p2p_service_lock);
 	return rc;
 }
 
-int rzi_lora_stop(void)
+int rzi_lora_set_modulation(enum rzi_lora_modulation value)
 {
-	return stop_radio(rzi_lora_backend.stop);
-}
-
-int rzi_lora_stop_for_switch(void)
-{
-	return stop_radio(rzi_lora_backend.stop_for_switch != NULL
-				  ? rzi_lora_backend.stop_for_switch
-				  : rzi_lora_backend.stop);
-}
-
-bool rzi_lora_is_active(void)
-{
-	return atomic_get(&active) != 0;
-}
-
-int rzi_lora_deinit(void)
-{
-	int rc = rzi_lora_stop();
-
-	if (rc != 0) {
-		return rc;
-	}
-	k_mutex_lock(&lock, K_FOREVER);
-	if (rzi_lora_backend.deinit != NULL) {
-		rc = rzi_lora_backend.deinit();
-	}
-	if (rc == 0) {
-		memset(&callbacks, 0, sizeof(callbacks));
-	}
-	k_mutex_unlock(&lock);
-	return rc;
+	return rzi_lora_switch_modulation(value, false);
 }
 
 int rzi_lora_get_config(struct rzi_lora_config *out)
@@ -207,10 +170,10 @@ int rzi_lora_get_config(struct rzi_lora_config *out)
 	if (out == NULL) {
 		return -RZI_ERR_INVALID;
 	}
-	k_mutex_lock(&lock, K_FOREVER);
+	k_mutex_lock(&p2p_service_lock, K_FOREVER);
 	*out = config;
-	k_mutex_unlock(&lock);
-	return 0;
+	k_mutex_unlock(&p2p_service_lock);
+	return rc;
 }
 
 int rzi_lora_set_config(const struct rzi_lora_config *in)
@@ -225,12 +188,14 @@ int rzi_lora_set_config(const struct rzi_lora_config *in)
 	    in->coding_rate > 3U) {
 		return -RZI_ERR_INVALID;
 	}
-	k_mutex_lock(&lock, K_FOREVER);
-	config = *in;
-	if (atomic_get(&active) && rzi_lora_backend.apply_config != NULL) {
-		rc = rzi_lora_backend.apply_config(&config);
+	k_mutex_lock(&p2p_service_lock, K_FOREVER);
+	if (p2p_backend_prepared && rzi_lora_backend.apply_config != NULL) {
+		rc = rzi_lora_backend.apply_config(in);
 	}
-	k_mutex_unlock(&lock);
+	if (rc == 0) {
+		config = *in;
+	}
+	k_mutex_unlock(&p2p_service_lock);
 	return rc;
 }
 
@@ -248,13 +213,16 @@ int rzi_lora_send(const uint8_t *data, size_t size)
 	if (size > RZI_LORA_MAX_PAYLOAD) {
 		return -RZI_ERR_TOO_LARGE;
 	}
-	if (!atomic_get(&active) || rzi_lora_backend.send == NULL) {
+	if (!rzi_lora_is_active()) {
+		return -RZI_ERR_NOT_READY;
+	}
+	if (rzi_lora_backend.send == NULL) {
 		return -RZI_ERR_NOT_SUPPORTED;
 	}
 	memcpy(framed, data, size);
-	k_mutex_lock(&lock, K_FOREVER);
+	k_mutex_lock(&p2p_service_lock, K_FOREVER);
 	apply_cipher(framed, size, &config);
-	k_mutex_unlock(&lock);
+	k_mutex_unlock(&p2p_service_lock);
 	return rzi_lora_backend.send(framed, size);
 }
 
@@ -265,15 +233,18 @@ int rzi_lora_receive(uint32_t timeout_ms)
 	if (rc != 0) {
 		return rc;
 	}
-	if (!atomic_get(&active) || rzi_lora_backend.receive == NULL) {
+	if (!rzi_lora_is_active()) {
+		return -RZI_ERR_NOT_READY;
+	}
+	if (rzi_lora_backend.receive == NULL) {
 		return -RZI_ERR_NOT_SUPPORTED;
 	}
 	rc = rzi_lora_backend.receive(timeout_ms);
 	if (rc == 0) {
 		if (timeout_ms == 0U) {
-			atomic_clear(&rx_active);
+			atomic_clear(&fallback_rx_active);
 		} else {
-			atomic_set(&rx_active, 1);
+			atomic_set(&fallback_rx_active, 1);
 		}
 	}
 	return rc;
@@ -281,27 +252,30 @@ int rzi_lora_receive(uint32_t timeout_ms)
 
 bool rzi_lora_receive_active(void)
 {
+	if (!rzi_lora_is_active()) {
+		return false;
+	}
 	if (rzi_lora_backend.receive_active != NULL) {
 		return rzi_lora_backend.receive_active();
 	}
-	return atomic_get(&rx_active) != 0;
+	return atomic_get(&fallback_rx_active) != 0;
 }
 
 void rzi_lora_set_poll_wakeup(void (*wakeup)(void))
 {
-	k_spinlock_key_t key = k_spin_lock(&wake_lock);
+	k_spinlock_key_t key = k_spin_lock(&p2p_poll_wakeup_lock);
 
 	poll_wakeup = wakeup;
-	k_spin_unlock(&wake_lock, key);
+	k_spin_unlock(&p2p_poll_wakeup_lock, key);
 }
 
 void rzi_lora_notify_poll(void)
 {
 	void (*wakeup)(void);
-	k_spinlock_key_t key = k_spin_lock(&wake_lock);
+	k_spinlock_key_t key = k_spin_lock(&p2p_poll_wakeup_lock);
 
 	wakeup = poll_wakeup;
-	k_spin_unlock(&wake_lock, key);
+	k_spin_unlock(&p2p_poll_wakeup_lock, key);
 	if (wakeup != NULL) {
 		wakeup();
 	}
@@ -314,7 +288,7 @@ uint32_t rzi_lora_get_rx_drops(void)
 
 void rzi_lora_poll(void)
 {
-	if (rzi_lora_backend.poll != NULL) {
+	if (rzi_lora_is_active() && rzi_lora_backend.poll != NULL) {
 		rzi_lora_backend.poll();
 	}
 }
@@ -323,8 +297,8 @@ static int call_test(int (*fn)(void))
 {
 	int rc = check_thread();
 
-	if (rc != 0) {
-		return rc;
+	if (rc != 0 || !rzi_lora_is_active()) {
+		return rc != 0 ? rc : -RZI_ERR_NOT_READY;
 	}
 	if (fn == NULL) {
 		return -RZI_ERR_NOT_SUPPORTED;
@@ -341,8 +315,8 @@ int rzi_lora_test_get_rssi(int16_t *rssi_dbm)
 {
 	int rc = check_thread();
 
-	if (rc != 0) {
-		return rc;
+	if (rc != 0 || !rzi_lora_is_active()) {
+		return rc != 0 ? rc : -RZI_ERR_NOT_READY;
 	}
 	if (rssi_dbm == NULL) {
 		return -RZI_ERR_INVALID;
@@ -362,8 +336,8 @@ int rzi_lora_test_tx(uint32_t packet_count)
 {
 	int rc = check_thread();
 
-	if (rc != 0) {
-		return rc;
+	if (rc != 0 || !rzi_lora_is_active()) {
+		return rc != 0 ? rc : -RZI_ERR_NOT_READY;
 	}
 	if (rzi_lora_backend.test_tx == NULL) {
 		return -RZI_ERR_NOT_SUPPORTED;
@@ -375,8 +349,8 @@ int rzi_lora_test_rx(uint32_t packet_count)
 {
 	int rc = check_thread();
 
-	if (rc != 0) {
-		return rc;
+	if (rc != 0 || !rzi_lora_is_active()) {
+		return rc != 0 ? rc : -RZI_ERR_NOT_READY;
 	}
 	if (rzi_lora_backend.test_rx == NULL) {
 		return -RZI_ERR_NOT_SUPPORTED;
@@ -388,8 +362,8 @@ int rzi_lora_test_cw(uint32_t frequency_hz, int8_t power_dbm, uint32_t duration_
 {
 	int rc = check_thread();
 
-	if (rc != 0) {
-		return rc;
+	if (rc != 0 || !rzi_lora_is_active()) {
+		return rc != 0 ? rc : -RZI_ERR_NOT_READY;
 	}
 	if (rzi_lora_backend.test_cw == NULL) {
 		return -RZI_ERR_NOT_SUPPORTED;

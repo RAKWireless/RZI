@@ -28,7 +28,7 @@ extern "C" {
 /** Maximum storage reserved for a P2P payload. */
 #define RZI_LORA_MAX_PAYLOAD 255
 
-/** Physical modulation selected by rzi_lora_init(). */
+/** Physical modulation selected by rzi_lora_set_modulation(). */
 enum rzi_lora_modulation {
 	/** LoRa chirp modulation. */
 	RZI_LORA_MOD_LORA = 0,
@@ -116,59 +116,25 @@ struct rzi_lora_callbacks {
 __must_check int rzi_lora_register_callbacks(const struct rzi_lora_callbacks *callbacks);
 
 /**
- * @brief Initialize the raw LoRa service in LoRa or FSK mode.
+ * @brief Select the modulation for subsequent P2P operations.
  *
- * @pre With the USP backend, rzi_init() has returned successfully.
+ * rzi_init() prepares LoRa by default. Selecting the current modulation
+ * leaves any receive window intact. A change ends the previous receive.
  *
- * @param modulation Physical modulation used by later send and receive calls.
- *
- * @retval 0 Service initialized.
- * @retval -RZI_ERR_INVALID modulation is not a supported enumerator.
- * @retval -RZI_ERR_ALREADY The service has already been initialized.
- * @retval -RZI_ERR_NOT_SUPPORTED The selected backend cannot initialize.
- * @retval -RZI_ERR_BUSY The radio is owned by another service.
- * @retval -RZI_ERR_NOT_READY The backend is not initialized.
- * @retval -RZI_ERR_NO_DEVICE The radio device is missing.
- * @retval -RZI_ERR_IO The radio failed to initialize.
+ * @param modulation LoRa or FSK.
+ * @retval 0 Selected successfully.
+ * @retval -RZI_ERR_INVALID Unknown modulation.
+ * @retval -RZI_ERR_NOT_READY Initialization has not completed.
+ * @retval -RZI_ERR_BUSY A test, TX, pending result or RX cancellation prevents a change.
  * @retval -RZI_ERR_ISR Called from an ISR.
- *
- * @note Thread context only.
+ * @return Other negative RZI errors on radio failure.
+ * @note Thread context only. Poll pending completions before retrying.
  */
-__must_check int rzi_lora_init(enum rzi_lora_modulation modulation);
+__must_check int rzi_lora_set_modulation(enum rzi_lora_modulation modulation);
 
 /**
- * @brief Stop the raw LoRa service and any radio test.
- *
- * Configuration, callbacks, and restartable backend resources are retained.
- * Repeated calls succeed; call rzi_lora_init() to restart.
- *
- * @retval 0 Service stopped.
- * @retval -RZI_ERR_NOT_SUPPORTED The selected backend cannot stop.
- * @retval -RZI_ERR_ISR Called from an ISR.
- *
- * @note Thread context only. The caller must serialize this with send,
- *       receive and poll, including any callbacks they deliver.
- */
-__must_check int rzi_lora_stop(void);
-
-/**
- * @brief Stop raw LoRa and release backend resources and callback references.
- *
- * Configuration is retained. Register callbacks again before the next init.
- * Repeated calls succeed. Shared USP resources remain active for other users.
- *
- * @return 0 on success, otherwise a negative RZI_ERR_* from stop or release.
- * @note Thread context only. The caller must serialize this with send,
- *       receive and poll, including any callbacks they deliver.
- */
-__must_check int rzi_lora_deinit(void);
-
-/**
- * @brief Return whether the raw LoRa service is active.
- *
- * @return True after a successful rzi_lora_init() and before stop/deinit.
- *
- * @note May be called from any thread.
+ * @brief Check P2P service readiness.
+ * @return True after rzi_init() succeeds, including when the radio is idle.
  */
 bool rzi_lora_is_active(void);
 
@@ -215,9 +181,9 @@ __must_check int rzi_lora_set_config(const struct rzi_lora_config *config);
  * @retval 0 Request accepted.
  * @retval -RZI_ERR_INVALID data is NULL or size is zero.
  * @retval -RZI_ERR_TOO_LARGE size exceeds RZI_LORA_MAX_PAYLOAD.
- * @retval -RZI_ERR_NOT_SUPPORTED The service is not active or the backend cannot send.
+ * @retval -RZI_ERR_NOT_SUPPORTED The backend cannot send.
  * @retval -RZI_ERR_BUSY The radio is busy.
- * @retval -RZI_ERR_NOT_READY The backend is not initialized.
+ * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
  * @retval -RZI_ERR_NO_DEVICE The radio device is missing.
  * @retval -RZI_ERR_IO The radio operation failed.
  * @retval -RZI_ERR_ISR Called from an ISR.
@@ -233,9 +199,9 @@ __must_check int rzi_lora_send(const uint8_t *data, size_t size);
  *        values receive until that timeout.
  *
  * @retval 0 Request accepted.
- * @retval -RZI_ERR_NOT_SUPPORTED The service is not active or the backend cannot receive.
+ * @retval -RZI_ERR_NOT_SUPPORTED The backend cannot receive.
  * @retval -RZI_ERR_BUSY The radio is busy.
- * @retval -RZI_ERR_NOT_READY The backend is not initialized.
+ * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
  * @retval -RZI_ERR_NO_DEVICE The radio device is missing.
  * @retval -RZI_ERR_IO The radio operation failed.
  * @retval -RZI_ERR_ISR Called from an ISR.
@@ -277,6 +243,7 @@ uint32_t rzi_lora_get_rx_drops(void);
  * result with rzi_lora_test_get_rssi().
  *
  * @retval 0 Request accepted.
+ * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not implement radio tests.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
@@ -295,6 +262,7 @@ __must_check int rzi_lora_test_rssi(void);
  * @retval 0 Value stored.
  * @retval -RZI_ERR_INVALID rssi_dbm is NULL.
  * @retval -RZI_ERR_BUSY The measurement has not finished yet.
+ * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not implement radio tests.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
@@ -306,6 +274,7 @@ __must_check int rzi_lora_test_get_rssi(int16_t *rssi_dbm);
  * @brief Start a continuous-wave tone test.
  *
  * @retval 0 Request accepted.
+ * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not implement radio tests.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
@@ -319,6 +288,7 @@ __must_check int rzi_lora_test_tone(void);
  * @param packet_count Number of packets to transmit.
  *
  * @retval 0 Request accepted.
+ * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not implement radio tests.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
@@ -332,6 +302,7 @@ __must_check int rzi_lora_test_tx(uint32_t packet_count);
  * @param packet_count Number of packets to receive.
  *
  * @retval 0 Request accepted.
+ * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not implement radio tests.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
@@ -347,6 +318,7 @@ __must_check int rzi_lora_test_rx(uint32_t packet_count);
  * @param duration_ms Requested duration; backends may ignore it.
  *
  * @retval 0 Request accepted.
+ * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not implement radio tests.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
@@ -360,6 +332,7 @@ __must_check int rzi_lora_test_cw(uint32_t frequency_hz, int8_t power_dbm, uint3
  * @retval 0 The test has stopped. An ordinary receive window is preserved.
  * @retval -RZI_ERR_BUSY Test receiver cancellation is still pending.
  * @retval -RZI_ERR_IO The backend failed to stop the test.
+ * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not implement radio tests.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *

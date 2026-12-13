@@ -13,12 +13,8 @@
 struct rzi_lora_backend_api {
 	/** Initialize LoRa or FSK operation. */
 	int (*init)(enum rzi_lora_modulation modulation);
-	/** Leave the radio. NULL means an active service cannot stop. */
-	int (*stop)(void);
-	/** Stop for an AT preference change, preserving undelivered results and test ownership. */
-	int (*stop_for_switch)(void);
-	/** Release resources retained for restart. NULL needs no extra cleanup. */
-	int (*deinit)(void);
+	/** Change modulation under the radio lock after any old RX has ended. */
+	int (*set_modulation)(enum rzi_lora_modulation modulation);
 	/** Push the stored configuration to the radio. */
 	int (*apply_config)(const struct rzi_lora_config *config);
 	/** Transmit one payload. */
@@ -50,8 +46,8 @@ struct rzi_lora_backend_api {
 /** Selected backend, supplied by one backend translation unit. */
 extern const struct rzi_lora_backend_api rzi_lora_backend;
 
-/** Stop ordinary P2P for a preference change. Busy leaves the old preference in force. */
-int rzi_lora_stop_for_switch(void);
+/** Force an RX boundary when changing AT preference without changing modulation. */
+int rzi_lora_switch_modulation(enum rzi_lora_modulation value, bool force);
 
 /** Register an internal wake callback invoked when poll() has deferred work. */
 void rzi_lora_set_poll_wakeup(void (*wakeup)(void));

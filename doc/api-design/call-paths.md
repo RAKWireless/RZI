@@ -32,10 +32,8 @@ Runtime controls usually check arguments/readiness before ops dispatch. Credenti
 
 ## 3.1 Shared infrastructure and initialization
 
-At boot the application calls `rzi_init()` to initialize the shared USP engine.
-The LoRaWAN event route is compiled in when that backend is enabled. LoRaWAN initialization
-applies the requested region; raw LoRa initialization prepares the selected
-modulation. Neither starts the other service.
+At boot, `rzi_init()` attaches the selected services synchronously.
+Only explicit operations start radio traffic.
 
 <details>
 <summary>Initialization call tree</summary>
@@ -43,21 +41,16 @@ modulation. Neither starts the other service.
 ```text
 rzi_init()                                      [src/common/common_init.c]
 ├─ rzi_storage_init()                           [CONFIG_RZI_STORAGE]
-└─ rzi_usp_init()                               [CONFIG_RZI_USP]
-
-rzi_usp_init()                                  [first successful initialization]
-├─ SMTC_SW_PLATFORM_INIT()
-├─ smtc_rac_init()
-└─ smtc_modem_init(modem_event_callback)
-   └─ consume the startup RESET inline under the USP lock
-
-rzi_lorawan_init(region)                         [src/lorawan/lorawan.c]
-├─ require the initialized shared engine         [USP backend]
-├─ check_backend_contract()
-├─ rzi_lorawan_config_set_region(region)
-├─ rzi_lorawan_backend.base.init(..., submit_event) → usp_init()
-│  └─ configure the backend, then attach the event sink
-└─ attached[i]->on_initialized()                 [registered private hooks]
+├─ rzi_usp_init()                               [CONFIG_RZI_USP]
+│  ├─ SMTC_SW_PLATFORM_INIT()
+│  ├─ smtc_rac_init()
+│  └─ smtc_modem_init(modem_event_callback)
+├─ rzi_lora_prepare()                           [CONFIG_RZI_LORA]
+│  └─ reserve P2P TX and RX contexts
+└─ rzi_lorawan_prepare()                        [CONFIG_RZI_LORAWAN]
+   ├─ load the saved region or board default
+   ├─ configure the modem and attach the event sink
+   └─ invoke the registered service hooks
 
 [live modem RESET while LoRaWAN is active]
 rzi_lorawan_usp_on_event()
@@ -66,8 +59,8 @@ rzi_lorawan_usp_on_event()
 
 </details>
 
-Start joining after `rzi_lorawan_init()` returns successfully, not after
-`rzi_init()`. Resets that happened while LoRaWAN was inactive are not replayed.
+After successful startup, configure the region if needed and request a join.
+The startup RESET is consumed internally.
 Runtime RESET notifications are delivered by the RZI dispatcher.
 
 Sources: [shared init](https://github.com/RAKWireless/RZI/blob/main/src/common/common_init.c), [core](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c), [USP init](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp.c), [USP events](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp_event.c), [platform](https://github.com/RAKWireless/RZI/blob/main/src/usp/usp_platform.c).
@@ -150,13 +143,13 @@ dispatcher()
 
 dispatch()
 ├─ rzi_lorawan_callbacks_snapshot()
-├─ on_event()                                     [outside USP and dispatcher locks]
+├─ on_event()                                     [outside USP and session locks]
 └─ notify_services()
 ```
 
 </details>
 
-USP tracks the accepted uplink with `tx_pending`. It clears that flag and
+USP tracks the accepted uplink with `uplink_pending`. It clears that flag and
 publishes TXDONE under the same modem lock. The backend checks the flag for both normal
 and empty uplinks. The dispatcher can still have a pending TXDONE when the
 backend becomes idle. Serial callers wait for their completion event.
