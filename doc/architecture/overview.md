@@ -35,6 +35,19 @@ RZI is not a Zephyr distribution, a board fork, or another copy of LoRa Basics
 Modem. It does not replace Zephyr drivers and does not expose Semtech or backend
 headers as part of its public contract.
 
+### Build-time configuration and runtime state
+
+Choose fixed features at build time, keep immutable tables in flash where
+the target permits, and allocate RAM for the state that changes at runtime.
+
+For example, the AT dispatcher reads built-in command groups directly from
+read-only storage. An application can supply its own command array at startup.
+The service retains the array pointer and count, so adding a command to that
+array does not require another slot in a RAM registry.
+
+See the [coding rules for build-time configuration and runtime state](../development/coding-standards.md#23-build-time-configuration-and-runtime-state)
+and the [application command example](../api/at-framework.md#extending-commands).
+
 ## 2. Repository and workspace model
 
 The supported customer topology is an application-as-manifest west workspace:

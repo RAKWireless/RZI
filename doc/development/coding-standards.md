@@ -141,6 +141,33 @@ If `stop` or `deinit` fails, ownership and the last usable lifecycle state MUST
 remain retryable. An API that waits for its own dispatcher MUST reject calls
 from that dispatcher's callbacks rather than deadlock.
 
+### 2.3 Build-time configuration and runtime state
+
+RZI SHOULD resolve fixed choices at build time and keep immutable data in
+read-only storage. Reserve RAM for changing state, working buffers and data
+that hardware or timing constraints require in RAM.
+
+- Select features and backends with Kconfig. Describe fixed hardware wiring
+  in Devicetree. Read physical inputs such as the RAK3172 band strap at
+  startup and validate user settings against the detected hardware.
+- Use `static const` for file-local command descriptors, operation tables and
+  lookup tables. Build version strings from the selected dependency's version
+  macros. Reuse a backend's existing validation when it covers the same
+  constraint.
+- Prefer static tables for fixed extensions. When an application supplies
+  its own immutable table at initialization, retain a pointer and count if
+  the lifetime permits. Document who owns the table and how long it must
+  remain valid.
+- Initialize resident services once. Keep service readiness separate from
+  transient operations such as joining a network or receiving a frame.
+  Ending an operation SHOULD leave the service available for the next one.
+- Protect shared mutable state and operations that must run together.
+  Reading an immutable table alone needs no lock. Calling a function from
+  that table may still require exclusive access to a device.
+
+When reporting RAM savings, compare the linked images for the same board
+and configuration. The linker map shows where the target places each table.
+
 ## 3. Naming
 
 ### 3.1 General rules
@@ -506,6 +533,9 @@ CI still applies. See [CONTRIBUTING.md](https://github.com/RAKWireless/RZI/blob/
       radio drivers directly.
 - [ ] AT transport and system-platform exceptions remain in their owning
       adapter or system-command implementation.
+- [ ] [Build-time configuration and runtime state](#23-build-time-configuration-and-runtime-state)
+      are separated. Each RAM copy, runtime registration step and lock has a
+      specific purpose.
 - [ ] Each service lifecycle has one authoritative service-core state; backend
       flags do not become a second public state source.
 - [ ] AT command names have no `AT+` and are uppercase ASCII.
