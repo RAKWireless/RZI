@@ -73,8 +73,7 @@ jobs:
 
       - name: Install Zephyr compliance requirements
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libmagic1
+          rzi/tools/ci/install-deps.sh host libmagic1
           rzi/tools/ci/install-deps.sh compliance
 
       - name: Set up Node.js
@@ -147,8 +146,7 @@ jobs:
 
       - name: Install host build tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          rzi/tools/ci/install-deps.sh host \
             device-tree-compiler gperf gcc-multilib g++-multilib
 
       - name: Install the Zephyr Python requirements
@@ -211,9 +209,7 @@ jobs:
         uses: ./rzi/.github/actions/setup-workspace
 
       - name: Install host build tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends device-tree-compiler gperf
+        run: rzi/tools/ci/install-deps.sh host device-tree-compiler gperf
 
       - name: Install the Zephyr Python requirements
         run: |
@@ -273,9 +269,7 @@ jobs:
         uses: ./rzi/.github/actions/setup-workspace
 
       - name: Install host build tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends device-tree-compiler gperf
+        run: rzi/tools/ci/install-deps.sh host device-tree-compiler gperf
 
       - name: Install the Zephyr Python requirements
         run: |
@@ -361,9 +355,7 @@ jobs:
         uses: ./rzi/.github/actions/setup-workspace
 
       - name: Install host build tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends device-tree-compiler gperf
+        run: rzi/tools/ci/install-deps.sh host device-tree-compiler gperf
 
       - name: Install the Zephyr Python requirements
         run: |
