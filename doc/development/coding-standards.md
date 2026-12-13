@@ -532,7 +532,7 @@ for commands. All PRs require a passing `CI required` check.
       radio drivers directly.
 - [ ] AT transport and system-platform exceptions remain in their owning
       adapter or system-command implementation.
-- [ ] [Build-time configuration and runtime state](#23-build-time-configuration-and-runtime-state)
+- [ ] [Build-time configuration and runtime state](coding-standards.md#23-build-time-configuration-and-runtime-state)
       are separated. Each RAM copy, runtime registration step and lock has a
       specific purpose.
 - [ ] Each service lifecycle has one authoritative service-core state; backend
