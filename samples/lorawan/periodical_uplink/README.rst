@@ -147,9 +147,14 @@ The default ``prj.conf`` disables the LBM random transmit delay. The modem
 still controls radio scheduling.
 Use ``TXDONE`` timestamps to measure the actual transmit interval.
 
-The sample logs ``REGIONAL_DUTY_CYCLE`` transitions as ``limited`` or
-``clear``. If the backend rejects a request as busy, the sample retries
-after ``RETRY_DELAY_MS`` without waiting for a completion.
+On each ``REGIONAL_DUTY_CYCLE`` transition, the sample queries the current
+duty-cycle budget. It logs the remaining wait in milliseconds for
+``limited`` or the available transmit airtime in milliseconds for ``clear``.
+If the query fails, returns zero or no longer matches the event, the log
+shows only the reported state.
+
+These times are diagnostic. If the backend rejects a request as busy,
+the sample retries after ``RETRY_DELAY_MS`` without waiting for a completion.
 
 To validate the first business frame, set ``user-lorawan-data-rate`` and
 ``user-lorawan-join-dr`` in the local zephyr,user overlay. Select two legal
