@@ -123,12 +123,6 @@ smtc_modem_return_code_t smtc_modem_leave_network(uint8_t stack)
 	return SMTC_MODEM_RC_OK;
 }
 
-smtc_modem_return_code_t smtc_modem_get_modem_version(smtc_modem_version_t *version)
-{
-	*version = (smtc_modem_version_t){0};
-	return SMTC_MODEM_RC_OK;
-}
-
 smtc_modem_return_code_t
 smtc_modem_class_b_set_ping_slot_periodicity(uint8_t stack,
 					     smtc_modem_class_b_ping_slot_periodicity_t periodicity)

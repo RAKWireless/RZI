@@ -2278,16 +2278,15 @@ __must_check int rzi_lorawan_get_last_snr(int8_t *snr_db);
 /**
  * @brief Return the LoRaWAN specification implemented by the selected backend.
  *
- * The USP backend appends the LoRa Basics Modem firmware version it reads from
- * the modem, for example "LoRaWAN 1.0.4 (LBM 4.9.0)". A backend without a
- * queryable modem version returns the specification string alone.
+ * The USP backend includes the build-time LoRa Basics Modem version,
+ * for example "LoRaWAN 1.0.4 (LBM 4.9.0)". The string is available even
+ * in modem test mode. Other backends may report the specification alone.
  *
  * @param[out] version Pointer to a static NUL-terminated string.
  *
  * @retval 0 Pointer stored.
  * @retval -RZI_ERR_INVALID version is NULL.
  * @retval -RZI_ERR_NOT_SUPPORTED This backend does not report a version.
- * @retval -RZI_ERR_BUSY The modem is in test mode.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
  * @note Thread context only. Initialization is not required. After success,

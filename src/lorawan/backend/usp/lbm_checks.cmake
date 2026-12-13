@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless
 # SPDX-License-Identifier: Apache-2.0
 
-set(RZI_LBM_CORE_DIR ${ZEPHYR_USP_MODULE_DIR}/protocols/lbm_lib/smtc_modem_core)
+set(RZI_LBM_DIR ${ZEPHYR_USP_MODULE_DIR}/protocols/lbm_lib)
+set(RZI_LBM_CORE_DIR ${RZI_LBM_DIR}/smtc_modem_core)
 set(RZI_LBM_SE_DIR ${RZI_LBM_CORE_DIR}/smtc_modem_crypto/smtc_secure_element)
-zephyr_library_include_directories(${RZI_LBM_SE_DIR})
+zephyr_library_include_directories(${RZI_LBM_DIR} ${RZI_LBM_SE_DIR})
 
 # Check the LBM signatures used by the backend against the selected modem version.
 function(rzi_check_lbm_prototype header regex)
@@ -37,7 +38,7 @@ rzi_check_lbm_prototype(lorawan_packages/fragmented_data_block_transport/lorawan
 rzi_check_lbm_prototype(smtc_modem_crypto/smtc_secure_element/smtc_secure_element.h
   "^smtc_se_return_code_t smtc_secure_element_get_key\\( smtc_se_key_identifier_t key_id")
 
-file(STRINGS ${RZI_LBM_CORE_DIR}/../smtc_modem_api/smtc_modem_api.h found
+file(STRINGS ${RZI_LBM_DIR}/smtc_modem_api/smtc_modem_api.h found
      REGEX "^smtc_modem_return_code_t smtc_modem_set_channel_mask\\(")
 if(NOT found)
   message(FATAL_ERROR "smtc_modem_set_channel_mask() is missing from USP. "

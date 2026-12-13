@@ -18,6 +18,8 @@
 
 ### Changed
 
+- USP now reports the build-time LBM version through `rzi_lorawan_get_protocol_version()`.
+  The first query during modem test mode now succeeds instead of returning `-RZI_ERR_BUSY`.
 - The P2P `rx_done` callback now receives SNR in whole dB. Use the signed
   value directly. The `+EVT:RXP2P` format and units stay the same.
 - LoRaWAN reads and clears only registered settings in `lorawan`. If a test

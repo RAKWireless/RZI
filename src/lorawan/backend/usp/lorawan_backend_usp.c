@@ -10,10 +10,10 @@
  * callbacks after the backend has queued the events.
  */
 
-#include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
+#include <lora_basics_modem_version.h>
 #include <smtc_modem_api.h>
 #include <smtc_modem_utilities.h>
 #include <rzi/lorawan/lorawan.h>
@@ -47,12 +47,6 @@ static bool service_ready;
 /* Modem settings applied together at service startup. */
 static smtc_modem_region_t region;
 static bool join_backoff_bypass;
-
-/* Version queries can precede modem startup, so the cache has its own lock. */
-#define USP_PROTOCOL_VERSION_SIZE 40 /* Fits "LoRaWAN 1.0.4 (LBM 255.255.255)" and NUL. */
-static char protocol_version[USP_PROTOCOL_VERSION_SIZE];
-static bool protocol_version_ready;
-static K_MUTEX_DEFINE(protocol_version_lock);
 
 /* --- Region selection and modem configuration ----------------------------- */
 
@@ -392,33 +386,15 @@ static int usp_is_busy(bool *busy)
 
 /* --- Protocol version ----------------------------------------------------- */
 
+#define USP_PROTOCOL_VERSION(major, minor, patch)                                                  \
+	"LoRaWAN 1.0.4 (LBM " STRINGIFY(major) "." STRINGIFY(minor) "." STRINGIFY(patch) ")"
+
 static int usp_get_protocol_version(const char **version)
 {
-	smtc_modem_version_t firmware;
-	int written;
-	int rc = 0;
-
-	k_mutex_lock(&protocol_version_lock, K_FOREVER);
-	if (!protocol_version_ready) {
-		/* Firmware identity is a build constant and does not need init. */
-		rc = rzi_usp_result(smtc_modem_get_modem_version(&firmware));
-		if (rc == 0) {
-			written = snprintk(
-				protocol_version, sizeof(protocol_version),
-				"LoRaWAN 1.0.4 (LBM %u.%u.%u)", (unsigned int)firmware.major,
-				(unsigned int)firmware.minor, (unsigned int)firmware.patch);
-			if (written < 0 || written >= (int)sizeof(protocol_version)) {
-				rc = -RZI_ERR_NO_RESOURCE;
-			} else {
-				protocol_version_ready = true;
-			}
-		}
-	}
-	if (rc == 0) {
-		*version = protocol_version;
-	}
-	k_mutex_unlock(&protocol_version_lock);
-	return rc;
+	*version = USP_PROTOCOL_VERSION(LORA_BASICS_MODEM_FW_VERSION_MAJOR,
+					LORA_BASICS_MODEM_FW_VERSION_MINOR,
+					LORA_BASICS_MODEM_FW_VERSION_PATCH);
+	return 0;
 }
 
 /* --- Backend operation tables --------------------------------------------- */

@@ -11,6 +11,7 @@
 #include <rzi/init.h>
 #include <rzi/lora/lora.h>
 
+#include <lora_basics_modem_version.h>
 #include <smtc_rac_api.h>
 
 #include "backend/usp/lorawan_backend_usp_priv.h"
@@ -220,7 +221,18 @@ static void assert_services_not_ready(void)
 ZTEST(rzi_usp_platform, test_backend_initialization_failures_can_be_retried)
 {
 	const struct rzi_lorawan_callbacks callbacks = {.on_event = capture_reset};
+	const char *before_init;
+	const char *after_init;
+	char expected[40];
 	uint16_t count;
+
+	snprintk(expected, sizeof(expected), "LoRaWAN 1.0.4 (LBM %u.%u.%u)",
+		 (unsigned int)LORA_BASICS_MODEM_FW_VERSION_MAJOR,
+		 (unsigned int)LORA_BASICS_MODEM_FW_VERSION_MINOR,
+		 (unsigned int)LORA_BASICS_MODEM_FW_VERSION_PATCH);
+	zassert_equal(rzi_lorawan_get_protocol_version(NULL), -RZI_ERR_INVALID);
+	zassert_ok(rzi_lorawan_get_protocol_version(&before_init));
+	zassert_str_equal(before_init, expected);
 
 	zassert_ok(rzi_lorawan_register_callbacks(&callbacks));
 	assert_services_not_ready();
@@ -254,6 +266,9 @@ ZTEST(rzi_usp_platform, test_backend_initialization_failures_can_be_retried)
 	zassert_ok(rzi_init());
 	zassert_ok(k_thread_join(&init_thread, K_SECONDS(1)));
 	zassert_ok(concurrent_result);
+	zassert_ok(rzi_lorawan_get_protocol_version(&after_init));
+	zassert_equal_ptr(after_init, before_init);
+	zassert_str_equal(after_init, expected);
 	zassert_true(rzi_usp_is_ready());
 	atomic_val_t waits = atomic_get(&platform_waits);
 

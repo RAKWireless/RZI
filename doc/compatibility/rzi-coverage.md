@@ -156,8 +156,9 @@ int rzi_lorawan_send_empty(bool with_port, uint8_t port,
 ```
 
 `get_last_rssi` (dBm) and `get_last_snr` (whole dB) use the latest application
-downlink. `get_protocol_version` comes from the selected backend. USP reads
-`smtc_modem_get_modem_version()` and returns `"LoRaWAN 1.0.4 (LBM <firmware>)"`.
+downlink. `get_protocol_version` comes from the selected backend. USP builds
+`"LoRaWAN 1.0.4 (LBM <firmware>)"` from `lora_basics_modem_version.h`.
+The query works before initialization and in modem test mode.
 
 ## LinkCheck and DeviceTime (`lorawan.h`)
 
@@ -217,7 +218,7 @@ Class C, multicast, and FUOTA. A NULL operation still returns
 | Duty-cycle enable | `smtc_modem_debug_set_duty_cycle_state()`; read via the modem state |
 | Channel mask, sub-band, fixed channel (US915 / AU915) | Yes (`usp/0003` patch) |
 | RSSI / SNR | Core downlink cache |
-| Protocol version | `"LoRaWAN 1.0.4 (LBM <firmware>)"` from `smtc_modem_get_modem_version()` |
+| Protocol version | `"LoRaWAN 1.0.4 (LBM <firmware>)"` from `lora_basics_modem_version.h` |
 | `query_tx_possible` / `is_busy` | TX size and busy |
 | DevNonce | Managed by LBM. Explicit reads and writes return `-RZI_ERR_NOT_SUPPORTED` once the service is ready. |
 | Class B ping-slot / state | Yes; beacon fields `-RZI_ERR_NOT_SUPPORTED` |

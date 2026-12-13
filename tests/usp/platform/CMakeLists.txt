@@ -30,6 +30,7 @@ target_sources(app PRIVATE
   ../../../src/lorawan/backend/usp/lorawan_backend_usp_mac.c
 )
 target_include_directories(app PRIVATE
+  ${ZEPHYR_USP_MODULE_DIR}/protocols/lbm_lib
   ${ZEPHYR_USP_MODULE_DIR}/protocols/lbm_lib/smtc_modem_api
   ${ZEPHYR_USP_MODULE_DIR}/protocols/lbm_lib/smtc_modem_hal
   ${ZEPHYR_USP_MODULE_DIR}/protocols/lbm_lib/smtc_modem_core/smtc_modem_crypto/smtc_secure_element
