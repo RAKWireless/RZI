@@ -11,7 +11,7 @@
 #include <zephyr/device.h>
 #include <zephyr/toolchain.h>
 
-#include <rzi/err.h>
+#include <rzi/at/at.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -33,6 +33,8 @@ extern "C" {
  * function succeeds.
  *
  * @param uart Ready UART device with interrupt-driven API support.
+ * @param commands Optional application commands with the lifetime required by rzi_at_init().
+ * @param count Number of commands. Pass NULL and 0 for built-ins only.
  *
  * @return Zero when initialized, otherwise a negative RZI_ERR_* from device
  *         validation, the UART driver, or the AT service.
@@ -41,7 +43,8 @@ extern "C" {
  *      in, call rzi_init() successfully before starting the adapter.
  * @note Thread context only.
  */
-__must_check int rzi_at_uart_init(const struct device *uart);
+__must_check int rzi_at_uart_init(const struct device *uart, const struct rzi_at_command *commands,
+				  size_t count);
 
 /**
  * @brief Read the current AT UART baud rate.

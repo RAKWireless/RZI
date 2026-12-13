@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /**
  * @file
- * @brief LoRaWAN AT package lifecycle, shared state, and command registration.
+ * @brief LoRaWAN AT package lifecycle and shared state.
  */
 
 #include <errno.h>
@@ -21,7 +21,6 @@
 #include <rzi/at/at.h>
 #include <rzi/lorawan/lorawan.h>
 
-#include "../../at_priv.h"
 #include "../at_network_mode.h"
 #include "at_lorawan_priv.h"
 
@@ -416,30 +415,7 @@ static int extension_factory_reset(void)
 	return result;
 }
 
-static const struct rzi_at_extension extension = {
+const struct rzi_at_extension rzi_at_lorawan_extension = {
 	.init = extension_init,
 	.factory_reset = extension_factory_reset,
 };
-
-int rzi_at_lorawan_register(void)
-{
-	static const struct rzi_at_lorawan_command_group *const groups[] = {
-		&rzi_at_lorawan_key_id_group,
-		&rzi_at_lorawan_join_send_group,
-		&rzi_at_lorawan_network_management_group,
-		&rzi_at_lorawan_supplementary_group,
-		&rzi_at_lorawan_information_group,
-		&rzi_at_lorawan_class_b_group,
-		&rzi_at_lorawan_multicast_group,
-		&rzi_at_lorawan_certification_group,
-	};
-
-	for (size_t i = 0; i < ARRAY_SIZE(groups); ++i) {
-		int rc = rzi_at_register(groups[i]->commands, groups[i]->count);
-
-		if (rc != 0) {
-			return rc;
-		}
-	}
-	return rzi_at_registry_add_extension(&extension);
-}

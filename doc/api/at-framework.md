@@ -45,7 +45,7 @@ UART. The current optional pieces are:
 - `CONFIG_RZI_AT_ECHO`: terminal input echo;
 - `CONFIG_RZI_AT_NVM`: persistence through the public RZI storage service.
 
-Buffer sizes, registry capacity, thread stack, and thread priority are
+Buffer sizes, thread stack, and thread priority are
 separate Kconfig settings. Future command packages and I/O
 adapters must follow the same dependency direction. The BLE UART adapter is a
 reserved `0.0.0` boundary based on RUI3 `SERIAL_BLE0` and is not compiled.
@@ -76,11 +76,47 @@ duplicate metadata already represented by the registry.
 
 ## Extending commands
 
-An application declares one or more static-lifetime `struct rzi_at_command`
-objects and registers them before starting the AT service. Each entry declares
-its command name, help text, allowed RUI3 operations, handler, and optional
-context. Registration validates the complete batch, rejects duplicate or
-invalid names, and becomes immutable when the service starts.
+The dispatcher and `AT?` walk the same read-only built-in command groups.
+Kconfig selects the packages linked into the firmware. With `CONFIG_ASSERT`,
+startup also checks the built-in names and handlers for mistakes.
+
+For built-ins alone, call `rzi_at_uart_init(uart, NULL, 0)` or
+`rzi_at_init(&io, NULL, 0)`. To add application commands, pass a single
+array and its element count at startup. For example, this UART application
+adds `AT+PRODUCT=?` and `AT+PRODUCT?`.
+
+```c
+#include <zephyr/sys/util.h>
+#include <rzi/at/uart.h>
+
+static int read_product(const struct rzi_at_request *request, void *user_data)
+{
+	ARG_UNUSED(request);
+	ARG_UNUSED(user_data);
+	return rzi_at_respond_value(RZI_AT_VALUE("PRODUCT", "sensor"));
+}
+
+static const struct rzi_at_command commands[] = {
+	{
+		.name = "PRODUCT",
+		.help = "read the product name",
+		.allowed_operations = RZI_AT_ALLOW_READ,
+		.handler = read_product,
+	},
+};
+
+int start_at(const struct device *uart)
+{
+	return rzi_at_uart_init(uart, commands, ARRAY_SIZE(commands));
+}
+```
+
+For a custom transport, use `rzi_at_init(&io, commands, ARRAY_SIZE(commands))`.
+Keep the array, strings and handler context valid for the lifetime of the
+service. The framework retains only the array pointer and count. Names use
+uppercase ASCII letters, digits and underscores. A duplicate application or
+built-in name returns `-RZI_ERR_ALREADY`. An invalid name or missing handler
+returns `-RZI_ERR_INVALID`. Application entries appear first in `AT?`.
 
 Handlers use `rzi_at_respond_status()` or `rzi_at_respond_value()`. A
 handler that does not write a reply returns `0` or a negative `RZI_ERR_*`.

@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /**
  * @file
- * @brief Raw LoRa AT package lifecycle and command registration.
+ * @brief Raw LoRa AT package lifecycle and shared state.
  */
 
 #include <errno.h>
@@ -12,7 +12,6 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
 
-#include "../../at_priv.h"
 #include "../at_network_mode.h"
 #include "at_lora_priv.h"
 #include "../../../lora/backend/lora_backend.h"
@@ -123,7 +122,7 @@ static int activate(enum rzi_network_mode mode)
 	return rc;
 }
 
-static int on_network_mode(enum rzi_network_mode mode)
+int rzi_at_lora_on_network_mode(enum rzi_network_mode mode)
 {
 	if (mode == RZI_NETWORK_MODE_LORAWAN) {
 		if (IS_ENABLED(CONFIG_RZI_AT_COMMAND_LORAWAN)) {
@@ -210,28 +209,7 @@ static void extension_process(void)
 	rzi_lora_poll();
 }
 
-static const struct rzi_at_extension extension = {
+const struct rzi_at_extension rzi_at_lora_extension = {
 	.init = extension_init,
 	.process = extension_process,
 };
-
-int rzi_at_lora_register(void)
-{
-	static const struct rzi_at_lora_command_group *const groups[] = {
-		&rzi_at_lora_p2p_group,
-		&rzi_at_lora_test_group,
-	};
-
-	int rc = rzi_at_add_network_mode_listener(on_network_mode);
-
-	if (rc != 0) {
-		return rc;
-	}
-	for (size_t i = 0; i < ARRAY_SIZE(groups); ++i) {
-		rc = rzi_at_register(groups[i]->commands, groups[i]->count);
-		if (rc != 0) {
-			return rc;
-		}
-	}
-	return rzi_at_registry_add_extension(&extension);
-}

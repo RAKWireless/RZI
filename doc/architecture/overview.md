@@ -370,14 +370,14 @@ The implementation separates protocol processing, command packages, and I/O:
 src/at/
 ├── at.c                     lifecycle, RX queue, execution thread, output
 ├── at_parser.c              RUI3 line grammar and line editing
-├── at_registry.c            command registration
+├── at_registry.c            static command groups and package hooks
 ├── at_priv.h                cross-file private contract
 ├── commands/
 │   ├── at_system.c          system command package
 │   ├── at_network_mode.c    shared AT+NWM state
 │   └── lorawan/
 │       ├── at_lorawan.c
-│       │                         package state, callbacks, NVM, registration
+│       │                         package state, callbacks and NVM
 │       ├── at_lorawan_priv.h
 │       │                         private command-package contract
 │       ├── at_lorawan_key_id.c
@@ -406,7 +406,9 @@ allowed operations, and handlers have one source of truth.
 `CONFIG_RZI_AT` does not depend on LoRaWAN or UART. Command packages such as
 `CONFIG_RZI_AT_COMMAND_LORAWAN` depend only on the RZI service they expose, and
 adapters such as `CONFIG_RZI_AT_ADAPTER_UART` are selected independently.
-Applications may register static-lifetime commands before `rzi_at_init()`.
+Each enabled package exposes read-only command groups. The AT service
+accepts one optional application command array at initialization. See
+[Extending commands](../api/at-framework.md#extending-commands).
 
 ## 10. Configuration and NVM
 

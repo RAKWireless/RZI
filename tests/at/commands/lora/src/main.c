@@ -189,7 +189,7 @@ static void *setup(void)
 {
 	const struct rzi_at_io io = {.write = io_write};
 
-	zassert_ok(rzi_at_init(&io));
+	zassert_ok(rzi_at_init(&io, NULL, 0));
 #if defined(CONFIG_RZI_LORAWAN)
 	zassert_ok(rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868));
 #endif

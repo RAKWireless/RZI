@@ -57,7 +57,7 @@ int main(void)
 	}
 
 	/* AT extensions may use the radio as soon as the worker starts. */
-	rc = rzi_at_uart_init(at_uart);
+	rc = rzi_at_uart_init(at_uart, NULL, 0);
 	if (rc != 0) {
 		return rc;
 	}

@@ -14,8 +14,9 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
 
-#include <rzi/at/at.h>
 #include <rzi/lorawan/lorawan.h>
+
+#include "../../at_priv.h"
 
 /** Last application downlink retained for AT+RECV. */
 struct rzi_at_lorawan_last_downlink {
@@ -39,32 +40,8 @@ struct rzi_at_lorawan_context {
 	struct rzi_at_lorawan_last_downlink last_downlink;
 };
 
-/** One cohesive group of LoRaWAN AT command descriptors. */
-struct rzi_at_lorawan_command_group {
-	/** Static-lifetime command descriptor array. */
-	const struct rzi_at_command *commands;
-	/** Number of descriptors in commands. */
-	size_t count;
-};
-
 /** Shared package state. */
 extern struct rzi_at_lorawan_context rzi_at_lorawan_context;
-/** Key and identifier command descriptors. */
-extern const struct rzi_at_lorawan_command_group rzi_at_lorawan_key_id_group;
-/** Join and application-data command descriptors. */
-extern const struct rzi_at_lorawan_command_group rzi_at_lorawan_join_send_group;
-/** Network management command descriptors. */
-extern const struct rzi_at_lorawan_command_group rzi_at_lorawan_network_management_group;
-/** Supplementary channel-plan command descriptors. */
-extern const struct rzi_at_lorawan_command_group rzi_at_lorawan_supplementary_group;
-/** Runtime information command descriptors. */
-extern const struct rzi_at_lorawan_command_group rzi_at_lorawan_information_group;
-/** Class B command descriptors. */
-extern const struct rzi_at_lorawan_command_group rzi_at_lorawan_class_b_group;
-/** Multicast command descriptors. */
-extern const struct rzi_at_lorawan_command_group rzi_at_lorawan_multicast_group;
-/** Certification command descriptors. */
-extern const struct rzi_at_lorawan_command_group rzi_at_lorawan_certification_group;
 
 /** Convert an exact-length hexadecimal string into bytes. */
 int rzi_at_lorawan_hex_to_bin(const char *hex, uint8_t *out, size_t out_len);

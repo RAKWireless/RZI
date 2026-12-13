@@ -239,7 +239,7 @@ static void thread_entry(void *unused1, void *unused2, void *unused3)
 	}
 }
 
-int rzi_at_init(const struct rzi_at_io *io)
+int rzi_at_init(const struct rzi_at_io *io, const struct rzi_at_command *commands, size_t count)
 {
 	int rc;
 
@@ -253,10 +253,7 @@ int rzi_at_init(const struct rzi_at_io *io)
 		return -RZI_ERR_ALREADY;
 	}
 	active_io = *io;
-	rc = rzi_at_builtin_register();
-	if (rc == 0) {
-		rc = rzi_at_registry_init_extensions();
-	}
+	rc = rzi_at_registry_init(commands, count);
 	if (rc != 0) {
 		atomic_clear(&at_service_active);
 		return rc;

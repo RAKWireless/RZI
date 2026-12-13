@@ -18,6 +18,10 @@
 
 ### Changed
 
+- AT dispatch and help now use static command groups. Replace `rzi_at_register()`
+  with `rzi_at_init(&io, commands, count)` or `rzi_at_uart_init(uart, commands, count)`.
+  Pass `NULL, 0` for built-ins alone. Remove `CONFIG_RZI_AT_MAX_COMMANDS` and
+  `CONFIG_RZI_AT_MAX_EXTENSIONS` from application configurations.
 - USP now reports the build-time LBM version through `rzi_lorawan_get_protocol_version()`.
   The first query during modem test mode now succeeds instead of returning `-RZI_ERR_BUSY`.
 - During an OTAA attempt, leave returns busy through the receive windows.
