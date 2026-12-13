@@ -51,17 +51,12 @@ rzi_init()                                      [src/common/common_init.c]
    ├─ load the saved region or board default
    ├─ configure the modem and attach the event sink
    └─ invoke the registered service hooks
-
-[live modem RESET while LoRaWAN is active]
-rzi_lorawan_usp_on_event()
-└─ publish the reset count as a normal event; see Section 3.3
 ```
 
 </details>
 
 After successful startup, configure the region if needed and request a join.
-The startup RESET is consumed internally.
-Runtime RESET notifications are delivered by the RZI dispatcher.
+The USP platform consumes modem RESET events internally.
 
 Sources: [shared init](https://github.com/RAKWireless/RZI/blob/main/src/common/common_init.c), [core](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c), [USP init](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp.c), [USP events](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp_event.c), [platform](https://github.com/RAKWireless/RZI/blob/main/src/usp/usp_platform.c).
 
@@ -153,7 +148,6 @@ USP tracks the accepted uplink with `uplink_pending`. It clears that flag and
 publishes TXDONE under the same modem lock. The backend checks the flag for both normal
 and empty uplinks. The dispatcher can still have a pending TXDONE when the
 backend becomes idle. Serial callers wait for their completion event.
-RESET reports only the modem count and does not complete a send.
 
 Application callbacks run in the dispatcher, not inside modem submission. Chapter 5 covers loss.
 

@@ -52,11 +52,7 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 	ARG_UNUSED(user_data);
 
 	switch (event->type) {
-	/* Modem startup and network activation */
-	case RZI_LORAWAN_EVENT_RESET:
-		LOG_INF("RESET: count %u", (unsigned int)event->reset.count);
-		break;
-
+	/* Network activation */
 	case RZI_LORAWAN_EVENT_JOINED:
 		LOG_INF("Joined");
 
@@ -72,11 +68,7 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 		break;
 
 	case RZI_LORAWAN_EVENT_JOINFAIL:
-		if (event->error == 0) {
-			LOG_WRN("JOINFAIL");
-		} else {
-			LOG_WRN("JOINFAIL: %s", rzi_err_str(event->error));
-		}
+		LOG_WRN("JOINFAIL");
 
 		/* The modem handles join retries. Only report the remaining backoff here. */
 		rc = rzi_lorawan_get_join_backoff(&backoff_s);
@@ -156,7 +148,7 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 		break;
 
 	case RZI_LORAWAN_EVENT_CLASS_B_STATUS:
-		switch (event->class_b_status.status) {
+		switch (event->class_b.state) {
 		case RZI_LORAWAN_CLASS_B_IDLE:
 			LOG_INF("CLASS_B: NOT_READY");
 			break;
@@ -168,9 +160,9 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 		}
 		break;
 
-	/* Network limits and error reports */
+	/* Duty cycle and downlink thresholds */
 	case RZI_LORAWAN_EVENT_REGIONAL_DUTY_CYCLE: {
-		const bool limited = event->regional_duty_cycle.status;
+		const bool limited = event->regional_duty_cycle.limited;
 		int32_t time_ms;
 
 		/* The budget can change between the notification and this query. */
@@ -188,19 +180,13 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 	}
 
 	case RZI_LORAWAN_EVENT_NO_DOWNLINK_THRESHOLD:
-		if ((event->no_downlink.status &
+		if ((event->no_downlink.reason_mask &
 		     RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_ADR_BACKOFF_END) != 0U) {
 			LOG_WRN("NO_DOWNLINK_THRESHOLD: ADR backoff ended");
 		}
-		if ((event->no_downlink.status &
+		if ((event->no_downlink.reason_mask &
 		     RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_USER_THRESHOLD) != 0U) {
 			LOG_WRN("NO_DOWNLINK_THRESHOLD: user threshold reached");
-		}
-		break;
-
-	case RZI_LORAWAN_EVENT_ERROR:
-		if (event->error != -RZI_ERR_OVERFLOW) {
-			LOG_ERR("LoRaWAN error: %s", rzi_err_str(event->error));
 		}
 		break;
 

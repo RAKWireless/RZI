@@ -106,7 +106,7 @@ struct rzi_lorawan_base_ops {
 	 *
 	 * Blocks until the backend is configured and can accept a join, and returns
 	 * a negative RZI_ERR_* on failure. On success the service is READY; there is
-	 * no separate readiness event. A modem RESET notification only reports its count.
+	 * no separate readiness event.
 	 */
 	int (*init)(enum rzi_lorawan_region region, rzi_lorawan_event_sink_t event_sink);
 	/** Apply a region without changing the service lifetime. */

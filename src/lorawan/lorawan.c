@@ -11,6 +11,7 @@
 
 #include <string.h>
 #include <zephyr/kernel.h>
+#include <zephyr/logging/log.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/dlist.h>
 #include <zephyr/sys/util.h>
@@ -22,6 +23,8 @@
 #include "lorawan_priv.h"
 #include "lorawan_service.h"
 #include "../common/radio_services.h"
+
+LOG_MODULE_REGISTER(rzi_lorawan, LOG_LEVEL_WRN);
 
 /* --- Service locks and dispatcher synchronization ------------------------- */
 
@@ -68,21 +71,9 @@ static struct {
 	int8_t snr_db;
 } last_downlink;
 
-/* --- Pending events and loss accounting ----------------------------------- */
+/* --- Pending events ------------------------------------------------------ */
 
-/* Bit 31 also signals a dropped internal event with no public type bit. */
-#define OVERFLOW_PENDING BIT(31)
-
-BUILD_ASSERT(RZI_LORAWAN_EVENT_ERROR < 31, "public event types must fit in the overflow mask");
-
-/* The dispatcher moves pending overflow bits to the mask read by the application. */
-static atomic_t pending_overflow_mask;
-static atomic_t dropped_event_mask;
-
-/* These counters accumulate independently of reads of the event mask. */
-static atomic_t event_queue_drop_count;
-static atomic_t modem_missed_events;
-static atomic_t modem_missing_frames;
+#define LAST_PUBLIC_EVENT RZI_LORAWAN_EVENT_NO_DOWNLINK_THRESHOLD
 
 /*
  * One FIFO preserves order across event types. Reserved entries keep the first
@@ -108,9 +99,11 @@ static bool is_public_event(const struct rzi_lorawan_backend_event *event,
 static struct pending_event *reserved_slot(const struct rzi_lorawan_backend_event *event)
 {
 	if (event->kind == RZI_LORAWAN_BACKEND_PUBLIC) {
-		static struct pending_event notifications[RZI_LORAWAN_EVENT_ERROR + 1];
+		static struct pending_event
+			notifications[LAST_PUBLIC_EVENT - RZI_LORAWAN_EVENT_JOINED + 1];
+		const enum rzi_lorawan_event_type type = event->payload.notification.event.type;
 
-		return &notifications[event->payload.notification.event.type];
+		return &notifications[type - RZI_LORAWAN_EVENT_JOINED];
 	}
 #ifdef CONFIG_RZI_LORAWAN_FUOTA
 	static struct pending_event ready_event_slot;
@@ -129,7 +122,7 @@ static struct pending_event *reserved_slot(const struct rzi_lorawan_backend_even
 }
 
 /* With lorawan_event_queue_lock held, move a superseded event to the tail on resubmission. */
-static struct pending_event *queue_entry(struct rzi_lorawan_backend_event *event)
+static struct pending_event *queue_entry(const struct rzi_lorawan_backend_event *event)
 {
 	struct pending_event *entry = reserved_slot(event);
 
@@ -137,22 +130,14 @@ static struct pending_event *queue_entry(struct rzi_lorawan_backend_event *event
 		return entry;
 	}
 	if (is_public_event(event, RZI_LORAWAN_EVENT_CLASS_B_STATUS) ||
-	    is_public_event(event, RZI_LORAWAN_EVENT_REGIONAL_DUTY_CYCLE)) {
-		struct rzi_lorawan_event *latest = &event->payload.notification.event;
-		const uint8_t previous = entry->event.payload.notification.event.missed_events;
-
-		/* Count the replaced update as well as losses reported by the backend. */
-		latest->missed_events = MIN(UINT8_MAX, previous + 1 + latest->missed_events);
-		sys_dlist_remove(&entry->node);
-		return entry;
-	}
-	if (is_public_event(event, RZI_LORAWAN_EVENT_JOINED)) {
-		/* Only the latest activation can still complete. */
+	    is_public_event(event, RZI_LORAWAN_EVENT_REGIONAL_DUTY_CYCLE) ||
+	    is_public_event(event, RZI_LORAWAN_EVENT_JOINED)) {
+		/* Keep only the latest state or successful activation. */
 		sys_dlist_remove(&entry->node);
 		return entry;
 	}
 
-	/* Repeated request results and errors must keep their own payloads. */
+	/* Repeated request results must keep their own payloads. */
 	void *block;
 
 	return k_mem_slab_alloc(&repeat_event_pool, &block, K_NO_WAIT) == 0 ? block : NULL;
@@ -162,18 +147,20 @@ static struct pending_event *queue_entry(struct rzi_lorawan_backend_event *event
 static void submit_event(const struct rzi_lorawan_backend_event *source)
 {
 	struct rzi_lorawan_backend_event event = *source;
-	struct rzi_lorawan_event *notification = &event.payload.notification.event;
+	const struct rzi_lorawan_event *notification = &event.payload.notification.event;
 
 	if (event.kind != RZI_LORAWAN_BACKEND_STATE_CHANGED && !rzi_radio_services_ready()) {
 		return;
 	}
 
 	if (event.kind == RZI_LORAWAN_BACKEND_PUBLIC &&
-	    (unsigned int)notification->type > RZI_LORAWAN_EVENT_ERROR) {
-		notification->type = RZI_LORAWAN_EVENT_ERROR;
-		notification->error = -RZI_ERR_BAD_MESSAGE;
-	} else if (is_public_event(&event, RZI_LORAWAN_EVENT_JOINED) ||
-		   is_public_event(&event, RZI_LORAWAN_EVENT_JOINFAIL)) {
+	    (notification->type < RZI_LORAWAN_EVENT_JOINED ||
+	     notification->type > LAST_PUBLIC_EVENT)) {
+		LOG_ERR("Invalid LoRaWAN event type %d", notification->type);
+		return;
+	}
+	if (is_public_event(&event, RZI_LORAWAN_EVENT_JOINED) ||
+	    is_public_event(&event, RZI_LORAWAN_EVENT_JOINFAIL)) {
 		event.payload.notification.join_generation = (uint32_t)atomic_get(&join_generation);
 	}
 
@@ -183,14 +170,18 @@ static void submit_event(const struct rzi_lorawan_backend_event *source)
 	if (entry != NULL) {
 		entry->event = event;
 		sys_dlist_append(&pending_events, &entry->node);
-	} else {
-		atomic_or(&pending_overflow_mask,
-			  OVERFLOW_PENDING | (event.kind == RZI_LORAWAN_BACKEND_PUBLIC
-						      ? BIT(notification->type)
-						      : 0U));
-		atomic_inc(&event_queue_drop_count);
 	}
 	k_spin_unlock(&lorawan_event_queue_lock, key);
+
+	if (entry == NULL) {
+		if (event.kind == RZI_LORAWAN_BACKEND_PUBLIC) {
+			LOG_WRN_RATELIMIT("Queue full, dropped LoRaWAN event %d",
+					  notification->type);
+		} else {
+			LOG_WRN_RATELIMIT("Queue full, dropped internal event kind %d", event.kind);
+		}
+		return;
+	}
 	k_sem_give(&lorawan_dispatch_wakeup);
 }
 
@@ -554,9 +545,7 @@ static void dispatch_downlinks(struct rzi_lorawan_backend_event *event)
 		int rc = rzi_lorawan_backend.base.get_downlink(&result->downlink, data, &remaining);
 
 		if (rc != 0) {
-			result->type = RZI_LORAWAN_EVENT_ERROR;
-			result->error = rc;
-			dispatch(event);
+			LOG_ERR("Downlink FIFO read failed (%d)", rc);
 			return;
 		}
 		dispatch(event);
@@ -573,27 +562,13 @@ static void dispatcher(void *unused1, void *unused2, void *unused3)
 
 	for (;;) {
 		k_sem_take(&lorawan_dispatch_wakeup, K_FOREVER);
-		bool received;
-
-		do {
-			received = take_event(&event);
-			if (received && is_public_event(&event, RZI_LORAWAN_EVENT_DOWNDATA)) {
+		while (take_event(&event)) {
+			if (is_public_event(&event, RZI_LORAWAN_EVENT_DOWNDATA)) {
 				dispatch_downlinks(&event);
-			} else if (received) {
+			} else {
 				dispatch(&event);
 			}
-			/* A burst of losses must not starve queued completions. */
-			atomic_val_t lost = atomic_clear(&pending_overflow_mask);
-
-			if (lost) {
-				atomic_or(&dropped_event_mask, lost & ~OVERFLOW_PENDING);
-				dispatch(&(struct rzi_lorawan_backend_event){
-					.kind = RZI_LORAWAN_BACKEND_PUBLIC,
-					.payload.notification.event.type = RZI_LORAWAN_EVENT_ERROR,
-					.payload.notification.event.error = -RZI_ERR_OVERFLOW,
-				});
-			}
-		} while (received);
+		}
 	}
 }
 
@@ -641,33 +616,6 @@ int rzi_lorawan_get_state(enum rzi_lorawan_state *state)
 	default:
 		return -RZI_ERR_INVALID_STATE;
 	}
-	return 0;
-}
-
-/* --- Event loss statistics ------------------------------------------------ */
-
-void rzi_lorawan_note_modem_loss(unsigned int count, bool downlink)
-{
-	atomic_add(downlink ? &modem_missing_frames : &modem_missed_events, count);
-}
-
-int rzi_lorawan_get_event_stats(struct rzi_lorawan_event_stats *stats)
-{
-	if (stats == NULL) {
-		return -RZI_ERR_INVALID;
-	}
-	stats->modem_missed_events = (uint32_t)atomic_get(&modem_missed_events);
-	stats->modem_missing_frames = (uint32_t)atomic_get(&modem_missing_frames);
-	stats->queue_drops = (uint32_t)atomic_get(&event_queue_drop_count);
-	return 0;
-}
-
-int rzi_lorawan_get_dropped_event_mask(uint32_t *mask)
-{
-	if (mask == NULL) {
-		return -RZI_ERR_INVALID;
-	}
-	*mask = (uint32_t)atomic_set(&dropped_event_mask, 0);
 	return 0;
 }
 

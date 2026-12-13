@@ -317,7 +317,7 @@ static void pause_dispatcher(const struct rzi_lorawan_event *event, void *user_d
 {
 	struct fuota_stats *stats = user_data;
 
-	if (event->type == RZI_LORAWAN_EVENT_RESET) {
+	if (event->type == RZI_LORAWAN_EVENT_TEST_MODE) {
 		k_sem_give(&fuota_sem);
 		atomic_set(&stats->wait_result, k_sem_take(&callback_release, K_SECONDS(3)));
 	}
@@ -345,7 +345,7 @@ ZTEST(rzi_lorawan_fuota, test_keepalive_waits_for_new_joined)
 	wait_for(1);
 	fake_sink(&(struct rzi_lorawan_backend_event){
 		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
-		.payload.notification.event.type = RZI_LORAWAN_EVENT_RESET,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_TEST_MODE,
 	});
 	wait_for(1);
 	zassert_ok(rzi_lorawan_leave());

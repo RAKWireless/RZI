@@ -244,10 +244,10 @@ The current `include/rzi/lorawan/lorawan.h` supports:
 - confirmed and unconfirmed uplink requests;
 - joined-state query;
 - one typed public event callback for join, send, downlink, state, MAC-command,
-  error, and Class B results;
+  and Class B results;
 - capability bits for Class B, Class C, multicast, and FUOTA;
 - multiple callback subscribers, one modem instance, and one outstanding uplink;
-- a fixed-size private event queue with overflow reporting.
+- a fixed-size private event queue with internal overflow logging.
 
 `src/lorawan/lorawan.c` validates requests and dispatches copied backend events
 to subscribers outside the modem callback context. The private contract in
@@ -316,8 +316,8 @@ attached until reset. Leaving a session or ending reception preserves the
 subscriptions. The modem and RAC share the radio and wait between operations.
 
 AT and FUOTA subscribe through the same dispatcher. Applications may
-register additional subscribers. Queue overflow is reported with
-`error(-RZI_ERR_OVERFLOW)`.
+register additional subscribers. The dispatcher logs queue overflow after releasing
+the queue lock.
 
 ## 7. Backend strategy
 

@@ -5,7 +5,11 @@
  * @brief USP/LBM device-class and Class B operations.
  */
 
+#include <zephyr/logging/log.h>
+
 #include "lorawan_backend_usp_priv.h"
+
+LOG_MODULE_DECLARE(rzi_lorawan, LOG_LEVEL_WRN);
 
 /* Class B selection and beacon readiness are distinct states. */
 enum rzi_lorawan_usp_class_b_status {
@@ -28,7 +32,7 @@ static enum rzi_lorawan_class_b_state class_b_state(void)
 }
 
 /* Class B stays IDLE until the modem reports readiness. Publish only transitions. */
-static void update_class_b_status(enum rzi_lorawan_usp_class_b_status status, uint8_t missed_events)
+static void update_class_b_status(enum rzi_lorawan_usp_class_b_status status)
 {
 	const bool was_ready = class_b_status == RZI_LORAWAN_USP_CLASS_B_READY;
 	const bool is_ready = status == RZI_LORAWAN_USP_CLASS_B_READY;
@@ -41,8 +45,7 @@ static void update_class_b_status(enum rzi_lorawan_usp_class_b_status status, ui
 	const struct rzi_lorawan_backend_event event = {
 		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
 		.payload.notification.event.type = RZI_LORAWAN_EVENT_CLASS_B_STATUS,
-		.payload.notification.event.missed_events = missed_events,
-		.payload.notification.event.class_b_status.status = class_b_state(),
+		.payload.notification.event.class_b.state = class_b_state(),
 	};
 
 	rzi_lorawan_usp_publish(&event);
@@ -55,13 +58,14 @@ void rzi_lorawan_usp_handle_class_b_status(const smtc_modem_event_t *source)
 	}
 	switch (source->event_data.class_b_status.status) {
 	case SMTC_MODEM_EVENT_CLASS_B_READY:
-		update_class_b_status(RZI_LORAWAN_USP_CLASS_B_READY, source->missed_events);
+		update_class_b_status(RZI_LORAWAN_USP_CLASS_B_READY);
 		break;
 	case SMTC_MODEM_EVENT_CLASS_B_NOT_READY:
-		update_class_b_status(RZI_LORAWAN_USP_CLASS_B_NOT_READY, source->missed_events);
+		update_class_b_status(RZI_LORAWAN_USP_CLASS_B_NOT_READY);
 		break;
 	default:
-		rzi_lorawan_usp_on_error(-RZI_ERR_BAD_MESSAGE);
+		LOG_ERR("Invalid LBM Class B status %u",
+			(unsigned int)source->event_data.class_b_status.status);
 		break;
 	}
 }
@@ -123,9 +127,9 @@ int usp_set_class(enum rzi_lorawan_class device_class)
 	rc = rzi_usp_result(smtc_modem_set_class(RZI_LORAWAN_USP_STACK_ID, mapped));
 	if (rc == 0) {
 		if (device_class != RZI_LORAWAN_CLASS_B) {
-			update_class_b_status(RZI_LORAWAN_USP_CLASS_B_NOT_SELECTED, 0);
+			update_class_b_status(RZI_LORAWAN_USP_CLASS_B_NOT_SELECTED);
 		} else if (class_b_status == RZI_LORAWAN_USP_CLASS_B_NOT_SELECTED) {
-			update_class_b_status(RZI_LORAWAN_USP_CLASS_B_NOT_READY, 0);
+			update_class_b_status(RZI_LORAWAN_USP_CLASS_B_NOT_READY);
 		}
 	}
 	return rzi_lorawan_usp_unlock(rc);

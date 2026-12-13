@@ -5,12 +5,15 @@
  * @brief USP FUOTA events, firmware management and image access.
  */
 
+#include <zephyr/logging/log.h>
 #include <zephyr/lorawan_lbm/lorawan_hal_init.h>
 #include <smtc_modem_hal.h>
 #include <rzi/version.h>
 
 #include "lorawan_backend_usp_priv.h"
 #include "lorawan_backend_usp_lbm.h"
+
+LOG_MODULE_DECLARE(rzi_lorawan, LOG_LEVEL_WRN);
 
 #define STACK_ID RZI_LORAWAN_USP_STACK_ID
 
@@ -75,7 +78,8 @@ void rzi_lorawan_usp_handle_fuota_event(const smtc_modem_event_t *source)
 		if (source->event_data.fmp.status == SMTC_MODEM_EVENT_FMP_REBOOT_IMMEDIATELY) {
 			publish_fuota(RZI_LORAWAN_BACKEND_FUOTA_REBOOT_REQUESTED, true, 0);
 		} else if (source->event_data.fmp.status != SMTC_MODEM_EVENT_FMP_CANCEL_REBOOT) {
-			rzi_lorawan_usp_on_error(-RZI_ERR_BAD_MESSAGE);
+			LOG_ERR("Invalid LBM firmware management status %u",
+				(unsigned int)source->event_data.fmp.status);
 		}
 		break;
 	default:

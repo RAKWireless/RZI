@@ -12,9 +12,6 @@
 
 #include <rzi/lorawan/lorawan.h>
 
-/** Account for missing modem notifications or missing FIFO frames. */
-void rzi_lorawan_note_modem_loss(unsigned int count, bool downlink);
-
 /* Call after checking the setter's input and backend capability. */
 int rzi_lorawan_prejoin_set(enum rzi_lorawan_prejoin_setting setting, uint8_t value,
 			    const uint8_t *distribution);

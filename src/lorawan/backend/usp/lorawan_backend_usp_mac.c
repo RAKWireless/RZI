@@ -5,13 +5,16 @@
  * @brief USP/LBM MAC-request operations.
  */
 
+#include <zephyr/logging/log.h>
+
 #include "lorawan_backend_usp_priv.h"
+
+LOG_MODULE_DECLARE(rzi_lorawan, LOG_LEVEL_WRN);
 
 void rzi_lorawan_usp_handle_mac_result(const smtc_modem_event_t *source)
 {
 	struct rzi_lorawan_backend_event event = {
 		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
-		.payload.notification.event.missed_events = source->missed_events,
 	};
 	struct rzi_lorawan_event *result = &event.payload.notification.event;
 	enum rzi_lorawan_event_mac_request_status *status;
@@ -45,7 +48,8 @@ void rzi_lorawan_usp_handle_mac_result(const smtc_modem_event_t *source)
 		*status = RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED;
 		break;
 	default:
-		rzi_lorawan_usp_on_error(-RZI_ERR_BAD_MESSAGE);
+		LOG_ERR("Invalid LBM MAC answer %u for event %d", (unsigned int)answer,
+			source->event_type);
 		return;
 	}
 
@@ -56,7 +60,7 @@ void rzi_lorawan_usp_handle_mac_result(const smtc_modem_event_t *source)
 			&result->link_check.gateway_count);
 
 		if (rc != SMTC_MODEM_RC_OK) {
-			rzi_lorawan_usp_on_error(rzi_usp_result(rc));
+			LOG_ERR("LinkCheck answer read failed (%d)", rzi_usp_result(rc));
 			return;
 		}
 	}

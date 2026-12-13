@@ -14,7 +14,7 @@ Problems discovered during calls return directly. Later results use defined serv
 
 | Source | Synchronous return | Asynchronous event |
 | --- | --- | --- |
-| RZI | Argument/state/resource errors. | Services with events report runtime failures, e.g. ERROR/OVERFLOW. |
+| RZI | Argument/state/resource errors. | LoRaWAN logs internal failures and reports operation results through typed events. |
 | USP | rzi_usp_result converts modem codes. | Backend converts modem events to JOINFAIL/TXDONE etc. |
 | Zephyr | RZI maps negative driver and settings errno values. | Delivery depends on the service. |
 
@@ -24,7 +24,7 @@ Storage uses returns rather than invented events. Applications handle RZI codes/
 
 ## 5.2 Direct service errors
 
-Send validates port/pointer/type with INVALID, length with TOO_LARGE, and session with check_joined before backend entry. The dispatcher can also report ERROR/OVERFLOW at runtime.
+Send validates port/pointer/type with INVALID, length with TOO_LARGE, and session with check_joined before backend entry. The dispatcher logs queue overflow internally.
 
 Source: [lorawan.c](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c).
 

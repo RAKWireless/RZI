@@ -22,8 +22,7 @@
 
 #include "usp_platform.h"
 
-/* usp_zephyr v1.2.1 registers the usp log module in smtc_sw_platform_helper.c. */
-LOG_MODULE_DECLARE(usp, CONFIG_USP_LOG_LEVEL);
+LOG_MODULE_REGISTER(rzi_usp, LOG_LEVEL_ERR);
 BUILD_ASSERT(CONFIG_USP_THREADS_MUTEXES, "RZI needs USP serialization");
 
 /* --- Startup state and radio readiness ------------------------------------ */
@@ -102,14 +101,15 @@ static void modem_event_callback(void)
 			if (!rzi_usp_is_ready()) {
 				startup_event_error = error;
 			}
-#ifdef CONFIG_RZI_LORAWAN_BACKEND_USP
-			rzi_lorawan_usp_on_error(error);
-#endif
+			LOG_ERR("LBM event read failed (%d)", error);
 			break;
 		}
 
 #ifdef CONFIG_RZI_LORAWAN_BACKEND_USP
-		rzi_lorawan_usp_on_event(&event);
+		/* RESET belongs to the modem and has no LoRaWAN subscriber. */
+		if (event.event_type != SMTC_MODEM_EVENT_RESET) {
+			rzi_lorawan_usp_on_event(&event);
+		}
 #endif
 	} while (pending > 0);
 }

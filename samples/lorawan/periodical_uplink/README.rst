@@ -45,8 +45,6 @@ The event sequence follows the LBM lifecycle:
      - Application action
    * - ``main()``
      - Store DevEUI, JoinEUI, keys, and OTAA activation; initialize the service.
-   * - ``RESET``
-     - Log the modem reset count.
    * - Before requesting activation
      - Set the session parameters and request activation.
    * - ``JOINED``
@@ -78,7 +76,6 @@ logged. A zero value does not mean the next request transmits immediately.
 
 A busy uplink submission is retried after 5 seconds. Rejected uplink requests
 keep their counter. Periodic work stops if the device loses its session.
-Restart the sample to join again after a runtime modem reset.
 
 Callback events
 ===============
@@ -91,8 +88,6 @@ this sample.
 
    * - Purpose
      - Events
-   * - Startup and lifecycle
-     - ``RESET``
    * - Activation
      - ``JOINED``, ``JOINFAIL``
    * - Data
@@ -102,8 +97,6 @@ this sample.
        ``CLASS_B_PING_SLOT_INFO``, ``CLASS_B_STATUS``
    * - Radio diagnostics
      - ``REGIONAL_DUTY_CYCLE``, ``NO_DOWNLINK_THRESHOLD``
-   * - Errors
-     - ``ERROR``
 
 See the `LoRaWAN event mapping <../../../doc/api/lorawan.md#lbm-to-rzi-event-mapping>`_.
 

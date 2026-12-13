@@ -5,13 +5,14 @@
  * @brief USP modem event routing, uplink completion and downlink delivery.
  */
 
+#include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/util.h>
 
 #include "../../lorawan_priv.h"
 #include "lorawan_backend_usp_priv.h"
 
-LOG_MODULE_DECLARE(usp, CONFIG_USP_LOG_LEVEL);
+LOG_MODULE_DECLARE(rzi_lorawan, LOG_LEVEL_WRN);
 BUILD_ASSERT(RZI_LORAWAN_MAX_PAYLOAD == SMTC_MODEM_MAX_LORAWAN_PAYLOAD_LENGTH);
 
 /* --- Event state under the USP lock --------------------------------------- */
@@ -49,17 +50,6 @@ void rzi_lorawan_usp_publish(const struct rzi_lorawan_backend_event *event)
 	}
 }
 
-void rzi_lorawan_usp_on_error(int error)
-{
-	struct rzi_lorawan_backend_event event = {
-		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
-		.payload.notification.event.type = RZI_LORAWAN_EVENT_ERROR,
-		.payload.notification.event.error = error,
-	};
-
-	rzi_lorawan_usp_publish(&event);
-}
-
 /* --- Uplink submission tracking and completion ---------------------------- */
 
 bool rzi_lorawan_usp_tx_pending(void)
@@ -95,7 +85,6 @@ static void publish_txdone(const smtc_modem_event_t *source)
 	struct rzi_lorawan_backend_event event = {
 		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
 		.payload.notification.event.type = RZI_LORAWAN_EVENT_TXDONE,
-		.payload.notification.event.missed_events = source->missed_events,
 	};
 	struct rzi_lorawan_event *result = &event.payload.notification.event;
 
@@ -117,7 +106,7 @@ static void publish_txdone(const smtc_modem_event_t *source)
 		result->txdone.error = -RZI_ERR_IO;
 		break;
 	default:
-		rzi_lorawan_usp_on_error(-RZI_ERR_BAD_MESSAGE);
+		LOG_ERR("Invalid LBM TXDONE status %u", (unsigned int)status);
 		return;
 	}
 	rzi_lorawan_usp_publish(&event);
@@ -179,8 +168,8 @@ int usp_get_downlink(struct rzi_lorawan_downlink *downlink, uint8_t *data, uint8
 	unsigned int available = 1U + *remaining;
 
 	if (pending_downlink_count > available) {
-		rzi_lorawan_note_modem_loss(pending_downlink_count - available, true);
-		rzi_lorawan_usp_on_error(-RZI_ERR_OVERFLOW);
+		LOG_WRN_RATELIMIT("LBM downlink FIFO missing %u frames",
+				  pending_downlink_count - available);
 	}
 	pending_downlink_count = *remaining;
 
@@ -215,14 +204,13 @@ static void publish_test_mode(const smtc_modem_event_t *source)
 	struct rzi_lorawan_backend_event event = {
 		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
 		.payload.notification.event.type = RZI_LORAWAN_EVENT_TEST_MODE,
-		.payload.notification.event.missed_events = source->missed_events,
 	};
 
 	if ((unsigned int)status >= ARRAY_SIZE(statuses)) {
-		rzi_lorawan_usp_on_error(-RZI_ERR_BAD_MESSAGE);
+		LOG_ERR("Invalid LBM test mode status %u", (unsigned int)status);
 		return;
 	}
-	event.payload.notification.event.test_mode_status.status = statuses[status];
+	event.payload.notification.event.test_mode.status = statuses[status];
 	rzi_lorawan_usp_publish(&event);
 }
 
@@ -233,7 +221,6 @@ void rzi_lorawan_usp_on_event(const smtc_modem_event_t *source)
 {
 	struct rzi_lorawan_backend_event event = {
 		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
-		.payload.notification.event.missed_events = source->missed_events,
 	};
 	struct rzi_lorawan_event *result = &event.payload.notification.event;
 
@@ -244,19 +231,11 @@ void rzi_lorawan_usp_on_event(const smtc_modem_event_t *source)
 
 	/* For DOWNDATA, usp_get_downlink() checks the FIFO before reporting a loss. */
 	if (source->missed_events > 0U && source->event_type != SMTC_MODEM_EVENT_DOWNDATA) {
-		rzi_lorawan_note_modem_loss(source->missed_events, false);
-		LOG_WRN("LBM dropped %u events of type %d", source->missed_events,
-			source->event_type);
-		rzi_lorawan_usp_on_error(-RZI_ERR_OVERFLOW);
+		LOG_WRN_RATELIMIT("LBM dropped %u events of type %d", source->missed_events,
+				  source->event_type);
 	}
 
 	switch (source->event_type) {
-	/* Modem reset and test mode */
-	case SMTC_MODEM_EVENT_RESET:
-		result->type = RZI_LORAWAN_EVENT_RESET;
-		result->reset.count = source->event_data.reset.count;
-		rzi_lorawan_usp_publish(&event);
-		break;
 	case SMTC_MODEM_EVENT_TEST_MODE:
 		publish_test_mode(source);
 		break;
@@ -286,7 +265,6 @@ void rzi_lorawan_usp_on_event(const smtc_modem_event_t *source)
 		pending_downlink_count += 1U + source->missed_events;
 		if (notify) {
 			result->type = RZI_LORAWAN_EVENT_DOWNDATA;
-			result->missed_events = 0;
 			rzi_lorawan_usp_publish(&event);
 		}
 		break;
@@ -295,11 +273,12 @@ void rzi_lorawan_usp_on_event(const smtc_modem_event_t *source)
 	/* Duty cycle and downlink thresholds */
 	case SMTC_MODEM_EVENT_REGIONAL_DUTY_CYCLE:
 		if (source->event_data.regional_duty_cycle.status > 1U) {
-			rzi_lorawan_usp_on_error(-RZI_ERR_BAD_MESSAGE);
+			LOG_ERR("Invalid LBM regional duty cycle status %u",
+				(unsigned int)source->event_data.regional_duty_cycle.status);
 			break;
 		}
 		result->type = RZI_LORAWAN_EVENT_REGIONAL_DUTY_CYCLE;
-		result->regional_duty_cycle.status =
+		result->regional_duty_cycle.limited =
 			source->event_data.regional_duty_cycle.status != 0U;
 		rzi_lorawan_usp_publish(&event);
 		break;
@@ -307,18 +286,19 @@ void rzi_lorawan_usp_on_event(const smtc_modem_event_t *source)
 		if (source->event_data.no_downlink.status &
 		    ~(SMTC_MODEM_EVENT_NO_RX_THRESHOLD_ADR_BACKOFF_END |
 		      SMTC_MODEM_EVENT_NO_RX_THRESHOLD_USER_THRESHOLD)) {
-			rzi_lorawan_usp_on_error(-RZI_ERR_BAD_MESSAGE);
+			LOG_ERR("Invalid LBM no-downlink threshold status %u",
+				(unsigned int)source->event_data.no_downlink.status);
 			break;
 		}
 		result->type = RZI_LORAWAN_EVENT_NO_DOWNLINK_THRESHOLD;
 		if ((source->event_data.no_downlink.status &
 		     SMTC_MODEM_EVENT_NO_RX_THRESHOLD_ADR_BACKOFF_END) != 0U) {
-			result->no_downlink.status |=
+			result->no_downlink.reason_mask |=
 				RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_ADR_BACKOFF_END;
 		}
 		if ((source->event_data.no_downlink.status &
 		     SMTC_MODEM_EVENT_NO_RX_THRESHOLD_USER_THRESHOLD) != 0U) {
-			result->no_downlink.status |=
+			result->no_downlink.reason_mask |=
 				RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_USER_THRESHOLD;
 		}
 		rzi_lorawan_usp_publish(&event);

@@ -251,7 +251,7 @@ void fake_set_class_b_state(enum rzi_lorawan_class_b_state state)
 		const struct rzi_lorawan_backend_event event = {
 			.kind = RZI_LORAWAN_BACKEND_PUBLIC,
 			.payload.notification.event.type = RZI_LORAWAN_EVENT_CLASS_B_STATUS,
-			.payload.notification.event.class_b_status.status = state,
+			.payload.notification.event.class_b.state = state,
 		};
 
 		class_b_state = state;
@@ -284,7 +284,6 @@ static int fake_set_class(enum rzi_lorawan_class requested)
 
 int fake_joined_query_error;
 int fake_period_error;
-bool fake_reset_on_period;
 unsigned int fake_period_calls;
 uint16_t fake_session_rates = US915_UPLINK_DRS;
 
@@ -510,15 +509,6 @@ static int fake_set_ping_slot(uint8_t value)
 {
 	note_setting(RZI_LORAWAN_PREJOIN_PING_SLOT_PERIODICITY);
 	fake_period_calls++;
-	if (fake_reset_on_period) {
-		const struct rzi_lorawan_backend_event reset = {
-			.kind = RZI_LORAWAN_BACKEND_PUBLIC,
-			.payload.notification.event.type = RZI_LORAWAN_EVENT_RESET,
-		};
-
-		fake_reset_on_period = false;
-		fake_sink(&reset);
-	}
 	if (fake_period_error) {
 		return fake_period_error;
 	}

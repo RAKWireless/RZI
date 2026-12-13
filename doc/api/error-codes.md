@@ -55,12 +55,10 @@ A region change during activation or an active session returns `RZI_ERR_BUSY`.
 device is missing. An adapter or service that is not active returns
 `RZI_ERR_NOT_READY`.
 
-Each public function documents the subset it actually returns. Asynchronous
-events use the same catalog. `ERROR` carries a negative `RZI_ERR_*`.
-For `JOINFAIL`, zero in `rzi_lorawan_event.error` means the
-failure reason was unavailable. For `LORAWAN_MAC_TIME` and `TXDONE`,
-zero means success and a negative value carries the corresponding error.
-`TXDONE` stores that code in `rzi_lorawan_tx_result.error`.
+Each public function documents the subset it returns. LoRaWAN reports an
+accepted uplink's result in `event->txdone.status` and any associated error
+in `event->txdone.error`. JOINFAIL has no payload. LORAWAN_MAC_TIME uses the
+MAC answer status. RZI logs internal event processing failures.
 
 ## Backend mapping
 

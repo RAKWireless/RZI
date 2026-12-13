@@ -319,27 +319,24 @@ enum rzi_lorawan_event_test_mode_status {
 /**
  * @brief Events delivered to rzi_lorawan_callbacks.on_event.
  *
- * Events follow the order of the matching SMTC_MODEM_EVENT_* values. ERROR is
- * RZI-only and comes last.
+ * Events follow the order of the matching SMTC_MODEM_EVENT_* values.
  * FUOTA session progress stays on the FUOTA callback table.
  */
 enum rzi_lorawan_event_type {
-	/** USP modem reset while LoRaWAN is active. Active member is reset. */
-	RZI_LORAWAN_EVENT_RESET,
 	/** Network activation succeeded. */
-	RZI_LORAWAN_EVENT_JOINED,
+	RZI_LORAWAN_EVENT_JOINED = 1,
 	/** An accepted uplink attempt completed, including NOT_SENT. Active member is txdone. */
 	RZI_LORAWAN_EVENT_TXDONE,
 	/** An application downlink was received. Active member is downlink. */
 	RZI_LORAWAN_EVENT_DOWNDATA,
-	/** A network join attempt failed. The backend handles retries. Active member is error. */
+	/** A network join attempt failed. The backend handles retries. */
 	RZI_LORAWAN_EVENT_JOINFAIL,
 	/** LinkCheck request result. Active member is link_check. */
 	RZI_LORAWAN_EVENT_LINK_CHECK,
 	/** PingSlotInfo request result. Active member is class_b_ping_slot_info. */
 	RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO,
 	/**
-	 * Class B state changed. Active member is class_b_status.
+	 * Class B state changed. Active member is class_b.state.
 	 * USP SMTC_MODEM_EVENT_CLASS_B_READY is delivered as
 	 * RZI_LORAWAN_CLASS_B_ACTIVE, and SMTC_MODEM_EVENT_CLASS_B_NOT_READY as
 	 * RZI_LORAWAN_CLASS_B_IDLE. Selecting Class B does not itself
@@ -349,74 +346,64 @@ enum rzi_lorawan_event_type {
 	RZI_LORAWAN_EVENT_CLASS_B_STATUS,
 	/** DeviceTime request result. Active member is lorawan_mac_time. */
 	RZI_LORAWAN_EVENT_LORAWAN_MAC_TIME,
-	/** USP radio test-mode status. Active member is test_mode_status. */
+	/** USP radio test-mode status. Active member is test_mode.status. */
 	RZI_LORAWAN_EVENT_TEST_MODE,
 	/**
 	 * Regional duty cycle started or stopped delaying uplinks. Active member
-	 * is regional_duty_cycle.
+	 * is regional_duty_cycle.limited.
 	 */
 	RZI_LORAWAN_EVENT_REGIONAL_DUTY_CYCLE,
 	/**
-	 * Uplinks went unanswered for too long. Active member is no_downlink.status,
+	 * Uplinks went unanswered for too long. Active member is no_downlink.reason_mask,
 	 * a bitwise OR of RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_* reasons.
 	 */
 	RZI_LORAWAN_EVENT_NO_DOWNLINK_THRESHOLD,
-	/** An asynchronous error. Active member is error. RZI only; LBM has no such event. */
-	RZI_LORAWAN_EVENT_ERROR,
 };
 
 /**
- * @brief One queued LoRaWAN event.
+ * @brief LoRaWAN event delivered to on_event().
  *
- * type selects the active union member. Downlink data is valid only for the
- * duration of on_event().
+ * Check type before reading the union. JOINED and JOINFAIL have no payload.
+ * See enum rzi_lorawan_event_type for the member used by each event.
  */
 struct rzi_lorawan_event {
 	/** Selects the active union member. */
 	enum rzi_lorawan_event_type type;
-	/**
-	 * Earlier notifications of this type folded into this result, saturated
-	 * at 255. Includes the modem count and pending Class B or duty-cycle
-	 * updates replaced by a newer state. Always zero for individual downlinks.
-	 */
-	uint8_t missed_events;
+
 	union {
-		/**
-		 * JOINFAIL carries a negative RZI_ERR_* if known, or zero
-		 * when the backend did not report a reason for the failed attempt.
-		 * ERROR carries a negative RZI_ERR_*.
-		 */
-		int error;
-		/** Reset information for RZI_LORAWAN_EVENT_RESET. */
-		struct {
-			/** Reset count reported by the USP modem. */
-			uint16_t count;
-		} reset;
-		/** Status for RZI_LORAWAN_EVENT_TEST_MODE. */
+		/** Radio test result for TEST_MODE. */
 		struct {
 			enum rzi_lorawan_event_test_mode_status status;
-		} test_mode_status;
-		/** Uplink result for RZI_LORAWAN_EVENT_TXDONE. */
+		} test_mode;
+
+		/* Uplink and downlink */
+		/** TXDONE result, including NOT_SENT. */
 		struct rzi_lorawan_tx_result txdone;
-		/** Downlink metadata for RZI_LORAWAN_EVENT_DOWNDATA. */
+		/** DOWNDATA payload bytes are valid only during on_event(). */
 		struct rzi_lorawan_downlink downlink;
-		/** Result for RZI_LORAWAN_EVENT_LINK_CHECK. */
+
+		/* MAC request results */
+		/** LinkCheck measurements are valid only when the network answered. */
 		struct rzi_lorawan_link_check_result link_check;
-		/** Result for RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO. */
+		/** PingSlotInfo answer status, independent of Class B readiness. */
 		struct rzi_lorawan_mac_request_result class_b_ping_slot_info;
-		/** Result for RZI_LORAWAN_EVENT_LORAWAN_MAC_TIME. */
+		/** DeviceTime answer status. See rzi_lorawan_get_network_time(). */
 		struct rzi_lorawan_mac_request_result lorawan_mac_time;
-		/** Class B state for RZI_LORAWAN_EVENT_CLASS_B_STATUS. */
+
+		/* Network status */
+		/** Class B readiness reported by CLASS_B_STATUS. */
 		struct {
-			enum rzi_lorawan_class_b_state status;
-		} class_b_status;
+			enum rzi_lorawan_class_b_state state;
+		} class_b;
+
 		/** True while the regional duty cycle delays uplinks. */
 		struct {
-			bool status;
+			bool limited;
 		} regional_duty_cycle;
-		/** RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_* reasons. */
+
+		/** Test each RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_* bit independently. */
 		struct {
-			enum rzi_lorawan_event_no_rx_threshold_status status;
+			uint8_t reason_mask;
 		} no_downlink;
 	};
 };
@@ -432,8 +419,8 @@ struct rzi_lorawan_event {
  * and regional duty-cycle updates of the same type collapse to the latest
  * value. Other repeated results share bounded storage.
  * Queued JOINED and JOINFAIL for an ended activation are discarded.
- * Startup failures are returned by rzi_init(). Other dropped events are reported through
- * ERROR with -RZI_ERR_OVERFLOW; see rzi_lorawan_get_dropped_event_mask().
+ * Startup failures are returned by rzi_init(). Internal errors and event loss
+ * are logged. Use a deadline when waiting for an asynchronous result.
  *
  * Return promptly. Waiting for a later event in this callback prevents the
  * dispatcher from delivering it. Copy any downlink data needed after return
@@ -547,40 +534,6 @@ __must_check int rzi_lorawan_set_join_backoff_bypass(bool enabled);
  * @note May be called from any context.
  */
 __must_check int rzi_lorawan_get_state(enum rzi_lorawan_state *state);
-
-/**
- * @brief Read and clear the public event types lost to callback queue overflow.
- *
- * Bit (1U << enum rzi_lorawan_event_type) is set for each dropped event type.
- * Call this after an ERROR event carrying -RZI_ERR_OVERFLOW. Dropped internal
- * events set no bit, so a zero mask is possible.
- *
- * @param[out] mask Destination for the accumulated mask.
- *
- * @retval 0 Mask stored and cleared.
- * @retval -RZI_ERR_INVALID mask is NULL.
- *
- * @note May be called from any context.
- */
-__must_check int rzi_lorawan_get_dropped_event_mask(uint32_t *mask);
-
-/** Cumulative event loss counters since boot, wrapping at 32 bits. */
-struct rzi_lorawan_event_stats {
-	/** Modem notifications missed, excluding DOWNDATA. */
-	uint32_t modem_missed_events;
-	/** Frames missing when draining the modem downlink FIFO. */
-	uint32_t modem_missing_frames;
-	/** Notifications dropped by the RZI dispatcher queue. */
-	uint32_t queue_drops;
-};
-
-/**
- * @brief Read event loss counters without clearing the dropped-event mask.
- * @param stats Destination for the counters.
- * @retval 0 Counters read.
- * @retval -RZI_ERR_INVALID Destination is NULL.
- */
-__must_check int rzi_lorawan_get_event_stats(struct rzi_lorawan_event_stats *stats);
 
 /** @} */
 
@@ -1094,8 +1047,8 @@ __must_check int rzi_lorawan_get_link_check_mode(enum rzi_lorawan_link_check_mod
  *
  * The result is reported as RZI_LORAWAN_EVENT_LINK_CHECK. Read
  * link_check.status to check whether the network answered. The other
- * link_check fields are valid for an answered result. A USP answer whose
- * data cannot be read is reported as RZI_LORAWAN_EVENT_ERROR.
+ * link_check fields are valid for an answered result. If the backend cannot
+ * read the answer data, it logs the failure and skips this result.
  * ONCE and EVERY_UPLINK trigger a request immediately. On successful
  * submission, ONCE returns to DISABLED. EVERY_UPLINK also schedules a
  * request for each subsequent uplink accepted by the backend.

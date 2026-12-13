@@ -86,7 +86,7 @@ USP / LoRa Basics Modem is the reference. The private contract in
 - owns the protocol state: joined state, current data rate, busy state
   (`is_busy` is mandatory) and the enabled uplink data rates for the region
   (`get_enabled_data_rates`). The service keeps no shadow copies;
-- reports stack-side event loss as `ERROR` with `-RZI_ERR_OVERFLOW`;
+- logs modem event losses and missing downlink frames internally;
 - sets `RZI_LORAWAN_CAP_CLASS_B`, `RZI_LORAWAN_CAP_MULTICAST`, and
   `RZI_LORAWAN_CAP_FUOTA` exactly when the matching ops table is non-NULL.
   `rzi_init()` asserts this. Class C has a capability bit and no ops

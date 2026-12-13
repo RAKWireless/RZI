@@ -151,8 +151,7 @@ rzi_lorawan_join();
 
 Call `rzi_init()` once at boot. It prepares all enabled radio services.
 Retry the same call on startup failure. Repeating a successful call preserves
-the current session, settings, subscriptions and pending results. The modem's
-startup RESET is consumed internally. Runtime RESET events report their count.
+the current session, settings, subscriptions and pending results.
 
 - Configure the region while idle. An accepted join request (including the
   first scheduling delay and retry intervals), an active session or an
@@ -273,9 +272,8 @@ independent ChirpStack GenAppKey before join.
 Credential setters copy their input before returning. A return of `0` from
 `rzi_lorawan_join()` only means the backend accepted the request.
 `RZI_LORAWAN_EVENT_JOINED` means network activation finished.
-`RZI_LORAWAN_EVENT_JOINFAIL` identifies a failed attempt. Its
-`error` is negative if the backend reported a specific error, or zero
-if the reason is unavailable. USP reports zero for LBM `JOINFAIL`.
+`RZI_LORAWAN_EVENT_JOINFAIL` reports one failed attempt without a payload.
+LBM controls subsequent retries.
 
 When `CONFIG_RZI_STORAGE=y`, the service persists credentials in the
 `lorawan` namespace. Without storage, the values stay in RAM.
@@ -331,12 +329,13 @@ reports: `window` (`RX1`, `RX2`, `RXC`, `RXB`, or `UNKNOWN`), `data_rate`,
 
 Two stack status events report conditions LoRa Basics Modem detects on its own:
 
-- `RZI_LORAWAN_EVENT_REGIONAL_DUTY_CYCLE`: `event->regional_duty_cycle.status` is true while regional
+- `RZI_LORAWAN_EVENT_REGIONAL_DUTY_CYCLE`: `event->regional_duty_cycle.limited` is true while regional
   duty-cycle limits block transmission, false when they lift;
-- `RZI_LORAWAN_EVENT_NO_DOWNLINK_THRESHOLD`: `event->no_downlink.status` holds
+- `RZI_LORAWAN_EVENT_NO_DOWNLINK_THRESHOLD`: `event->no_downlink.reason_mask` holds
   `RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_ADR_BACKOFF_END` and/or
   `RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_USER_THRESHOLD` after too many uplinks without a
-  downlink (see `rzi_lorawan_set_no_downlink_threshold()`).
+  downlink (see `rzi_lorawan_set_no_downlink_threshold()`). Both bits can be set.
+  Test each reason independently with `&`.
 
 ### MAC request results
 
@@ -346,8 +345,8 @@ result uses `RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED` or
 
 - `RZI_LORAWAN_EVENT_LINK_CHECK` uses `event->link_check.status`. The remaining
   `link_check` fields are valid when the network answered. If
-  USP/LBM reports an answer whose data cannot be read, RZI reports
-  `RZI_LORAWAN_EVENT_ERROR`.
+  the backend cannot read the answer data, RZI logs the failure and skips
+  the callback. A missing callback leaves the result unknown.
 - After joining, `rzi_lorawan_request_ping_slot_info()` submits a one-shot
   PingSlotInfo request on USP builds with Class B enabled. A zero return
   means the modem accepted the request. An active backend without this
@@ -363,7 +362,6 @@ result uses `RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED` or
   Use `rzi_lorawan_get_network_time()` to read the stored GPS time after an answer.
 
 All three results use the `on_event()` subscription and dispatcher.
-Backend or queue event loss continues to use the existing overflow event.
 
 ### LBM to RZI event mapping
 
@@ -371,19 +369,17 @@ The RZI names in the middle column omit the RZI_LORAWAN_EVENT_ prefix.
 
 | USP/LBM source | RZI LoRaWAN event | Delivery |
 | --- | --- | --- |
-| SMTC_MODEM_EVENT_RESET | RESET | For resets while LoRaWAN is active, `event->reset.count` carries the modem counter. |
-| SMTC_MODEM_EVENT_TEST_MODE | TEST_MODE | `event->test_mode_status.status` reports the USP radio test result. TX_DONE indicates a repetition remains, while TX_COMPLETED marks the final packet. |
+| SMTC_MODEM_EVENT_RESET | Internal | The platform consumes this event without notifying applications. |
+| SMTC_MODEM_EVENT_TEST_MODE | TEST_MODE | `event->test_mode.status` reports the USP radio test result. TX_DONE indicates a repetition remains, while TX_COMPLETED marks the final packet. |
 | SMTC_MODEM_EVENT_JOINED | JOINED | The modem reports successful activation. |
-| SMTC_MODEM_EVENT_JOINFAIL | JOINFAIL | USP reports each failed attempt with `error = 0` because LBM supplies no reason. LBM controls the retries. |
+| SMTC_MODEM_EVENT_JOINFAIL | JOINFAIL | Each failed attempt has no payload. LBM controls retries. |
 | SMTC_MODEM_EVENT_TXDONE | TXDONE | The USP result maps to SENT, CONFIRMED, or NOT_SENT. |
 | SMTC_MODEM_EVENT_DOWNDATA | DOWNDATA | The dispatcher reads each available frame through the USP backend. |
-| SMTC_MODEM_EVENT_LINK_CHECK | LINK_CHECK | `link_check` carries the answer data when available. Unreadable answer data is reported as ERROR. |
+| SMTC_MODEM_EVENT_LINK_CHECK | LINK_CHECK | `link_check` carries the answer data when available. RZI logs a read failure and skips the result. |
 | SMTC_MODEM_EVENT_LORAWAN_MAC_TIME | LORAWAN_MAC_TIME | The modem reports the DeviceTime answer status. |
 | SMTC_MODEM_EVENT_CLASS_B_PING_SLOT_INFO | CLASS_B_PING_SLOT_INFO | The modem reports the PingSlotInfo answer status. |
-| SMTC_MODEM_EVENT_CLASS_B_STATUS | CLASS_B_STATUS | `event->class_b_status.status` reports changes. USP maps LBM READY to ACTIVE and NOT_READY to IDLE. Selecting Class B does not emit a progress event; the queried state remains IDLE until ready. Switching from ready Class B to A or C, including via `stop_class_b()`, reports IDLE. The intermediate enum values are retained for compatibility but USP does not emit them. |
+| SMTC_MODEM_EVENT_CLASS_B_STATUS | CLASS_B_STATUS | `event->class_b.state` reports changes. USP maps LBM READY to ACTIVE and NOT_READY to IDLE. Selecting Class B does not emit a progress event; the queried state remains IDLE until ready. Switching from ready Class B to A or C, including via `stop_class_b()`, reports IDLE. The intermediate enum values are retained for compatibility but USP does not emit them. |
 | SMTC_MODEM_EVENT_REGIONAL_DUTY_CYCLE / SMTC_MODEM_EVENT_NO_DOWNLINK_THRESHOLD | REGIONAL_DUTY_CYCLE / NO_DOWNLINK_THRESHOLD | USP reports the modem status or threshold reasons. |
-| Event loss or backend failure | ERROR | RZI reports source or queue overflow and backend errors. Invalid modem status values produce `-RZI_ERR_BAD_MESSAGE`. |
-| RZI dispatcher queue overflow | ERROR (`-RZI_ERR_OVERFLOW`) | `rzi_lorawan_get_dropped_event_mask()` returns and clears the affected public event types as bits. The mask does not reconstruct dropped results. |
 | LBM FUOTA and multicast-session progress | Separate FUOTA callbacks | The FUOTA service consumes these events when configured. See [FUOTA](fuota.md). |
 
 ## 5a. Link control
@@ -469,27 +465,20 @@ in arrival order. A DOWNDATA notification can deliver several frames.
 
 Pending `CLASS_B_STATUS` and `REGIONAL_DUTY_CYCLE` updates of the
 same type merge. The latest value takes the latest position in the order.
-`event->missed_events` includes the modem count. Replacing a pending value
-adds its count plus one, saturating at 255. For example, a pending update
-with a count of two followed by one with a count of three yields six.
-Local merging leaves the overflow counters and mask unchanged. Each recovered
-downlink has its own metadata and bytes and a count of zero.
+Merging pending states is normal and does not trigger a warning. Each recovered
+downlink has its own metadata and payload.
 
-RZI reports events lost in its queue or inside LBM as
-`RZI_LORAWAN_EVENT_ERROR` carrying `-RZI_ERR_OVERFLOW`. For DOWNDATA, USP compares the
-number of indicated frames with the frame just read plus the remaining
-FIFO count. Only a shortfall signals overflow. A modem read failure
-produces its own error. Loss in the RZI queue also sets
-bits in the mask read by `rzi_lorawan_get_dropped_event_mask()`.
-`rzi_lorawan_get_event_stats()` reads cumulative counts since boot without
-clearing them. `modem_missed_events` excludes DOWNDATA, `modem_missing_frames`
-counts missing frames detected during FIFO reads and `queue_drops` counts
-events rejected by RZI. The counters wrap at 32 bits.
+With `CONFIG_LOG=y`, the `rzi_lorawan` module logs modem losses, invalid
+results and queue overflow. The `rzi_usp` module logs modem event read errors.
+For DOWNDATA, USP compares the indicated frame count with the frame just
+read plus the remaining FIFO count. Only a shortfall triggers a loss warning.
 
 `CONFIG_RZI_LORAWAN_EVENT_QUEUE_SIZE` limits additional results such as
-repeated JOINFAIL, MAC answers, errors and internal notifications. Additional
+repeated JOINFAIL, MAC answers and internal notifications. Additional
 TXDONE results from independent callers also consume this capacity. Once
-it is exhausted, further results needing it are dropped and reported.
+it is exhausted, RZI drops further results needing it and logs a warning.
+Set an application deadline for results you depend on. A missing TXDONE leaves
+the transmission outcome unknown. Retrying may send a duplicate.
 
 For DOWNDATA, read `event->downlink.rssi_dbm` and `event->downlink.snr_db`
 directly. The callback, `rzi_lorawan_get_last_snr()` and `AT+SNR` all report
@@ -504,7 +493,7 @@ before the callback. The next read reuses the same buffer after all subscribers
 return. This preserves frame order. Frames arriving during a drain can be
 delivered before another queued event such as TXDONE.
 
-A read error ends the current drain and produces ERROR. A subsequent modem
+RZI logs a read error and ends the current drain. A subsequent modem
 notification starts another drain. Keep callbacks short so the FIFO can be
 serviced promptly. Leaving the network does not explicitly flush unread frames.
 
@@ -537,13 +526,11 @@ uses this subset:
 - `-RZI_ERR_TOO_LARGE`: the payload exceeds the API maximum or the current
   data rate;
 - `-RZI_ERR_TIMEOUT`: the backend reported a timeout;
-- `-RZI_ERR_OVERFLOW`: the dispatcher event queue overflowed or the stack
-  dropped events;
 - `-RZI_ERR_IO`: a backend failure without a more precise error;
 - `-RZI_ERR_NOT_JOINED`: uplink requested without an active session.
 
-`RZI_LORAWAN_EVENT_ERROR` reports asynchronous backend errors and event-queue
-overflow. It does not replace synchronous API argument checks.
+Check synchronous return codes at the call site. For an accepted uplink,
+inspect `event->txdone.status` and `event->txdone.error` in the callback.
 
 ## 8. Backend contract
 

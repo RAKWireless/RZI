@@ -75,11 +75,7 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 		k_sem_give(&join_done);
 		break;
 	case RZI_LORAWAN_EVENT_JOINFAIL:
-		if (event->error == 0) {
-			LOG_WRN("Join attempt failed");
-		} else {
-			LOG_WRN("Join attempt failed: %s", rzi_err_str(event->error));
-		}
+		LOG_WRN("Join attempt failed");
 		break;
 	case RZI_LORAWAN_EVENT_TXDONE:
 		log_uplink_done(&event->txdone);
@@ -88,9 +84,6 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 		LOG_INF("Downlink: port %u, %u bytes, RSSI %d dBm, SNR %d dB", event->downlink.port,
 			(unsigned int)event->downlink.size, event->downlink.rssi_dbm,
 			event->downlink.snr_db);
-		break;
-	case RZI_LORAWAN_EVENT_ERROR:
-		LOG_ERR("Error: %s", rzi_err_str(event->error));
 		break;
 	default:
 		break;

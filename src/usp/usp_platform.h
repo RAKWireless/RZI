@@ -36,9 +36,6 @@ bool rzi_usp_is_ready(void);
 
 /** Built-in LoRaWAN consumer, called under the USP lock. */
 void rzi_lorawan_usp_on_event(const smtc_modem_event_t *event);
-/** Report a failed modem read or an invalid event to the active service. */
-void rzi_lorawan_usp_on_error(int error);
-
 /** Map an LBM return code to 0 or a negative RZI_ERR_* value. */
 int rzi_usp_result(smtc_modem_return_code_t rc);
 

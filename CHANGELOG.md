@@ -6,9 +6,8 @@
 
 ### Added
 
-- Read cumulative LoRaWAN modem and dispatcher losses with
-  `rzi_lorawan_get_event_stats()` and P2P receive drops with
-  `rzi_lora_get_rx_drops()`. Set `CONFIG_RZI_LORA_USP_RX_QUEUE_SIZE` to
+- Read P2P receive drops with `rzi_lora_get_rx_drops()`.
+  Set `CONFIG_RZI_LORA_USP_RX_QUEUE_SIZE` to
   tune P2P receive buffering.
 
 - USP accepts one-shot ADR, fixed uplink DR and supported Class
@@ -50,10 +49,8 @@
   One DOWNDATA notification can deliver several frames before the next event.
   Copy any payload you need after the callback returns.
 
-- Rebuild LoRaWAN applications and extensions for the new
-  `rzi_lorawan_event.missed_events` field. Pending Class B and regional
-  duty-cycle updates now deliver the latest value and a count of earlier
-  notifications. Each type has independent storage for its first result.
+- Pending Class B and regional duty-cycle updates now deliver only the latest
+  value. Each event type has independent storage for its first result.
   `CONFIG_RZI_LORAWAN_EVENT_QUEUE_SIZE` now sizes additional results.
 - `rzi_lorawan_is_busy()` can return false before TXDONE reaches subscribers.
   Wait for TXDONE or the corresponding AT `+EVT` before the next uplink.
@@ -89,6 +86,15 @@
   Applications that need to track a pending request can use the return from `join()` and
   the JOINED notification. JOINED retains its numeric value of 4.
 
+### Removed
+
+- Removed `RZI_LORAWAN_EVENT_RESET`, `RZI_LORAWAN_EVENT_ERROR`, `event->reset.count`
+  and `event->error`. Remaining event numbers are unchanged.
+- Removed `event->missed_events` from LoRaWAN callbacks. Enable `CONFIG_LOG`
+  to diagnose modem event loss and missing downlink frames.
+- Removed `rzi_lorawan_get_event_stats()`, `struct rzi_lorawan_event_stats` and
+  `rzi_lorawan_get_dropped_event_mask()`. RZI logs event loss internally.
+
 ### Fixed
 
 - Cancellation and leave discard stale queued JOINFAIL and JOINED results.
@@ -105,8 +111,7 @@
   readiness. The public Class B enum values are unchanged.
 - Only schedule automatic per-uplink MAC requests after the backend accepts
   the uplink.
-- Do not report overflow when USP reads every frame from coalesced downlink
-  notifications.
+- Log missing downlinks only when the modem FIFO has fewer frames than indicated.
 - Distinguish ALCSync and MAC DeviceTime in FUOTA logs.
 - Accept `AT+CLASS=B` or `AT+CLASS=C` on supported backends before joining
   and apply the selection after a successful join. A deferred class change
@@ -123,16 +128,22 @@
   outcomes are acceptable. An idle service returns success. An uninitialized
   service returns `-RZI_ERR_NOT_READY`.
 
-- Rebuild callback consumers. Read `event->test_mode_status.status`,
-  `event->regional_duty_cycle.status` and `event->no_downlink.status`
-  in place of `event->test_mode_status`, `event->duty_cycle_limited` and
-  `event->no_downlink`. Use `event->txdone.message_type` to distinguish
-  a confirmed uplink without an ACK from an unconfirmed uplink.
+- Remove reads of `event->missed_events`, update the callback fields below and
+  rebuild LoRaWAN applications and extensions. Status values are unchanged.
 
-- Update LoRaWAN callbacks to use `event->reset.count` in place of
-  `event->modem_reset_count`, `event->txdone` in place of `event->tx`
-  (including its `status` and `error` fields), and
-  `event->class_b_status.status` in place of `event->class_b`.
+  | Previous field | Current field |
+  | --- | --- |
+  | `class_b_status.status` or `class_b` | `class_b.state` |
+  | `test_mode_status.status` or `test_mode_status` | `test_mode.status` |
+  | `regional_duty_cycle.status` or `duty_cycle_limited` | `regional_duty_cycle.limited` |
+  | `no_downlink.status` or `no_downlink` | `no_downlink.reason_mask` |
+
+  The reason mask is a `uint8_t`. Test each `RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_*`
+  bit independently with `&` because both reasons can apply to one event.
+
+- Use `event->txdone` in place of `event->tx` (including its `status` and
+  `error` fields). Use `event->txdone.message_type` to distinguish a
+  confirmed uplink without an ACK from an unconfirmed uplink.
 
 - Remove `CONFIG_RZI_LORAWAN_INIT_TIMEOUT_MS` from application configurations.
   USP now reads the modem's startup RESET during shared initialization instead
@@ -140,10 +151,10 @@
   must now call `rzi_init()` successfully at boot, before starting LoRaWAN,
   raw LoRa, or their AT command worker. Service initialization no longer
   starts the shared engine implicitly.
-- LoRaWAN no longer replays modem resets that happened before the service
-  started. Use the return value of `rzi_init()` to confirm startup;
-  the `RESET` callback reports only the modem reset count. It no longer
-  reconfigures LoRaWAN or generates a failed TXDONE.
+- Delete RESET and ERROR cases and remove calls to the LoRaWAN event statistics
+  and dropped-event mask getters. Check `rzi_init()` for startup failures.
+  Handle JOINFAIL without reading a payload. Keep checking `event->txdone.error`
+  on TXDONE. Use a deadline when waiting for asynchronous results.
 
 - Product LoRaWAN and raw LoRa builds use USP. Applications that selected
   the Zephyr radio backends must remove those selections and use the board's
