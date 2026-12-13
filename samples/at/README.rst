@@ -71,6 +71,23 @@ select ABP with ``AT+NJM=0`` and provision DevAddr, NwkSKey and AppSKey.
 See ``doc/compatibility/at-commands.md`` for the complete command reference and
 the precise compatibility limits compared with RUI3.
 
+Application command example
+***************************
+
+The sample passes the static ``user_commands`` array in ``src/main.c`` to
+``rzi_at_uart_init()``. This adds ``AT+LED`` to the sample and to its ``AT?``
+listing. Other applications keep their own command sets.
+
+* ``AT+LED=1`` turns on the board's ``led0`` and returns ``OK``.
+* ``AT+LED=0`` turns it off and returns ``OK``.
+* ``AT+LED?`` shows the command help. The command has no read operation.
+* ``AT+LED=2`` returns ``AT_PARAM_ERROR`` and leaves the LED unchanged.
+
+The handler uses the GPIO polarity from devicetree and only configures the
+pin on a valid write. On boards without a ``led0`` GPIO, including the
+current RAK3362 target, LED writes return ``AT_ERROR``. Other commands remain
+available.
+
 Requirements
 ************
 
