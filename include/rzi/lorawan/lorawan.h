@@ -1059,6 +1059,10 @@ __must_check int rzi_lorawan_join(void);
 /**
  * @brief Stop a pending join and its retries or leave the active network.
  *
+ * Cancellation is allowed before the first OTAA attempt and between retries.
+ * An attempt in progress (TX through RX1/RX2) returns -RZI_ERR_BUSY. A busy
+ * request is not deferred. Retry during the next waiting interval.
+ *
  * If activation completes while its JOINED event is still queued, this call
  * ends that session too. Successful leave discards queued JOINED and JOINFAIL
  * results for that activation. A callback already in progress may finish.

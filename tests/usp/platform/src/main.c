@@ -14,6 +14,7 @@
 #include <lora_basics_modem_version.h>
 #include <smtc_rac_api.h>
 
+#include "backend/usp/lorawan_backend_usp_lbm.h"
 #include "backend/usp/lorawan_backend_usp_priv.h"
 #include "usp_platform.h"
 
@@ -341,6 +342,43 @@ ZTEST(rzi_usp_platform, test_backend_initialization_failures_can_be_retried)
 	zassert_equal(mac_events, 0);
 	zassert_ok(start_backend());
 	zassert_equal(mac_events, 0);
+	stop_backend();
+}
+
+static bool attempt_running;
+extern unsigned int leave_calls;
+
+bool rzi_usp_lbm_join_running(uint8_t stack_id)
+{
+	zassert_equal(stack_id, RZI_LORAWAN_USP_STACK_ID);
+	zassert_equal(rac_api_mutex.owner, k_current_get());
+	return attempt_running;
+}
+
+ZTEST(rzi_usp_platform, test_join_cancellation_windows)
+{
+	const struct rzi_lorawan_join_config config = {.activation = RZI_LORAWAN_ACTIVATION_OTAA};
+	unsigned int before = leave_calls;
+
+	zassert_ok(start_backend());
+	/* A scheduled first attempt has not entered the supervisor yet. */
+	zassert_ok(rzi_lorawan_backend.base.join(&config));
+	zassert_ok(rzi_lorawan_backend.base.leave());
+	zassert_equal(leave_calls, before + 1);
+
+	zassert_ok(rzi_lorawan_backend.base.join(&config));
+	modem_status = SMTC_MODEM_STATUS_JOINING;
+	attempt_running = true;
+	/* The same task owns TX, RX1 and RX2 until the supervisor updates it. */
+	for (int i = 0; i < 3; i++) {
+		zassert_equal(rzi_lorawan_backend.base.leave(), -RZI_ERR_BUSY);
+	}
+	zassert_equal(leave_calls, before + 1);
+	/* Still JOINING during backoff, but the task has completed. */
+	attempt_running = false;
+	zassert_ok(rzi_lorawan_backend.base.leave());
+	zassert_equal(leave_calls, before + 2);
+	modem_status = 0;
 	stop_backend();
 }
 

@@ -117,9 +117,12 @@ smtc_modem_return_code_t smtc_modem_join_network(uint8_t stack)
 	return SMTC_MODEM_RC_OK;
 }
 
+unsigned int leave_calls;
+
 smtc_modem_return_code_t smtc_modem_leave_network(uint8_t stack)
 {
 	ARG_UNUSED(stack);
+	leave_calls++;
 	return SMTC_MODEM_RC_OK;
 }
 

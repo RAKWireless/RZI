@@ -17,6 +17,7 @@
 
 /* These operations require the modem's private headers and the USP lock. */
 void rzi_usp_lbm_select_otaa(uint8_t stack_id);
+bool rzi_usp_lbm_join_running(uint8_t stack_id);
 bool rzi_usp_lbm_duty_cycle_enabled(void);
 uint16_t rzi_usp_region_rate_mask(uint8_t stack_id);
 

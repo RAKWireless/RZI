@@ -323,8 +323,8 @@ static int usp_leave(void)
 	if (rc != 0) {
 		return rc;
 	}
-	/* Preserve completion ownership: do not cancel an outstanding TX. */
-	if (rzi_lorawan_usp_tx_pending()) {
+	/* Keep the check and cancellation in the same engine critical section. */
+	if (rzi_lorawan_usp_tx_pending() || rzi_usp_lbm_join_running(STACK_ID)) {
 		return rzi_lorawan_usp_unlock(-RZI_ERR_BUSY);
 	}
 	rc = rzi_usp_result(smtc_modem_leave_network(STACK_ID));
