@@ -43,7 +43,7 @@ struct credential_store {
 
 static struct credential_store credentials;
 
-K_MUTEX_DEFINE(credential_lock);
+K_MUTEX_DEFINE(lorawan_credentials_lock);
 
 static int persist(const char *key, const void *value, size_t len)
 {
@@ -140,7 +140,7 @@ static int set_bytes(uint8_t *dst, bool *valid, const char *key, const uint8_t *
 		return -RZI_ERR_INVALID;
 	}
 
-	k_mutex_lock(&credential_lock, K_FOREVER);
+	k_mutex_lock(&lorawan_credentials_lock, K_FOREVER);
 	rc = ensure_loaded_locked();
 	if (rc == 0 && credentials.join_active) {
 		rc = -RZI_ERR_BUSY;
@@ -152,7 +152,7 @@ static int set_bytes(uint8_t *dst, bool *valid, const char *key, const uint8_t *
 			*valid = true;
 		}
 	}
-	k_mutex_unlock(&credential_lock);
+	k_mutex_unlock(&lorawan_credentials_lock);
 	return rc;
 }
 
@@ -220,7 +220,7 @@ static int get_bytes(const uint8_t *src, const bool *valid, uint8_t *dst, size_t
 		return -RZI_ERR_INVALID;
 	}
 
-	k_mutex_lock(&credential_lock, K_FOREVER);
+	k_mutex_lock(&lorawan_credentials_lock, K_FOREVER);
 	rc = ensure_loaded_locked();
 	if (rc == 0 && !*valid) {
 		rc = -RZI_ERR_NO_DATA;
@@ -228,7 +228,7 @@ static int get_bytes(const uint8_t *src, const bool *valid, uint8_t *dst, size_t
 	if (rc == 0) {
 		memcpy(dst, src, expected);
 	}
-	k_mutex_unlock(&credential_lock);
+	k_mutex_unlock(&lorawan_credentials_lock);
 	return rc;
 }
 
@@ -312,7 +312,7 @@ int rzi_lorawan_get_dev_addr(uint32_t *dev_addr)
 		return -RZI_ERR_INVALID;
 	}
 
-	k_mutex_lock(&credential_lock, K_FOREVER);
+	k_mutex_lock(&lorawan_credentials_lock, K_FOREVER);
 	rc = ensure_loaded_locked();
 	mode = credentials.njm;
 	if (rc == 0 && mode == RZI_LORAWAN_ACTIVATION_ABP) {
@@ -322,7 +322,7 @@ int rzi_lorawan_get_dev_addr(uint32_t *dev_addr)
 			*dev_addr = credentials.dev_addr;
 		}
 	}
-	k_mutex_unlock(&credential_lock);
+	k_mutex_unlock(&lorawan_credentials_lock);
 	if (rc != 0 || mode == RZI_LORAWAN_ACTIVATION_ABP) {
 		return rc;
 	}
@@ -337,7 +337,7 @@ int rzi_lorawan_set_dev_addr(uint32_t dev_addr)
 		return rc;
 	}
 
-	k_mutex_lock(&credential_lock, K_FOREVER);
+	k_mutex_lock(&lorawan_credentials_lock, K_FOREVER);
 	rc = ensure_loaded_locked();
 	if (rc == 0 && credentials.join_active) {
 		rc = -RZI_ERR_BUSY;
@@ -349,7 +349,7 @@ int rzi_lorawan_set_dev_addr(uint32_t dev_addr)
 			credentials.dev_addr_set = true;
 		}
 	}
-	k_mutex_unlock(&credential_lock);
+	k_mutex_unlock(&lorawan_credentials_lock);
 	return rc;
 }
 
@@ -366,7 +366,7 @@ int rzi_lorawan_get_nwk_skey(uint8_t *key, size_t len)
 		return -RZI_ERR_INVALID;
 	}
 
-	k_mutex_lock(&credential_lock, K_FOREVER);
+	k_mutex_lock(&lorawan_credentials_lock, K_FOREVER);
 	rc = ensure_loaded_locked();
 	mode = credentials.njm;
 	if (rc == 0 && mode == RZI_LORAWAN_ACTIVATION_ABP) {
@@ -376,7 +376,7 @@ int rzi_lorawan_get_nwk_skey(uint8_t *key, size_t len)
 			memcpy(key, credentials.nwk_skey, sizeof(credentials.nwk_skey));
 		}
 	}
-	k_mutex_unlock(&credential_lock);
+	k_mutex_unlock(&lorawan_credentials_lock);
 	if (rc != 0 || mode == RZI_LORAWAN_ACTIVATION_ABP) {
 		return rc;
 	}
@@ -403,7 +403,7 @@ int rzi_lorawan_get_app_skey(uint8_t *key, size_t len)
 		return -RZI_ERR_INVALID;
 	}
 
-	k_mutex_lock(&credential_lock, K_FOREVER);
+	k_mutex_lock(&lorawan_credentials_lock, K_FOREVER);
 	rc = ensure_loaded_locked();
 	mode = credentials.njm;
 	if (rc == 0 && mode == RZI_LORAWAN_ACTIVATION_ABP) {
@@ -413,7 +413,7 @@ int rzi_lorawan_get_app_skey(uint8_t *key, size_t len)
 			memcpy(key, credentials.app_skey, sizeof(credentials.app_skey));
 		}
 	}
-	k_mutex_unlock(&credential_lock);
+	k_mutex_unlock(&lorawan_credentials_lock);
 	if (rc != 0 || mode == RZI_LORAWAN_ACTIVATION_ABP) {
 		return rc;
 	}
@@ -438,12 +438,12 @@ int rzi_lorawan_get_activation(enum rzi_lorawan_activation *mode)
 		return -RZI_ERR_INVALID;
 	}
 
-	k_mutex_lock(&credential_lock, K_FOREVER);
+	k_mutex_lock(&lorawan_credentials_lock, K_FOREVER);
 	rc = ensure_loaded_locked();
 	if (rc == 0) {
 		*mode = credentials.njm;
 	}
-	k_mutex_unlock(&credential_lock);
+	k_mutex_unlock(&lorawan_credentials_lock);
 	return rc;
 }
 
@@ -459,7 +459,7 @@ int rzi_lorawan_set_activation(enum rzi_lorawan_activation mode)
 		return -RZI_ERR_INVALID;
 	}
 
-	k_mutex_lock(&credential_lock, K_FOREVER);
+	k_mutex_lock(&lorawan_credentials_lock, K_FOREVER);
 	rc = ensure_loaded_locked();
 	if (rc == 0 && credentials.join_active) {
 		rc = -RZI_ERR_BUSY;
@@ -471,7 +471,7 @@ int rzi_lorawan_set_activation(enum rzi_lorawan_activation mode)
 			credentials.njm = mode;
 		}
 	}
-	k_mutex_unlock(&credential_lock);
+	k_mutex_unlock(&lorawan_credentials_lock);
 	return rc;
 }
 
@@ -479,13 +479,13 @@ int rzi_lorawan_credentials_get_channel_mask(uint16_t *mask, bool *set)
 {
 	int rc;
 
-	k_mutex_lock(&credential_lock, K_FOREVER);
+	k_mutex_lock(&lorawan_credentials_lock, K_FOREVER);
 	rc = ensure_loaded_locked();
 	if (rc == 0) {
 		*set = credentials.channel_mask_set;
 		memcpy(mask, credentials.channel_mask, sizeof(credentials.channel_mask));
 	}
-	k_mutex_unlock(&credential_lock);
+	k_mutex_unlock(&lorawan_credentials_lock);
 	return rc;
 }
 
@@ -497,7 +497,7 @@ int rzi_lorawan_credentials_set_channel_mask(const uint16_t *mask)
 		return -RZI_ERR_INVALID;
 	}
 
-	k_mutex_lock(&credential_lock, K_FOREVER);
+	k_mutex_lock(&lorawan_credentials_lock, K_FOREVER);
 	rc = ensure_loaded_locked();
 	if (rc == 0 && credentials.join_active) {
 		rc = -RZI_ERR_BUSY;
@@ -515,7 +515,7 @@ int rzi_lorawan_credentials_set_channel_mask(const uint16_t *mask)
 			credentials.channel_mask_set = mask != NULL;
 		}
 	}
-	k_mutex_unlock(&credential_lock);
+	k_mutex_unlock(&lorawan_credentials_lock);
 	return rc;
 }
 
@@ -531,7 +531,7 @@ int rzi_lorawan_credentials_build_config(enum rzi_lorawan_region region,
 		return -RZI_ERR_INVALID;
 	}
 
-	k_mutex_lock(&credential_lock, K_FOREVER);
+	k_mutex_lock(&lorawan_credentials_lock, K_FOREVER);
 	rc = ensure_loaded_locked();
 	if (rc == 0) {
 		memset(config, 0, sizeof(*config));
@@ -560,22 +560,22 @@ int rzi_lorawan_credentials_build_config(enum rzi_lorawan_region region,
 			       sizeof(config->otaa.application_key));
 		}
 	}
-	k_mutex_unlock(&credential_lock);
+	k_mutex_unlock(&lorawan_credentials_lock);
 	return rc;
 }
 
 void rzi_lorawan_credentials_set_join_active(bool active)
 {
-	k_mutex_lock(&credential_lock, K_FOREVER);
+	k_mutex_lock(&lorawan_credentials_lock, K_FOREVER);
 	credentials.join_active = active;
-	k_mutex_unlock(&credential_lock);
+	k_mutex_unlock(&lorawan_credentials_lock);
 }
 
 int rzi_lorawan_credentials_clear_settings(void)
 {
 	int rc;
 
-	k_mutex_lock(&credential_lock, K_FOREVER);
+	k_mutex_lock(&lorawan_credentials_lock, K_FOREVER);
 	if (credentials.join_active) {
 		rc = -RZI_ERR_BUSY;
 	} else {
@@ -584,6 +584,6 @@ int rzi_lorawan_credentials_clear_settings(void)
 			memset(&credentials, 0, sizeof(credentials));
 		}
 	}
-	k_mutex_unlock(&credential_lock);
+	k_mutex_unlock(&lorawan_credentials_lock);
 	return rc;
 }

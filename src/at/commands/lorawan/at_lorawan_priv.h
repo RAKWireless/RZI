@@ -32,9 +32,9 @@ struct rzi_at_lorawan_last_downlink {
 /** Process-wide state owned by the LoRaWAN AT command package. */
 struct rzi_at_lorawan_context {
 	/** Last confirmed-uplink result exposed by AT+CFS. */
-	atomic_t confirmation_status;
-	/** Protects retained downlink state. */
-	struct k_mutex state_lock;
+	atomic_t last_confirmed_uplink_acked;
+	/** Serialize DOWNDATA updates with AT+RECV reads. */
+	struct k_mutex last_downlink_lock;
 	/** Most recent unread application downlink. */
 	struct rzi_at_lorawan_last_downlink last_downlink;
 };

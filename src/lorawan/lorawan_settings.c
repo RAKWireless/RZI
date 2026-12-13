@@ -57,7 +57,7 @@ static struct setting settings[] = {
 };
 #undef ENTRY
 
-K_MUTEX_DEFINE(schema_lock);
+K_MUTEX_DEFINE(lorawan_settings_lock);
 
 static struct setting *find_setting(const char *key)
 {
@@ -148,7 +148,7 @@ int rzi_lorawan_setting_read(const char *key, void *value, size_t size, bool *fo
 	if (setting == NULL || size != setting->size) {
 		return -RZI_ERR_INVALID;
 	}
-	k_mutex_lock(&schema_lock, K_FOREVER);
+	k_mutex_lock(&lorawan_settings_lock, K_FOREVER);
 	if (!setting->loaded) {
 #if defined(CONFIG_RZI_STORAGE)
 		rc = load_value(setting, candidate, &present);
@@ -165,7 +165,7 @@ int rzi_lorawan_setting_read(const char *key, void *value, size_t size, bool *fo
 		memcpy(value, setting->value, size);
 		*found = setting->present;
 	}
-	k_mutex_unlock(&schema_lock);
+	k_mutex_unlock(&lorawan_settings_lock);
 	return rc;
 }
 
@@ -177,7 +177,7 @@ int rzi_lorawan_setting_write(const char *key, const void *value, size_t size)
 	if (setting == NULL || size != setting->size || !valid_value(setting, value)) {
 		return -RZI_ERR_INVALID;
 	}
-	k_mutex_lock(&schema_lock, K_FOREVER);
+	k_mutex_lock(&lorawan_settings_lock, K_FOREVER);
 	if (!setting->loaded || !setting->present || memcmp(setting->value, value, size) != 0) {
 		rc = save_value(setting, value);
 	}
@@ -186,7 +186,7 @@ int rzi_lorawan_setting_write(const char *key, const void *value, size_t size)
 		setting->present = true;
 		setting->loaded = true;
 	}
-	k_mutex_unlock(&schema_lock);
+	k_mutex_unlock(&lorawan_settings_lock);
 	return rc;
 }
 
@@ -194,7 +194,7 @@ int rzi_lorawan_settings_clear(void)
 {
 	int rc = 0;
 
-	k_mutex_lock(&schema_lock, K_FOREVER);
+	k_mutex_lock(&lorawan_settings_lock, K_FOREVER);
 #if defined(CONFIG_RZI_STORAGE)
 	for (size_t i = 0; i < ARRAY_SIZE(settings); ++i) {
 		int one = rzi_storage_delete("lorawan", settings[i].key);
@@ -211,6 +211,6 @@ int rzi_lorawan_settings_clear(void)
 			settings[i].present = false;
 		}
 	}
-	k_mutex_unlock(&schema_lock);
+	k_mutex_unlock(&lorawan_settings_lock);
 	return rc;
 }

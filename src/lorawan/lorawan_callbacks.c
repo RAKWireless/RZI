@@ -11,7 +11,7 @@
 #include "lorawan_callbacks.h"
 
 /* Only scan or copy the bounded slot array here. Invoke subscribers after unlock. */
-static struct k_spinlock callbacks_lock;
+static struct k_spinlock lorawan_subscribers_lock;
 /* A NULL on_event marks an unused slot. */
 static struct rzi_lorawan_callbacks callback_slots[CONFIG_RZI_LORAWAN_MAX_CALLBACKS];
 
@@ -33,7 +33,7 @@ int rzi_lorawan_register_callbacks(const struct rzi_lorawan_callbacks *callbacks
 		return -RZI_ERR_INVALID;
 	}
 
-	k_spinlock_key_t key = k_spin_lock(&callbacks_lock);
+	k_spinlock_key_t key = k_spin_lock(&lorawan_subscribers_lock);
 
 	for (size_t i = 0; i < ARRAY_SIZE(callback_slots); ++i) {
 		if (callback_slots[i].on_event == NULL) {
@@ -43,17 +43,17 @@ int rzi_lorawan_register_callbacks(const struct rzi_lorawan_callbacks *callbacks
 			continue;
 		}
 		if (same_subscriber(&callback_slots[i], callbacks)) {
-			k_spin_unlock(&callbacks_lock, key);
+			k_spin_unlock(&lorawan_subscribers_lock, key);
 			return -RZI_ERR_ALREADY;
 		}
 	}
 	if (available == NULL) {
-		k_spin_unlock(&callbacks_lock, key);
+		k_spin_unlock(&lorawan_subscribers_lock, key);
 		return -RZI_ERR_NO_RESOURCE;
 	}
 
 	*available = *callbacks;
-	k_spin_unlock(&callbacks_lock, key);
+	k_spin_unlock(&lorawan_subscribers_lock, key);
 	return 0;
 }
 
@@ -68,7 +68,7 @@ int rzi_lorawan_unregister_callbacks(const struct rzi_lorawan_callbacks *callbac
 		return -RZI_ERR_INVALID;
 	}
 
-	k_spinlock_key_t key = k_spin_lock(&callbacks_lock);
+	k_spinlock_key_t key = k_spin_lock(&lorawan_subscribers_lock);
 
 	for (size_t i = 0; i < ARRAY_SIZE(callback_slots); ++i) {
 		if (same_subscriber(&callback_slots[i], callbacks)) {
@@ -77,27 +77,27 @@ int rzi_lorawan_unregister_callbacks(const struct rzi_lorawan_callbacks *callbac
 			break;
 		}
 	}
-	k_spin_unlock(&callbacks_lock, key);
+	k_spin_unlock(&lorawan_subscribers_lock, key);
 	return rc;
 }
 
 void rzi_lorawan_callbacks_clear(void)
 {
-	k_spinlock_key_t key = k_spin_lock(&callbacks_lock);
+	k_spinlock_key_t key = k_spin_lock(&lorawan_subscribers_lock);
 
 	memset(callback_slots, 0, sizeof(callback_slots));
-	k_spin_unlock(&callbacks_lock, key);
+	k_spin_unlock(&lorawan_subscribers_lock, key);
 }
 
 void rzi_lorawan_callbacks_snapshot(struct rzi_lorawan_subscribers *snapshot)
 {
 	snapshot->count = 0;
-	k_spinlock_key_t key = k_spin_lock(&callbacks_lock);
+	k_spinlock_key_t key = k_spin_lock(&lorawan_subscribers_lock);
 
 	for (size_t i = 0; i < ARRAY_SIZE(callback_slots); ++i) {
 		if (callback_slots[i].on_event != NULL) {
 			snapshot->entries[snapshot->count++] = callback_slots[i];
 		}
 	}
-	k_spin_unlock(&callbacks_lock, key);
+	k_spin_unlock(&lorawan_subscribers_lock, key);
 }

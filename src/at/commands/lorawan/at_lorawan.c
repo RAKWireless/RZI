@@ -185,9 +185,9 @@ int rzi_at_lorawan_region_to_band(enum rzi_lorawan_region region)
 }
 
 /* Serializes join requests and the AT class selection. */
-static K_MUTEX_DEFINE(join_request_lock);
-static atomic_t join_completion_pending;
-static bool class_selected;
+static K_MUTEX_DEFINE(at_join_lock);
+static atomic_t at_join_completion_pending;
+static bool has_class_selection;
 static enum rzi_lorawan_class selected_class = RZI_LORAWAN_CLASS_A;
 
 static enum rzi_lorawan_state get_service_state(void)
@@ -204,17 +204,17 @@ bool rzi_at_lorawan_is_joined(void)
 
 	return get_service_state() == RZI_LORAWAN_STATE_JOINED &&
 	       rzi_lorawan_is_joined(&joined) == 0 && joined &&
-	       !atomic_get(&join_completion_pending);
+	       !atomic_get(&at_join_completion_pending);
 }
 
 /* The AT JOINED callback completes the request after applying the selected class. */
 static int submit_join(void)
 {
-	atomic_val_t pending = atomic_set(&join_completion_pending, 1);
+	atomic_val_t pending = atomic_set(&at_join_completion_pending, 1);
 	int rc = rzi_lorawan_join();
 
 	if (rc != 0) {
-		atomic_set(&join_completion_pending, pending);
+		atomic_set(&at_join_completion_pending, pending);
 	}
 	return rc;
 }
@@ -223,13 +223,13 @@ int rzi_at_lorawan_get_class(enum rzi_lorawan_class *device_class)
 {
 	int rc = 0;
 
-	k_mutex_lock(&join_request_lock, K_FOREVER);
+	k_mutex_lock(&at_join_lock, K_FOREVER);
 	if (get_service_state() == RZI_LORAWAN_STATE_JOINED) {
 		rc = rzi_lorawan_get_class(device_class);
 	} else {
 		*device_class = selected_class;
 	}
-	k_mutex_unlock(&join_request_lock);
+	k_mutex_unlock(&at_join_lock);
 	return rc;
 }
 
@@ -237,15 +237,15 @@ int rzi_at_lorawan_set_class(enum rzi_lorawan_class device_class)
 {
 	int rc = 0;
 
-	k_mutex_lock(&join_request_lock, K_FOREVER);
+	k_mutex_lock(&at_join_lock, K_FOREVER);
 	if (get_service_state() == RZI_LORAWAN_STATE_JOINED) {
 		rc = rzi_lorawan_set_class(device_class);
 	}
 	if (rc == 0) {
 		selected_class = device_class;
-		class_selected = true;
+		has_class_selection = true;
 	}
-	k_mutex_unlock(&join_request_lock);
+	k_mutex_unlock(&at_join_lock);
 	return rc;
 }
 
@@ -261,12 +261,12 @@ int rzi_at_lorawan_join_start(void)
 	bool joined;
 	int rc = 0;
 
-	k_mutex_lock(&join_request_lock, K_FOREVER);
+	k_mutex_lock(&at_join_lock, K_FOREVER);
 	joined = rzi_at_lorawan_is_joined();
 	if (!joined) {
 		rc = submit_join();
 	}
-	k_mutex_unlock(&join_request_lock);
+	k_mutex_unlock(&at_join_lock);
 
 	if (joined) {
 		at_event("JOINED");
@@ -278,15 +278,15 @@ int rzi_at_lorawan_join_stop(void)
 {
 	int rc;
 
-	k_mutex_lock(&join_request_lock, K_FOREVER);
+	k_mutex_lock(&at_join_lock, K_FOREVER);
 	rc = rzi_lorawan_leave();
 	if (rc == -RZI_ERR_NOT_READY) {
 		rc = 0;
 	}
 	if (rc == 0) {
-		atomic_clear(&join_completion_pending);
+		atomic_clear(&at_join_completion_pending);
 	}
-	k_mutex_unlock(&join_request_lock);
+	k_mutex_unlock(&at_join_lock);
 	return rc;
 }
 
@@ -300,16 +300,16 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 		int rc = 0;
 
 		/* The modem must be joined before it accepts a class change. */
-		k_mutex_lock(&join_request_lock, K_FOREVER);
+		k_mutex_lock(&at_join_lock, K_FOREVER);
 		if (get_service_state() != RZI_LORAWAN_STATE_JOINED) {
-			k_mutex_unlock(&join_request_lock);
+			k_mutex_unlock(&at_join_lock);
 			break;
 		}
-		if (class_selected) {
+		if (has_class_selection) {
 			rc = rzi_lorawan_set_class(selected_class);
 		}
-		atomic_clear(&join_completion_pending);
-		k_mutex_unlock(&join_request_lock);
+		atomic_clear(&at_join_completion_pending);
+		k_mutex_unlock(&at_join_lock);
 		at_event("JOINED");
 		if (rc != 0) {
 			at_event("CLASS_SET_FAILED");
@@ -324,7 +324,7 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 			bool acknowledged =
 				event->txdone.status == RZI_LORAWAN_EVENT_TXDONE_CONFIRMED;
 
-			atomic_set(&context->confirmation_status, acknowledged);
+			atomic_set(&context->last_confirmed_uplink_acked, acknowledged);
 			at_event(acknowledged ? "SEND_CONFIRMED_OK" : "SEND_CONFIRMED_FAILED");
 		} else {
 			at_event("TX_DONE");
@@ -333,12 +333,12 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 	case RZI_LORAWAN_EVENT_DOWNDATA: {
 		char hex[RZI_LORAWAN_MAX_PAYLOAD * 2U + 1U];
 
-		k_mutex_lock(&context->state_lock, K_FOREVER);
+		k_mutex_lock(&context->last_downlink_lock, K_FOREVER);
 		context->last_downlink.valid = true;
 		context->last_downlink.port = event->downlink.port;
 		context->last_downlink.size = event->downlink.size;
 		memcpy(context->last_downlink.data, event->downlink.data, event->downlink.size);
-		k_mutex_unlock(&context->state_lock);
+		k_mutex_unlock(&context->last_downlink_lock);
 		rzi_at_lorawan_bin_to_hex(event->downlink.data, event->downlink.size, hex);
 		at_event("RX_1:%d:%d:UNICAST:%u:%s", event->downlink.rssi_dbm,
 			 event->downlink.snr_db, event->downlink.port, hex);
@@ -357,7 +357,7 @@ static int extension_init(void)
 {
 	struct rzi_at_lorawan_context *context = &rzi_at_lorawan_context;
 
-	k_mutex_init(&context->state_lock);
+	k_mutex_init(&context->last_downlink_lock);
 #if defined(AT_HAS_DT_DEFAULTS)
 	{
 		static const uint8_t dev_eui[] = DT_PROP(USER_NODE, user_lorawan_device_eui);

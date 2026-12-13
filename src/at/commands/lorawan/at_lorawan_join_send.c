@@ -79,9 +79,9 @@ static int handle_cfs(const struct rzi_at_request *request, void *user_data)
 {
 	ARG_UNUSED(request);
 	ARG_UNUSED(user_data);
-	return rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_CFS, "%d"),
-				    atomic_get(&rzi_at_lorawan_context.confirmation_status) ? 1
-											    : 0);
+	return rzi_at_respond_value(
+		RZI_AT_VALUE(RZI_ATCMD_CFS, "%d"),
+		atomic_get(&rzi_at_lorawan_context.last_confirmed_uplink_acked) ? 1 : 0);
 }
 
 static int parse_join_parameters(const char *argument, bool *start)
@@ -196,7 +196,7 @@ static int handle_recv(const struct rzi_at_request *request, void *user_data)
 
 	ARG_UNUSED(request);
 	ARG_UNUSED(user_data);
-	k_mutex_lock(&context->state_lock, K_FOREVER);
+	k_mutex_lock(&context->last_downlink_lock, K_FOREVER);
 	valid = context->last_downlink.valid;
 	if (valid) {
 		context->last_downlink.valid = false;
@@ -204,7 +204,7 @@ static int handle_recv(const struct rzi_at_request *request, void *user_data)
 		size = context->last_downlink.size;
 		memcpy(data, context->last_downlink.data, size);
 	}
-	k_mutex_unlock(&context->state_lock);
+	k_mutex_unlock(&context->last_downlink_lock);
 
 	if (!valid) {
 		return rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_RECV, ""));

@@ -285,7 +285,7 @@ include/rzi/power/power.h      -> RZI_POWER_POWER_H
 - Backend operation implementations should use `<backend>_<operation>()`,
   for example `usp_init()` and `usp_send()`.
 - Booleans use predicates: `is_initialized`, `has_event`, `enabled`.
-- Name collections and bit masks explicitly: `lock_counts` for an array
+- Name collections and bit masks explicitly: `power_lock_refs` for an array
   of counts and `lock_mask` for a set of PM lock identities.
 - Include units in time values: `_ms`, `_us`, or `_ticks`. Distinguish an
   absolute deadline (`deadline_ticks`) from a relative duration
@@ -319,7 +319,7 @@ comment or the function contract. Do not add `_locked` merely because a
 function acquires a lock internally. For example:
 
 ```c
-/* Helpers ending in _locked require the caller to hold power_lock. */
+/* Helpers ending in _locked require the caller to hold power_policy_lock. */
 static uint32_t get_lock_mask_locked(void);
 ```
 

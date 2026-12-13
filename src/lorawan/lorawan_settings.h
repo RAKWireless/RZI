@@ -17,7 +17,7 @@ int rzi_lorawan_setting_read(const char *key, void *value, size_t size, bool *fo
 int rzi_lorawan_setting_write(const char *key, const void *value, size_t size);
 /* Delete all registered LoRaWAN settings. Only invalidates cache on success. */
 int rzi_lorawan_settings_clear(void);
-/* Clear persisted settings and the credential cache under credential_lock. */
+/* Clear persisted settings and the credential cache under lorawan_credentials_lock. */
 int rzi_lorawan_credentials_clear_settings(void);
 
 #endif /* RZI_LORAWAN_SETTINGS_H */

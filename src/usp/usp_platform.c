@@ -29,8 +29,8 @@ BUILD_ASSERT(CONFIG_USP_THREADS_MUTEXES, "RZI needs USP serialization");
 /* --- Startup state and radio readiness ------------------------------------ */
 
 /* Readiness is atomic. The current attempt's error is protected by rac_api_mutex. */
-static atomic_t initialized;
-static int startup_read_error;
+static atomic_t usp_platform_ready;
+static int startup_event_error;
 
 /* Tests override this check to exercise initialization with an unavailable radio. */
 __weak bool rzi_usp_radio_is_ready(const struct device *radio)
@@ -75,7 +75,7 @@ void rzi_usp_unlock(void)
 
 bool rzi_usp_is_ready(void)
 {
-	return atomic_get(&initialized) != 0;
+	return atomic_get(&usp_platform_ready) != 0;
 }
 
 /* --- Modem event delivery ------------------------------------------------- */
@@ -100,7 +100,7 @@ static void modem_event_callback(void)
 
 			/* Save errors from synchronous callbacks for start_modem(). */
 			if (!rzi_usp_is_ready()) {
-				startup_read_error = error;
+				startup_event_error = error;
 			}
 #ifdef CONFIG_RZI_LORAWAN_BACKEND_USP
 			rzi_lorawan_usp_on_error(error);
@@ -122,7 +122,7 @@ static int start_modem(void)
 	smtc_modem_status_mask_t status;
 	smtc_modem_return_code_t result;
 
-	startup_read_error = 0;
+	startup_event_error = 0;
 	smtc_rac_init();
 	smtc_modem_init(modem_event_callback);
 	if (!smtc_is_modem_initialized()) {
@@ -134,7 +134,7 @@ static int start_modem(void)
 	if (result != SMTC_MODEM_RC_OK) {
 		return rzi_usp_result(result);
 	}
-	return startup_read_error;
+	return startup_event_error;
 }
 
 int rzi_usp_init(void)
@@ -161,7 +161,7 @@ int rzi_usp_init(void)
 	if (!rzi_usp_is_ready()) {
 		rc = start_modem();
 		if (rc == 0) {
-			atomic_set(&initialized, 1);
+			atomic_set(&usp_platform_ready, 1);
 		}
 	}
 	rzi_usp_unlock();

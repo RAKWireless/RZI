@@ -15,11 +15,11 @@
 #define STACK_ID RZI_LORAWAN_USP_STACK_ID
 
 #define FMP_IMAGE_VALID 3U
-static bool fuota_image_ready;
+static bool modem_fuota_image_ready;
 
 void rzi_lorawan_usp_fuota_reset_image(void)
 {
-	fuota_image_ready = false;
+	modem_fuota_image_ready = false;
 }
 
 /* --- Modem events for the FUOTA service ----------------------------------- */
@@ -61,13 +61,14 @@ void rzi_lorawan_usp_handle_fuota_event(const smtc_modem_event_t *source)
 	case SMTC_MODEM_EVENT_LORAWAN_FUOTA_DONE: {
 		uint32_t size = 0;
 
-		fuota_image_ready = source->event_data.fuota_status.successful;
+		modem_fuota_image_ready = source->event_data.fuota_status.successful;
 #ifdef CONFIG_LORA_BASICS_MODEM_FUOTA_V2
-		if (fuota_image_ready) {
+		if (modem_fuota_image_ready) {
 			lorawan_fragmentation_package_get_file_size(STACK_ID, &size);
 		}
 #endif
-		publish_fuota(RZI_LORAWAN_BACKEND_FUOTA_TRANSFER_DONE, fuota_image_ready, size);
+		publish_fuota(RZI_LORAWAN_BACKEND_FUOTA_TRANSFER_DONE, modem_fuota_image_ready,
+			      size);
 		break;
 	}
 	case SMTC_MODEM_EVENT_FIRMWARE_MANAGEMENT:
@@ -98,7 +99,7 @@ static uint32_t usp_fuota_fw_version(void)
 
 static uint8_t usp_fuota_fw_status(void)
 {
-	return fuota_image_ready ? FMP_IMAGE_VALID : 0U;
+	return modem_fuota_image_ready ? FMP_IMAGE_VALID : 0U;
 }
 
 static uint32_t usp_fuota_next_fw_version(void)

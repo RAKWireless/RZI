@@ -19,16 +19,16 @@ BUILD_ASSERT(RZI_LORAWAN_MAX_PAYLOAD == SMTC_MODEM_MAX_LORAWAN_PAYLOAD_LENGTH);
 static rzi_lorawan_event_sink_t event_sink;
 
 /* A pending uplink retains its message type until TXDONE. */
-static bool tx_pending;
-static enum rzi_lorawan_message_type pending_message_type;
+static bool uplink_pending;
+static enum rzi_lorawan_message_type pending_uplink_type;
 
 /* DOWNDATA counts expected frames until the dispatcher reads the FIFO. */
-static unsigned int pending_downlinks;
+static unsigned int pending_downlink_count;
 
 void rzi_lorawan_usp_reset_traffic(void)
 {
-	tx_pending = false;
-	pending_downlinks = 0;
+	uplink_pending = false;
+	pending_downlink_count = 0;
 }
 
 void rzi_lorawan_usp_set_event_sink(rzi_lorawan_event_sink_t sink)
@@ -66,7 +66,7 @@ void rzi_lorawan_usp_on_error(int error)
 
 bool rzi_lorawan_usp_tx_pending(void)
 {
-	return tx_pending;
+	return uplink_pending;
 }
 
 /*
@@ -78,8 +78,8 @@ void rzi_lorawan_usp_uplink_accepted(enum rzi_lorawan_message_type type)
 	const uint8_t requests = rzi_lorawan_get_uplink_mac_requests();
 	smtc_modem_lorawan_mac_request_mask_t mask = 0;
 
-	pending_message_type = type;
-	tx_pending = true;
+	pending_uplink_type = type;
+	uplink_pending = true;
 	if ((requests & RZI_LORAWAN_UPLINK_LINK_CHECK) != 0U) {
 		mask |= SMTC_MODEM_LORAWAN_MAC_REQ_LINK_CHECK;
 	}
@@ -102,11 +102,11 @@ static void publish_txdone(const smtc_modem_event_t *source)
 	struct rzi_lorawan_event *result = &event.payload.notification.event;
 
 	/* Only an uplink accepted through RZI has a pending message type to report. */
-	if (!tx_pending) {
+	if (!uplink_pending) {
 		return;
 	}
-	tx_pending = false;
-	result->txdone.message_type = pending_message_type;
+	uplink_pending = false;
+	result->txdone.message_type = pending_uplink_type;
 	switch (status) {
 	case SMTC_MODEM_EVENT_TXDONE_CONFIRMED:
 		result->txdone.status = RZI_LORAWAN_EVENT_TXDONE_CONFIRMED;
@@ -173,18 +173,18 @@ int usp_get_downlink(struct rzi_lorawan_downlink *downlink, uint8_t *data, uint8
 	}
 	rc = rzi_usp_result(smtc_modem_get_downlink_data(data, &size, &meta, remaining));
 	if (rc != 0) {
-		pending_downlinks = 0;
+		pending_downlink_count = 0;
 		return rzi_lorawan_usp_unlock(rc);
 	}
 
 	/* Compare the expected count with the frame just read plus those still queued. */
 	unsigned int available = 1U + *remaining;
 
-	if (pending_downlinks > available) {
-		rzi_lorawan_note_modem_loss(pending_downlinks - available, true);
+	if (pending_downlink_count > available) {
+		rzi_lorawan_note_modem_loss(pending_downlink_count - available, true);
 		rzi_lorawan_usp_on_error(-RZI_ERR_OVERFLOW);
 	}
-	pending_downlinks = *remaining;
+	pending_downlink_count = *remaining;
 
 	*downlink = (struct rzi_lorawan_downlink){
 		.data = data,
@@ -283,9 +283,9 @@ void rzi_lorawan_usp_on_event(const smtc_modem_event_t *source)
 		break;
 	case SMTC_MODEM_EVENT_DOWNDATA: {
 		/* One wakeup covers all frames until the dispatcher drains the FIFO. */
-		bool notify = pending_downlinks == 0;
+		bool notify = pending_downlink_count == 0;
 
-		pending_downlinks += 1U + source->missed_events;
+		pending_downlink_count += 1U + source->missed_events;
 		if (notify) {
 			result->type = RZI_LORAWAN_EVENT_DOWNDATA;
 			result->missed_events = 0;
