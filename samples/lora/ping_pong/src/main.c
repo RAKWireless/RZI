@@ -4,6 +4,7 @@
 #include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <rzi/init.h>
 #include <rzi/lora/lora.h>
 
 LOG_MODULE_REGISTER(rzi_ping_pong, LOG_LEVEL_INF);
@@ -26,7 +27,7 @@ static int tx_error;
 static uint8_t rx_frame[RZI_LORA_MAX_PAYLOAD];
 static size_t rx_size;
 static int16_t rx_rssi_dbm;
-static int8_t rx_snr_quarter_db;
+static int8_t rx_snr_db;
 
 static void on_tx_done(int error, void *user_data)
 {
@@ -35,7 +36,7 @@ static void on_tx_done(int error, void *user_data)
 	k_sem_give(&tx_done);
 }
 
-static void on_rx_done(const uint8_t *data, size_t size, int16_t rssi_dbm, int8_t snr_quarter_db,
+static void on_rx_done(const uint8_t *data, size_t size, int16_t rssi_dbm, int8_t snr_db,
 		       void *user_data)
 {
 	ARG_UNUSED(user_data);
@@ -45,7 +46,7 @@ static void on_rx_done(const uint8_t *data, size_t size, int16_t rssi_dbm, int8_
 	memcpy(rx_frame, data, size);
 	rx_size = size;
 	rx_rssi_dbm = rssi_dbm;
-	rx_snr_quarter_db = snr_quarter_db;
+	rx_snr_db = snr_db;
 	k_sem_give(&rx_done);
 }
 
@@ -98,9 +99,9 @@ static int start_radio(void)
 		LOG_ERR("LoRa config failed: %s", rzi_err_str(rc));
 		return rc;
 	}
-	rc = rzi_lora_init(RZI_LORA_MOD_LORA);
+	rc = rzi_lora_set_modulation(RZI_LORA_MOD_LORA);
 	if (rc != 0) {
-		LOG_ERR("LoRa init failed: %s", rzi_err_str(rc));
+		LOG_ERR("Modulation selection failed: %s", rzi_err_str(rc));
 		return rc;
 	}
 	return 0;
@@ -162,8 +163,8 @@ static void run_manager(void)
 		    wait_for(&rx_done, CONFIG_APP_PING_PONG_RX_TIMEOUT_MS) && frame_is("PONG") &&
 		    rx_frame[FRAME_COUNTER_INDEX] == counter) {
 			++received;
-			LOG_INF("PONG %u: RSSI %d dBm, SNR %d/4 dB (%u received, %u lost)", counter,
-				rx_rssi_dbm, rx_snr_quarter_db, received, lost);
+			LOG_INF("PONG %u: RSSI %d dBm, SNR %d dB (%u received, %u lost)", counter,
+				rx_rssi_dbm, rx_snr_db, received, lost);
 		} else {
 			++lost;
 			LOG_WRN("No PONG for PING %u (%u received, %u lost)", counter, received,
@@ -192,8 +193,7 @@ static void run_subordinate(void)
 			continue;
 		}
 		counter = rx_frame[FRAME_COUNTER_INDEX];
-		LOG_INF("PING %u: RSSI %d dBm, SNR %d/4 dB", counter, rx_rssi_dbm,
-			rx_snr_quarter_db);
+		LOG_INF("PING %u: RSSI %d dBm, SNR %d dB", counter, rx_rssi_dbm, rx_snr_db);
 		k_sleep(K_MSEC(CONFIG_APP_PING_PONG_REPLY_DELAY_MS));
 		if (send_frame("PONG", counter) != 0) {
 			LOG_WRN("PONG %u failed", counter);
@@ -204,6 +204,12 @@ static void run_subordinate(void)
 int main(void)
 {
 	int rc;
+
+	rc = rzi_init();
+	if (rc != 0) {
+		LOG_ERR("rzi_init failed: %s", rzi_err_str(rc));
+		return rc;
+	}
 
 	LOG_INF("RZI LoRa ping-pong: %d Hz, SF%d, %d dBm", CONFIG_APP_PING_PONG_FREQUENCY_HZ,
 		CONFIG_APP_PING_PONG_SPREADING_FACTOR, CONFIG_APP_PING_PONG_TX_POWER_DBM);

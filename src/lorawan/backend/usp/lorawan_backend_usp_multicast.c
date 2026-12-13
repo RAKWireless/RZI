@@ -35,19 +35,19 @@ static int8_t allocate_group(int8_t requested)
 static int usp_multicast_add(const struct rzi_lorawan_multicast_session *session)
 {
 	int8_t group;
-	int rc = rzi_lorawan_usp_enter();
+	int rc = rzi_lorawan_usp_lock();
 
 	if (rc != 0) {
 		return rc;
 	}
 	for (size_t i = 0; i < MULTICAST_GROUPS; ++i) {
 		if (multicast_used[i] && multicast[i].dev_addr == session->dev_addr) {
-			return rzi_lorawan_usp_finish(-RZI_ERR_ALREADY);
+			return rzi_lorawan_usp_unlock(-RZI_ERR_ALREADY);
 		}
 	}
 	group = allocate_group(session->group_id);
 	if (group < 0) {
-		return rzi_lorawan_usp_finish(-RZI_ERR_NO_RESOURCE);
+		return rzi_lorawan_usp_unlock(-RZI_ERR_NO_RESOURCE);
 	}
 	rc = rzi_usp_result(smtc_modem_multicast_set_grp_config(
 		RZI_LORAWAN_USP_STACK_ID, (smtc_modem_mc_grp_id_t)group, session->dev_addr,
@@ -73,12 +73,12 @@ static int usp_multicast_add(const struct rzi_lorawan_multicast_session *session
 		       sizeof(multicast[group].network_session_key));
 		multicast_used[group] = true;
 	}
-	return rzi_lorawan_usp_finish(rc);
+	return rzi_lorawan_usp_unlock(rc);
 }
 
 static int usp_multicast_remove(uint32_t dev_addr)
 {
-	int rc = rzi_lorawan_usp_enter();
+	int rc = rzi_lorawan_usp_lock();
 
 	if (rc != 0) {
 		return rc;
@@ -97,15 +97,15 @@ static int usp_multicast_remove(uint32_t dev_addr)
 		if (rc == 0) {
 			multicast_used[i] = false;
 		}
-		return rzi_lorawan_usp_finish(rc);
+		return rzi_lorawan_usp_unlock(rc);
 	}
-	return rzi_lorawan_usp_finish(-RZI_ERR_NOT_FOUND);
+	return rzi_lorawan_usp_unlock(-RZI_ERR_NOT_FOUND);
 }
 
 static int usp_multicast_count(size_t *count)
 {
 	size_t n = 0;
-	int rc = rzi_lorawan_usp_enter();
+	int rc = rzi_lorawan_usp_lock();
 
 	if (rc != 0) {
 		return rc;
@@ -116,13 +116,13 @@ static int usp_multicast_count(size_t *count)
 		}
 	}
 	*count = n;
-	return rzi_lorawan_usp_finish(0);
+	return rzi_lorawan_usp_unlock(0);
 }
 
 static int usp_multicast_get(size_t index, struct rzi_lorawan_multicast_session *session)
 {
 	size_t n = 0;
-	int rc = rzi_lorawan_usp_enter();
+	int rc = rzi_lorawan_usp_lock();
 
 	if (rc != 0) {
 		return rc;
@@ -133,16 +133,16 @@ static int usp_multicast_get(size_t index, struct rzi_lorawan_multicast_session 
 		}
 		if (n == index) {
 			*session = multicast[i];
-			return rzi_lorawan_usp_finish(0);
+			return rzi_lorawan_usp_unlock(0);
 		}
 		n++;
 	}
-	return rzi_lorawan_usp_finish(-RZI_ERR_INVALID);
+	return rzi_lorawan_usp_unlock(-RZI_ERR_INVALID);
 }
 
 static int usp_multicast_clear(void)
 {
-	int rc = rzi_lorawan_usp_enter();
+	int rc = rzi_lorawan_usp_lock();
 
 	if (rc != 0) {
 		return rc;
@@ -156,7 +156,7 @@ static int usp_multicast_clear(void)
 	if (rc == 0) {
 		memset(multicast_used, 0, sizeof(multicast_used));
 	}
-	return rzi_lorawan_usp_finish(rc);
+	return rzi_lorawan_usp_unlock(rc);
 }
 
 const struct rzi_lorawan_multicast_ops usp_multicast_ops = {

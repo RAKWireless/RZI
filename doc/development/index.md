@@ -13,6 +13,4 @@ Choose a focused document below.
 | [SBOM](sbom.md) | Module/firmware inventories and evidence. |
 | [Security](security.md) | Reporting and triage policy. |
 
-Historical redirect: [naming conventions](naming-conventions.md).
-
 See also: [documentation home](../README.md#rzi-docs-home).

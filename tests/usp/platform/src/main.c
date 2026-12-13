@@ -8,44 +8,51 @@
 #include <zephyr/ztest.h>
 
 #include <rzi/err.h>
+#include <rzi/init.h>
+#include <rzi/lora/lora.h>
 
+#include <lora_basics_modem_version.h>
 #include <smtc_rac_api.h>
 
+#include "backend/usp/lorawan_backend_usp_lbm.h"
 #include "backend/usp/lorawan_backend_usp_priv.h"
 #include "usp_platform.h"
 
 LOG_MODULE_REGISTER(usp, 0);
 K_MUTEX_DEFINE(rac_api_mutex);
 
+extern bool fail_rx_open;
+extern unsigned int open_count;
 static bool radio_ready = true;
 static bool modem_ready;
-static int platform_calls;
+static atomic_t platform_waits;
+static int rac_calls;
 static int modem_calls;
 static smtc_modem_return_code_t status_result = SMTC_MODEM_RC_OK;
-static ral_status_t sleep_result = RAL_STATUS_OK;
-static smtc_rac_radio_t radio;
 static void (*modem_event_callback)(void);
 static bool event_pending;
 static smtc_modem_event_t modem_event;
 static smtc_modem_status_mask_t modem_status;
 static smtc_modem_return_code_t region_result = SMTC_MODEM_RC_OK;
 static unsigned int region_sets;
+static bool modem_join_backoff_bypass;
 static smtc_modem_class_t modem_class;
-static unsigned int reset_callbacks;
-static uint16_t observed_reset_count;
+static bool queue_startup_event = true;
+static smtc_modem_event_type_t startup_type = SMTC_MODEM_EVENT_RESET;
+static smtc_modem_return_code_t event_read_result = SMTC_MODEM_RC_OK;
+static K_SEM_DEFINE(init_started, 0, 1);
+static K_THREAD_STACK_DEFINE(init_stack, 2048);
+static struct k_thread init_thread;
+static int concurrent_result;
 
-static void lbm_thread(void *unused1, void *unused2, void *unused3)
+static void concurrent_init(void *arg1, void *arg2, void *arg3)
 {
-	ARG_UNUSED(unused1);
-	ARG_UNUSED(unused2);
-	ARG_UNUSED(unused3);
-
-	for (;;) {
-		k_sleep(K_FOREVER);
-	}
+	ARG_UNUSED(arg1);
+	ARG_UNUSED(arg2);
+	ARG_UNUSED(arg3);
+	k_sem_take(&init_started, K_FOREVER);
+	concurrent_result = rzi_init();
 }
-
-K_THREAD_DEFINE(lbm_main_thread_id, 1024, lbm_thread, NULL, NULL, NULL, K_PRIO_PREEMPT(1), 0, 0);
 
 bool rzi_usp_radio_is_ready(const struct device *dev)
 {
@@ -55,29 +62,36 @@ bool rzi_usp_radio_is_ready(const struct device *dev)
 
 void test_platform_init(void)
 {
-	platform_calls++;
+	atomic_inc(&platform_waits);
+	k_sem_give(&init_started);
 }
 
 void smtc_rac_init(void)
 {
-}
-
-smtc_rac_radio_t *smtc_rac_get_radio(void)
-{
-	return &radio;
-}
-
-ral_status_t ral_set_sleep(ral_t *ral, bool retain_config)
-{
-	zassert_equal(ral, &radio.ral);
-	zassert_true(retain_config);
-	return sleep_result;
+	/* Multiple callers can wait for HAL readiness before the single RAC start. */
+	zassert_true(atomic_get(&platform_waits) > rac_calls);
+	rac_calls++;
 }
 
 void smtc_modem_init(void (*callback)(void))
 {
 	modem_event_callback = callback;
 	modem_calls++;
+	zassert_equal(rac_calls, modem_calls);
+	if (event_read_result != SMTC_MODEM_RC_OK) {
+		/* Notify a queue read error, then deliver RESET in this same init call. */
+		callback();
+		event_read_result = SMTC_MODEM_RC_OK;
+	}
+	event_pending = queue_startup_event;
+	modem_event = (smtc_modem_event_t){
+		.event_type = startup_type,
+	};
+	/* LBM calls its consumer inline when it queues RESET at the end of init. */
+	if (event_pending) {
+		callback();
+		zassert_false(event_pending, "Startup event was not read by the inline callback");
+	}
 }
 
 bool smtc_is_modem_initialized(void)
@@ -95,6 +109,9 @@ smtc_modem_return_code_t smtc_modem_get_status(uint8_t stack_id, smtc_modem_stat
 smtc_modem_return_code_t smtc_modem_get_event(smtc_modem_event_t *event, uint8_t *pending)
 {
 	*pending = 0;
+	if (event_read_result != SMTC_MODEM_RC_OK) {
+		return event_read_result;
+	}
 	if (event_pending) {
 		event_pending = false;
 		*event = modem_event;
@@ -116,27 +133,22 @@ static void inject_modem_event(smtc_modem_event_t event)
 	rzi_usp_unlock();
 }
 
-static void inject_reset(void)
-{
-	inject_modem_event((smtc_modem_event_t){
-		.event_type = SMTC_MODEM_EVENT_RESET,
-		.event_data.reset.count = 0x1234,
-	});
-}
-
-smtc_modem_return_code_t smtc_modem_get_list_region(uint8_t stack, uint8_t *list, uint8_t *count)
+smtc_modem_return_code_t smtc_modem_set_join_duty_cycle_backoff_bypass(uint8_t stack, bool enable)
 {
 	zassert_equal(stack, RZI_LORAWAN_USP_STACK_ID);
-	list[0] = SMTC_MODEM_REGION_EU_868;
-	*count = 1;
+	modem_join_backoff_bypass = enable;
 	return SMTC_MODEM_RC_OK;
 }
 
 smtc_modem_return_code_t smtc_modem_set_region(uint8_t stack, smtc_modem_region_t region)
 {
 	zassert_equal(stack, RZI_LORAWAN_USP_STACK_ID);
-	zassert_equal(region, SMTC_MODEM_REGION_EU_868);
 	region_sets++;
+	if (region == SMTC_MODEM_REGION_US_915) {
+		return SMTC_MODEM_RC_INVALID;
+	}
+	zassert_equal(region, SMTC_MODEM_REGION_EU_868);
+	k_sem_give(&init_started);
 	return region_result;
 }
 
@@ -163,99 +175,207 @@ static void capture_backend_event(const struct rzi_lorawan_backend_event *event)
 	mac_events++;
 }
 
-static int start_backend(void)
+/* Backend-only cases capture raw events, then restore the resident service sink. */
+static rzi_lorawan_event_sink_t saved_sink;
+
+static void begin_capture(void)
 {
-	return rzi_lorawan_backend.base.init(RZI_LORAWAN_REGION_EU_868, false,
-					     capture_backend_event);
+	zassert_ok(rzi_init());
+	rzi_usp_lock();
+	saved_sink = rzi_lorawan_usp_set_event_sink(capture_backend_event);
+	rzi_usp_unlock();
 }
 
-static void stop_backend(void)
+static void end_capture(void)
 {
-	zassert_ok(rzi_lorawan_backend.base.stop());
-	zassert_ok(rzi_lorawan_backend.base.deinit());
+	zassert_ok(rzi_lorawan_backend.base.leave());
+	rzi_usp_lock();
+	rzi_lorawan_usp_set_event_sink(saved_sink);
+	rzi_usp_unlock();
 }
 
-static void record_reset(const smtc_modem_event_t *event, int error)
+K_MSGQ_DEFINE_STATIC_TYPE(callback_events, enum rzi_lorawan_event_type, 4);
+
+static void capture_event_type(const struct rzi_lorawan_event *event, void *unused)
 {
-	zassert_ok(error);
-	zassert_not_null(event);
-	zassert_equal(event->event_type, SMTC_MODEM_EVENT_RESET);
-	observed_reset_count = event->event_data.reset.count;
-	reset_callbacks++;
+	ARG_UNUSED(unused);
+	zassert_ok(k_msgq_put(&callback_events, &event->type, K_NO_WAIT));
+}
+
+static void assert_services_not_ready(void)
+{
+	enum rzi_lorawan_region region;
+
+	zassert_false(rzi_usp_is_ready());
+	zassert_equal(rzi_lora_set_modulation(RZI_LORA_MOD_LORA), -RZI_ERR_NOT_READY);
+	zassert_equal(rzi_lorawan_set_region(RZI_LORAWAN_REGION_US_915), -RZI_ERR_NOT_READY);
+	zassert_ok(rzi_lorawan_get_region(&region));
+	zassert_equal(region, RZI_LORAWAN_REGION_EU_868);
+	zassert_equal(region_sets, 0);
 }
 
 ZTEST(rzi_usp_platform, test_backend_initialization_failures_can_be_retried)
 {
+	const struct rzi_lorawan_callbacks callbacks = {.on_event = capture_event_type};
+	struct rzi_lora_config config;
+	const char *before_init;
+	const char *after_init;
+	char expected[40];
+	enum rzi_lorawan_event_type type;
+
+	snprintk(expected, sizeof(expected), "LoRaWAN 1.0.4 (LBM %u.%u.%u)",
+		 (unsigned int)LORA_BASICS_MODEM_FW_VERSION_MAJOR,
+		 (unsigned int)LORA_BASICS_MODEM_FW_VERSION_MINOR,
+		 (unsigned int)LORA_BASICS_MODEM_FW_VERSION_PATCH);
+	zassert_equal(rzi_lorawan_get_protocol_version(NULL), -RZI_ERR_INVALID);
+	zassert_ok(rzi_lorawan_get_protocol_version(&before_init));
+	zassert_str_equal(before_init, expected);
+
+	zassert_ok(rzi_lorawan_register_callbacks(&callbacks));
+	assert_services_not_ready();
+	zassert_equal(modem_calls, 0);
+	zassert_equal(usp_mac_ops.request_ping_slot_info(), -RZI_ERR_NOT_READY);
 	radio_ready = false;
-	zassert_equal(rzi_usp_init(), -RZI_ERR_NO_DEVICE);
-	zassert_equal(platform_calls, 0);
+	zassert_equal(rzi_init(), -RZI_ERR_NO_DEVICE);
+	zassert_equal(atomic_get(&platform_waits), 0);
 	radio_ready = true;
-	zassert_equal(rzi_usp_init(), -RZI_ERR_IO);
+	zassert_equal(rzi_init(), -RZI_ERR_IO);
 	zassert_equal(modem_calls, 1);
 	modem_ready = true;
 	status_result = SMTC_MODEM_RC_FAIL;
-	zassert_equal(rzi_usp_init(), -RZI_ERR_IO);
+	zassert_equal(rzi_init(), -RZI_ERR_IO);
 	zassert_equal(modem_calls, 2);
 	status_result = SMTC_MODEM_RC_OK;
-	zassert_ok(rzi_usp_init());
+	event_read_result = SMTC_MODEM_RC_NOT_INIT;
+	zassert_equal(rzi_init(), -RZI_ERR_NOT_READY);
+	assert_services_not_ready();
+	/* No notification or an unrelated event must not gate modem readiness. */
+	queue_startup_event = !IS_ENABLED(TEST_DEFER_SERVICES);
+	if (IS_ENABLED(TEST_P2P_FIRST)) {
+		startup_type = SMTC_MODEM_EVENT_TXDONE;
+	}
 	zassert_equal(modem_calls, 3);
-	zassert_ok(rzi_usp_init());
-	zassert_equal(modem_calls, 3);
-
-	/* The initial wait times out before the modem has reported any RESET. */
-	zassert_equal(start_backend(), -RZI_ERR_TIMEOUT);
-	zassert_equal(rzi_usp_release(), -RZI_ERR_INVALID_STATE);
-
-	inject_reset();
-	rzi_usp_lock();
-	zassert_false(rzi_usp_set_event_handler(record_reset));
-	zassert_equal(reset_callbacks, 1);
-	zassert_equal(observed_reset_count, 0x1234);
-	zassert_false(rzi_usp_set_event_handler(NULL));
-	zassert_true(rzi_usp_set_event_handler(record_reset));
-	zassert_equal(reset_callbacks, 1);
-	zassert_false(rzi_usp_set_event_handler(NULL));
-	rzi_usp_unlock();
-
-	zassert_ok(rzi_usp_acquire());
-	zassert_ok(rzi_usp_acquire());
-	zassert_ok(rzi_usp_release());
-	zassert_ok(rzi_usp_release());
-	zassert_equal(rzi_usp_release(), -RZI_ERR_INVALID_STATE);
-
-	zassert_ok(rzi_usp_acquire());
-	sleep_result = RAL_STATUS_ERROR;
-	zassert_equal(rzi_usp_release(), -RZI_ERR_IO);
-	sleep_result = RAL_STATUS_OK;
-	zassert_ok(rzi_usp_release());
-
-	/* A failed first RESET must detach and release only the LoRaWAN reference. */
-	zassert_ok(rzi_usp_acquire());
-	inject_reset();
-	region_result = SMTC_MODEM_RC_FAIL;
-	zassert_equal(start_backend(), -RZI_ERR_IO);
 	zassert_equal(mac_events, 0);
-	zassert_equal(region_sets, 1);
-	inject_reset();
-	zassert_equal(region_sets, 1);
-	zassert_ok(rzi_usp_release());
-	zassert_equal(rzi_usp_release(), -RZI_ERR_INVALID_STATE);
 
-	region_result = SMTC_MODEM_RC_OK;
-	zassert_ok(start_backend());
-	zassert_equal(mac_events, 1);
-	zassert_equal(last_mac_event.type, RZI_LORAWAN_BACKEND_RESET);
-	zassert_equal(last_mac_event.modem_reset_count, 0x1234);
-	stop_backend();
-
-	/* Reattaching after a previously delivered RESET can fail synchronously. */
+	/* Both callers fail on the second P2P reservation, without leaking TX. */
+	fail_rx_open = true;
+	k_sem_reset(&init_started);
+	k_thread_create(&init_thread, init_stack, K_THREAD_STACK_SIZEOF(init_stack),
+			concurrent_init, NULL, NULL, NULL, K_PRIO_COOP(0), 0, K_NO_WAIT);
+	zassert_equal(rzi_init(), -RZI_ERR_NO_RESOURCE);
+	zassert_ok(k_thread_join(&init_thread, K_SECONDS(1)));
+	zassert_equal(concurrent_result, -RZI_ERR_NO_RESOURCE);
+	zassert_equal(open_count, 0);
+	zassert_true(rzi_usp_is_ready());
+	fail_rx_open = false;
 	region_result = SMTC_MODEM_RC_FAIL;
-	zassert_equal(start_backend(), -RZI_ERR_IO);
-	zassert_equal(rzi_usp_release(), -RZI_ERR_INVALID_STATE);
+	zassert_equal(rzi_init(), -RZI_ERR_IO);
+	zassert_equal(rzi_lora_receive(100), -RZI_ERR_NOT_READY);
+	zassert_equal(rzi_lorawan_join(), -RZI_ERR_NOT_READY);
+	zassert_equal(region_sets, 1);
+	/* Configuration remains writable after partial startup. */
+	zassert_ok(rzi_lora_get_config(&config));
+	config.frequency_hz = 868300000U;
+	zassert_ok(rzi_lora_set_config(&config));
+	/* Race the retry while the first caller is applying the region. */
 	region_result = SMTC_MODEM_RC_OK;
-	zassert_ok(start_backend());
-	zassert_equal(mac_events, 1);
-	stop_backend();
+	k_sem_reset(&init_started);
+	k_thread_create(&init_thread, init_stack, K_THREAD_STACK_SIZEOF(init_stack),
+			concurrent_init, NULL, NULL, NULL, K_PRIO_COOP(0), 0, K_NO_WAIT);
+	zassert_ok(rzi_init());
+	zassert_ok(k_thread_join(&init_thread, K_SECONDS(1)));
+	zassert_ok(concurrent_result);
+	zassert_ok(rzi_lorawan_get_protocol_version(&after_init));
+	zassert_equal_ptr(after_init, before_init);
+	zassert_str_equal(after_init, expected);
+	zassert_equal(open_count, 2);
+	zassert_equal(region_sets, 2);
+	zassert_false(rzi_lora_receive_active());
+	zassert_false(modem_join_backoff_bypass);
+	zassert_ok(rzi_lorawan_set_join_backoff_bypass(true));
+	zassert_ok(rzi_lora_set_modulation(RZI_LORA_MOD_FSK));
+	if (IS_ENABLED(TEST_P2P_FIRST)) {
+		zassert_ok(rzi_lora_receive(65535));
+	}
+	zassert_ok(rzi_init());
+	zassert_equal(modem_calls, 4);
+	zassert_equal(open_count, 2);
+	zassert_equal(region_sets, 2);
+	zassert_true(modem_join_backoff_bypass);
+	/* A subsequent event confirms the dispatcher did not replay startup events. */
+	inject_modem_event((smtc_modem_event_t){.event_type = SMTC_MODEM_EVENT_RESET});
+	inject_modem_event((smtc_modem_event_t){.event_type = SMTC_MODEM_EVENT_TEST_MODE});
+	zassert_ok(k_msgq_get(&callback_events, &type, K_SECONDS(1)));
+	zassert_equal(type, RZI_LORAWAN_EVENT_TEST_MODE);
+	zassert_equal(region_sets, 2);
+	if (!IS_ENABLED(TEST_P2P_FIRST)) {
+		zassert_ok(rzi_lora_set_modulation(RZI_LORA_MOD_FSK));
+		zassert_ok(rzi_lora_receive(65535));
+	}
+	zassert_equal(smtc_rac_get_context(RAC_VERY_LOW_PRIORITY)->modulation_type,
+		      SMTC_RAC_MODULATION_FSK);
+	zassert_equal(smtc_rac_get_context(RAC_VERY_LOW_PRIORITY)->radio_params.fsk.frequency_in_hz,
+		      config.frequency_hz);
+	zassert_ok(rzi_lorawan_unregister_callbacks(&callbacks));
+	zassert_true(rzi_lora_receive_active());
+	zassert_ok(rzi_lora_receive(0));
+	zassert_ok(rzi_lora_receive(100));
+	zassert_equal(rzi_lora_set_modulation(RZI_LORA_MOD_LORA), 0);
+	zassert_false(rzi_lora_receive_active());
+	zassert_equal(open_count, 2);
+	zassert_equal(modem_calls, 4);
+
+	/* A rejected region must leave the running service and cache intact. */
+	enum rzi_lorawan_region region;
+	unsigned int calls = region_sets;
+
+	zassert_equal(rzi_lorawan_set_region((enum rzi_lorawan_region)UINT8_MAX), -RZI_ERR_INVALID);
+	zassert_equal(region_sets, calls);
+	region_result = SMTC_MODEM_RC_BUSY;
+	zassert_equal(rzi_lorawan_set_region(RZI_LORAWAN_REGION_EU_868), -RZI_ERR_BUSY);
+	region_result = SMTC_MODEM_RC_OK;
+	zassert_equal(rzi_lorawan_set_region(RZI_LORAWAN_REGION_US_915), -RZI_ERR_NOT_SUPPORTED);
+	zassert_equal(region_sets, calls + 2);
+	zassert_ok(rzi_lorawan_get_region(&region));
+	zassert_equal(region, RZI_LORAWAN_REGION_EU_868);
+	zassert_ok(rzi_lorawan_set_region(region));
+}
+
+static bool attempt_running;
+extern unsigned int leave_calls;
+
+bool rzi_usp_lbm_join_running(uint8_t stack_id)
+{
+	zassert_equal(stack_id, RZI_LORAWAN_USP_STACK_ID);
+	zassert_equal(rac_api_mutex.owner, k_current_get());
+	return attempt_running;
+}
+
+ZTEST(rzi_usp_platform, test_join_cancellation_windows)
+{
+	const struct rzi_lorawan_join_config config = {.activation = RZI_LORAWAN_ACTIVATION_OTAA};
+	unsigned int before = leave_calls;
+
+	begin_capture();
+	/* A scheduled first attempt has not entered the supervisor yet. */
+	zassert_ok(rzi_lorawan_backend.base.join(&config));
+	zassert_ok(rzi_lorawan_backend.base.leave());
+	zassert_equal(leave_calls, before + 1);
+
+	zassert_ok(rzi_lorawan_backend.base.join(&config));
+	modem_status = SMTC_MODEM_STATUS_JOINING;
+	attempt_running = true;
+	/* The same task owns TX, RX1 and RX2 until the supervisor updates it. */
+	for (int i = 0; i < 3; i++) {
+		zassert_equal(rzi_lorawan_backend.base.leave(), -RZI_ERR_BUSY);
+	}
+	zassert_equal(leave_calls, before + 1);
+	/* Still JOINING during backoff, but the task has completed. */
+	attempt_running = false;
+	zassert_ok(rzi_lorawan_backend.base.leave());
+	zassert_equal(leave_calls, before + 2);
+	modem_status = 0;
+	end_capture();
 }
 
 static int isr_result;
@@ -263,7 +383,7 @@ static int isr_result;
 static void init_from_isr(const void *unused)
 {
 	ARG_UNUSED(unused);
-	isr_result = rzi_usp_init();
+	isr_result = rzi_init();
 }
 
 ZTEST(rzi_usp_platform, test_isr_initialization_is_rejected)
@@ -279,14 +399,8 @@ static unsigned int mac_submissions;
 static smtc_modem_lorawan_mac_request_mask_t last_mac_request;
 static smtc_modem_return_code_t uplink_submit_result;
 static uint8_t downlink_frames;
+static unsigned int downlink_reads;
 static smtc_modem_return_code_t downlink_read_result;
-
-int rzi_lorawan_check_ready(void)
-{
-	int rc = rzi_lorawan_usp_enter();
-
-	return rc == 0 ? rzi_lorawan_usp_finish(0) : rc;
-}
 
 smtc_modem_return_code_t smtc_modem_request_uplink(uint8_t stack_id, uint8_t port, bool confirmed,
 						   const uint8_t *data, uint8_t size)
@@ -303,13 +417,19 @@ smtc_modem_return_code_t
 smtc_modem_get_downlink_data(uint8_t data[SMTC_MODEM_MAX_LORAWAN_PAYLOAD_LENGTH], uint8_t *size,
 			     smtc_modem_dl_metadata_t *metadata, uint8_t *remaining)
 {
+	zassert_equal(rac_api_mutex.owner, k_current_get());
+	downlink_reads++;
 	if (downlink_read_result != SMTC_MODEM_RC_OK) {
 		return downlink_read_result;
 	}
 	zassert_not_equal(downlink_frames, 0);
 	data[0] = downlink_frames;
 	*size = 1;
-	*metadata = (smtc_modem_dl_metadata_t){.fport = 2, .window = SMTC_MODEM_DL_WINDOW_RX1};
+	*metadata = (smtc_modem_dl_metadata_t){
+		.fport = 2,
+		.window = SMTC_MODEM_DL_WINDOW_RX1,
+		.snr = downlink_frames == 2 ? 32 : -11,
+	};
 	*remaining = --downlink_frames;
 	return SMTC_MODEM_RC_OK;
 }
@@ -347,12 +467,13 @@ smtc_modem_trig_lorawan_mac_request(uint8_t stack_id, smtc_modem_lorawan_mac_req
 ZTEST(rzi_usp_platform, test_mac_requests_follow_only_accepted_uplinks)
 {
 	const uint8_t payload[] = {1};
+	bool busy;
 	const smtc_modem_event_t txdone = {
 		.event_type = SMTC_MODEM_EVENT_TXDONE,
 		.event_data.txdone.status = SMTC_MODEM_EVENT_TXDONE_SENT,
 	};
 
-	zassert_ok(start_backend());
+	zassert_ok(rzi_init());
 	mac_submissions = 0;
 	zassert_ok(rzi_lorawan_request_link_check(RZI_LORAWAN_LINK_CHECK_EVERY_UPLINK));
 	zassert_equal(last_mac_request, SMTC_MODEM_LORAWAN_MAC_REQ_LINK_CHECK);
@@ -365,6 +486,8 @@ ZTEST(rzi_usp_platform, test_mac_requests_follow_only_accepted_uplinks)
 						    RZI_LORAWAN_MSG_UNCONFIRMED),
 		      -RZI_ERR_BUSY);
 	zassert_equal(mac_submissions, 2);
+	zassert_ok(rzi_lorawan_backend.base.is_busy(&busy));
+	zassert_false(busy);
 	uplink_submit_result = SMTC_MODEM_RC_OK;
 	zassert_ok(rzi_lorawan_backend.base.send(1, payload, sizeof(payload),
 						 RZI_LORAWAN_MSG_UNCONFIRMED));
@@ -375,7 +498,11 @@ ZTEST(rzi_usp_platform, test_mac_requests_follow_only_accepted_uplinks)
 						    RZI_LORAWAN_MSG_UNCONFIRMED),
 		      -RZI_ERR_BUSY);
 	zassert_equal(mac_submissions, 3);
+	zassert_ok(rzi_lorawan_backend.base.is_busy(&busy));
+	zassert_true(busy);
 	inject_modem_event(txdone);
+	zassert_ok(rzi_lorawan_backend.base.is_busy(&busy));
+	zassert_false(busy);
 
 	zassert_ok(rzi_lorawan_request_device_time(false));
 	zassert_ok(rzi_lorawan_request_link_check(RZI_LORAWAN_LINK_CHECK_ONCE));
@@ -384,39 +511,154 @@ ZTEST(rzi_usp_platform, test_mac_requests_follow_only_accepted_uplinks)
 						 RZI_LORAWAN_MSG_UNCONFIRMED));
 	zassert_equal(mac_submissions, 4);
 	inject_modem_event(txdone);
-	stop_backend();
+}
+
+ZTEST(rzi_usp_platform, test_modem_losses_deliver_only_the_current_result)
+{
+	const smtc_modem_event_t events[] = {
+		{.event_type = SMTC_MODEM_EVENT_REGIONAL_DUTY_CYCLE, .missed_events = 1},
+		{.event_type = SMTC_MODEM_EVENT_TEST_MODE, .missed_events = 2},
+		{.event_type = SMTC_MODEM_EVENT_LINK_CHECK,
+		 .missed_events = 3,
+		 .event_data.link_check.status = SMTC_MODEM_EVENT_MAC_REQUEST_NOT_ANSWERED},
+		{.event_type = SMTC_MODEM_EVENT_CLASS_B_STATUS,
+		 .missed_events = 4,
+		 .event_data.class_b_status.status = SMTC_MODEM_EVENT_CLASS_B_READY},
+		{.event_type = SMTC_MODEM_EVENT_TXDONE,
+		 .missed_events = 5,
+		 .event_data.txdone.status = SMTC_MODEM_EVENT_TXDONE_SENT},
+	};
+	const enum rzi_lorawan_event_type expected[] = {
+		RZI_LORAWAN_EVENT_REGIONAL_DUTY_CYCLE,
+		RZI_LORAWAN_EVENT_TEST_MODE,
+		RZI_LORAWAN_EVENT_LINK_CHECK,
+		RZI_LORAWAN_EVENT_CLASS_B_STATUS,
+		RZI_LORAWAN_EVENT_TXDONE,
+	};
+	const uint8_t payload[] = {1};
+
+	BUILD_ASSERT(ARRAY_SIZE(events) == ARRAY_SIZE(expected));
+	begin_capture();
+	zassert_ok(rzi_lorawan_backend.base.set_class(RZI_LORAWAN_CLASS_B));
+	zassert_ok(rzi_lorawan_backend.base.send(1, payload, sizeof(payload),
+						 RZI_LORAWAN_MSG_CONFIRMED));
+	for (size_t i = 0; i < ARRAY_SIZE(events); i++) {
+		mac_events = 0;
+		inject_modem_event(events[i]);
+		zassert_equal(mac_events, 1);
+		zassert_equal(last_mac_event.payload.notification.event.type, expected[i]);
+	}
+	end_capture();
 }
 
 ZTEST(rzi_usp_platform, test_coalesced_downlink_notifications)
 {
-	const smtc_modem_event_t event = {
-		.event_type = SMTC_MODEM_EVENT_DOWNDATA,
-		.missed_events = 1,
-	};
+	smtc_modem_event_t event = {.event_type = SMTC_MODEM_EVENT_DOWNDATA, .missed_events = 1};
+	struct rzi_lorawan_downlink frame;
+	uint8_t data[RZI_LORAWAN_MAX_PAYLOAD];
+	uint8_t remaining;
 
-	zassert_ok(start_backend());
+	begin_capture();
 	mac_events = 0;
+	downlink_reads = 0;
 	downlink_frames = 2;
 	inject_modem_event(event);
-	zassert_equal(mac_events, 2);
-	zassert_equal(last_mac_event.type, RZI_LORAWAN_BACKEND_DOWNDATA);
-	zassert_equal(last_mac_event.downlink.data[0], 1);
+	zassert_equal(mac_events, 1);
+	zassert_equal(last_mac_event.payload.notification.event.type, RZI_LORAWAN_EVENT_DOWNDATA);
+	zassert_is_null(last_mac_event.payload.notification.event.downlink.data);
+	zassert_equal(downlink_reads, 0);
+	zassert_ok(rzi_lorawan_backend.base.get_downlink(&frame, data, &remaining));
+	zassert_equal(remaining, 1);
+	zassert_equal(frame.data[0], 2);
+	zassert_equal(frame.port, 2);
+	zassert_equal(frame.snr_db, 8);
+	zassert_equal(frame.window, RZI_LORAWAN_RX_WINDOW_RX1);
+
+	/* A new arrival during the drain needs no second wakeup. */
+	downlink_frames++;
+	event.missed_events = 0;
+	inject_modem_event(event);
+	zassert_equal(mac_events, 1);
+	zassert_ok(rzi_lorawan_backend.base.get_downlink(&frame, data, &remaining));
+	zassert_equal(remaining, 1);
+	zassert_ok(rzi_lorawan_backend.base.get_downlink(&frame, data, &remaining));
+	zassert_equal(remaining, 0);
+	zassert_equal(frame.data[0], 1);
+	zassert_equal(frame.snr_db, -2);
+	zassert_equal(mac_events, 1);
+	zassert_equal(downlink_reads, 3);
 
 	mac_events = 0;
+	event.missed_events = 1;
+	downlink_frames = 1;
+	inject_modem_event(event);
+	zassert_equal(mac_events, 1);
+	zassert_ok(rzi_lorawan_backend.base.get_downlink(&frame, data, &remaining));
+	zassert_equal(mac_events, 1);
+	zassert_equal(remaining, 0);
+	zassert_equal(frame.data[0], 1);
+
+	mac_events = 0;
+	event.missed_events = 0;
+	downlink_read_result = SMTC_MODEM_RC_FAIL;
+	inject_modem_event(event);
+	zassert_equal(rzi_lorawan_backend.base.get_downlink(&frame, data, &remaining), -RZI_ERR_IO);
+	downlink_read_result = SMTC_MODEM_RC_OK;
 	downlink_frames = 1;
 	inject_modem_event(event);
 	zassert_equal(mac_events, 2);
-	zassert_equal(last_mac_event.type, RZI_LORAWAN_BACKEND_ERROR);
-	zassert_equal(last_mac_event.error, -RZI_ERR_OVERFLOW);
+	zassert_ok(rzi_lorawan_backend.base.get_downlink(&frame, data, &remaining));
+	zassert_equal(remaining, 0);
+	end_capture();
+}
 
-	mac_events = 0;
-	downlink_read_result = SMTC_MODEM_RC_FAIL;
-	inject_modem_event(event);
-	downlink_read_result = SMTC_MODEM_RC_OK;
-	zassert_equal(mac_events, 1);
-	zassert_equal(last_mac_event.type, RZI_LORAWAN_BACKEND_ERROR);
-	zassert_equal(last_mac_event.error, -RZI_ERR_IO);
-	stop_backend();
+K_MSGQ_DEFINE_STATIC_TYPE(received_bytes, uint8_t, 4);
+
+static void capture_downlink(const struct rzi_lorawan_event *event, void *user_data)
+{
+	ARG_UNUSED(user_data);
+	zassert_not_equal(rac_api_mutex.owner, k_current_get());
+	zassert_equal(event->type, RZI_LORAWAN_EVENT_DOWNDATA);
+	zassert_equal(event->downlink.size, 1);
+	zassert_equal(event->downlink.snr_db, event->downlink.data[0] == 2 ? 8 : -2);
+	zassert_ok(k_msgq_put(&received_bytes, event->downlink.data, K_NO_WAIT));
+}
+
+ZTEST(rzi_usp_platform, test_downlink_dispatch_reads_once_per_frame)
+{
+	const struct rzi_lorawan_callbacks first = {.on_event = capture_downlink};
+	const struct rzi_lorawan_callbacks second = {
+		.on_event = capture_downlink,
+		.user_data = &received_bytes,
+	};
+	const uint8_t expected[] = {2, 2, 1, 1};
+	int8_t snr;
+
+	zassert_ok(rzi_init());
+	zassert_ok(rzi_lorawan_register_callbacks(&first));
+	zassert_ok(rzi_lorawan_register_callbacks(&second));
+	downlink_frames = 2;
+	downlink_reads = 0;
+	inject_modem_event((smtc_modem_event_t){
+		.event_type = SMTC_MODEM_EVENT_DOWNDATA,
+		.missed_events = 1,
+	});
+	for (size_t i = 0; i < ARRAY_SIZE(expected); i++) {
+		uint8_t received;
+
+		zassert_ok(k_msgq_get(&received_bytes, &received, K_SECONDS(1)));
+		zassert_equal(received, expected[i]);
+	}
+	zassert_ok(rzi_lorawan_get_last_snr(&snr));
+	zassert_equal(snr, -2);
+	zassert_equal(rzi_lorawan_get_last_snr(NULL), -RZI_ERR_INVALID);
+	zassert_ok(rzi_lorawan_unregister_callbacks(&first));
+	zassert_ok(rzi_lorawan_unregister_callbacks(&second));
+	zassert_ok(rzi_init());
+	zassert_ok(rzi_lorawan_get_last_snr(&snr));
+	zassert_equal(snr, -2);
+	zassert_equal(downlink_reads, 2);
+	zassert_equal(k_msgq_num_used_get(&received_bytes), 0);
 }
 
 ZTEST(rzi_usp_platform, test_link_check_results)
@@ -426,30 +668,30 @@ ZTEST(rzi_usp_platform, test_link_check_results)
 		.event_data.link_check.status = SMTC_MODEM_EVENT_MAC_REQUEST_ANSWERED,
 	};
 
-	zassert_ok(start_backend());
+	begin_capture();
 	mac_events = 0;
 	link_reads = 0;
 	link_read_result = SMTC_MODEM_RC_OK;
 	rzi_lorawan_usp_handle_mac_result(&event);
 	zassert_equal(mac_events, 1);
-	zassert_equal(last_mac_event.type, RZI_LORAWAN_BACKEND_LINK_CHECK);
-	zassert_equal(last_mac_event.link_check.status, RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED);
-	zassert_equal(last_mac_event.link_check.demod_margin, 7);
-	zassert_equal(last_mac_event.link_check.gateway_count, 2);
+	zassert_equal(last_mac_event.payload.notification.event.type, RZI_LORAWAN_EVENT_LINK_CHECK);
+	zassert_equal(last_mac_event.payload.notification.event.link_check.status,
+		      RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED);
+	zassert_equal(last_mac_event.payload.notification.event.link_check.demod_margin, 7);
+	zassert_equal(last_mac_event.payload.notification.event.link_check.gateway_count, 2);
 
 	link_read_result = SMTC_MODEM_RC_FAIL;
 	rzi_lorawan_usp_handle_mac_result(&event);
-	zassert_equal(mac_events, 2);
-	zassert_equal(last_mac_event.type, RZI_LORAWAN_BACKEND_ERROR);
-	zassert_not_equal(last_mac_event.error, 0);
+	zassert_equal(mac_events, 1);
 
 	event.event_data.link_check.status = SMTC_MODEM_EVENT_MAC_REQUEST_NOT_ANSWERED;
 	rzi_lorawan_usp_handle_mac_result(&event);
-	zassert_equal(mac_events, 3);
+	zassert_equal(mac_events, 2);
 	zassert_equal(link_reads, 2);
-	zassert_equal(last_mac_event.type, RZI_LORAWAN_BACKEND_LINK_CHECK);
-	zassert_equal(last_mac_event.link_check.status, RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED);
-	stop_backend();
+	zassert_equal(last_mac_event.payload.notification.event.type, RZI_LORAWAN_EVENT_LINK_CHECK);
+	zassert_equal(last_mac_event.payload.notification.event.link_check.status,
+		      RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED);
+	end_capture();
 }
 
 ZTEST(rzi_usp_platform, test_ping_slot_info_results)
@@ -459,21 +701,23 @@ ZTEST(rzi_usp_platform, test_ping_slot_info_results)
 		.event_data.class_b_ping_slot_info.status = SMTC_MODEM_EVENT_MAC_REQUEST_ANSWERED,
 	};
 
-	zassert_ok(start_backend());
+	begin_capture();
 	mac_events = 0;
 	rzi_lorawan_usp_handle_mac_result(&event);
 	zassert_equal(mac_events, 1);
-	zassert_equal(last_mac_event.type, RZI_LORAWAN_BACKEND_CLASS_B_PING_SLOT_INFO);
-	zassert_equal(last_mac_event.class_b_ping_slot_info.status,
+	zassert_equal(last_mac_event.payload.notification.event.type,
+		      RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO);
+	zassert_equal(last_mac_event.payload.notification.event.class_b_ping_slot_info.status,
 		      RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED);
 
 	event.event_data.class_b_ping_slot_info.status = SMTC_MODEM_EVENT_MAC_REQUEST_NOT_ANSWERED;
 	rzi_lorawan_usp_handle_mac_result(&event);
 	zassert_equal(mac_events, 2);
-	zassert_equal(last_mac_event.type, RZI_LORAWAN_BACKEND_CLASS_B_PING_SLOT_INFO);
-	zassert_equal(last_mac_event.class_b_ping_slot_info.status,
+	zassert_equal(last_mac_event.payload.notification.event.type,
+		      RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO);
+	zassert_equal(last_mac_event.payload.notification.event.class_b_ping_slot_info.status,
 		      RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED);
-	stop_backend();
+	end_capture();
 }
 
 ZTEST(rzi_usp_platform, test_explicit_ping_slot_info_request)
@@ -482,8 +726,7 @@ ZTEST(rzi_usp_platform, test_explicit_ping_slot_info_request)
 	mac_submissions = 0;
 	mac_submit_result = SMTC_MODEM_RC_BUSY;
 
-	zassert_equal(usp_mac_ops.request_ping_slot_info(), -RZI_ERR_NOT_READY);
-	zassert_ok(start_backend());
+	begin_capture();
 	zassert_equal(usp_mac_ops.request_ping_slot_info(), -RZI_ERR_NOT_JOINED);
 	zassert_equal(mac_submissions, 0);
 	modem_status = SMTC_MODEM_STATUS_JOINED;
@@ -494,10 +737,73 @@ ZTEST(rzi_usp_platform, test_explicit_ping_slot_info_request)
 	zassert_equal(last_mac_request, SMTC_MODEM_LORAWAN_MAC_REQ_PING_SLOT_INFO);
 	zassert_equal(mac_events, 0);
 	modem_status = 0;
-	stop_backend();
+	end_capture();
 }
 
-ZTEST(rzi_usp_platform, test_runtime_reset_ends_uplink_and_reports_reconfiguration)
+ZTEST(rzi_usp_platform, test_status_payloads_preserve_modem_values)
+{
+	const struct rzi_lorawan_event *event = &last_mac_event.payload.notification.event;
+
+	begin_capture();
+	inject_modem_event((smtc_modem_event_t){
+		.event_type = SMTC_MODEM_EVENT_NO_DOWNLINK_THRESHOLD,
+		.event_data.no_downlink.status = SMTC_MODEM_EVENT_NO_RX_THRESHOLD_ADR_BACKOFF_END |
+						 SMTC_MODEM_EVENT_NO_RX_THRESHOLD_USER_THRESHOLD,
+	});
+	zassert_equal(event->type, RZI_LORAWAN_EVENT_NO_DOWNLINK_THRESHOLD);
+	zassert_equal(event->no_downlink.reason_mask,
+		      RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_ADR_BACKOFF_END |
+			      RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_USER_THRESHOLD);
+
+	inject_modem_event((smtc_modem_event_t){
+		.event_type = SMTC_MODEM_EVENT_REGIONAL_DUTY_CYCLE,
+		.event_data.regional_duty_cycle.status = 1,
+	});
+	zassert_equal(event->type, RZI_LORAWAN_EVENT_REGIONAL_DUTY_CYCLE);
+	zassert_true(event->regional_duty_cycle.limited);
+	inject_modem_event((smtc_modem_event_t){
+		.event_type = SMTC_MODEM_EVENT_REGIONAL_DUTY_CYCLE,
+		.event_data.regional_duty_cycle.status = 0,
+	});
+	zassert_equal(event->type, RZI_LORAWAN_EVENT_REGIONAL_DUTY_CYCLE);
+	zassert_false(event->regional_duty_cycle.limited);
+
+	inject_modem_event((smtc_modem_event_t){
+		.event_type = SMTC_MODEM_EVENT_TEST_MODE,
+		.event_data.test_mode_status.status = SMTC_MODEM_EVENT_TEST_MODE_RX_DONE,
+	});
+	zassert_equal(event->type, RZI_LORAWAN_EVENT_TEST_MODE);
+	zassert_equal(event->test_mode.status, RZI_LORAWAN_EVENT_TEST_MODE_RX_DONE);
+	end_capture();
+}
+
+ZTEST(rzi_usp_platform, test_invalid_status_is_not_published)
+{
+	const smtc_modem_event_t invalid[] = {
+		{.event_type = SMTC_MODEM_EVENT_TEST_MODE,
+		 .event_data.test_mode_status.status = 0xff},
+		{.event_type = SMTC_MODEM_EVENT_CLASS_B_STATUS,
+		 .event_data.class_b_status.status = 0xff},
+		{.event_type = SMTC_MODEM_EVENT_LINK_CHECK, .event_data.link_check.status = 0xff},
+		{.event_type = SMTC_MODEM_EVENT_CLASS_B_PING_SLOT_INFO,
+		 .event_data.class_b_ping_slot_info.status = 0xff},
+		{.event_type = SMTC_MODEM_EVENT_NO_DOWNLINK_THRESHOLD,
+		 .event_data.no_downlink.status = 0xff},
+		{.event_type = SMTC_MODEM_EVENT_REGIONAL_DUTY_CYCLE,
+		 .event_data.regional_duty_cycle.status = 2},
+	};
+
+	begin_capture();
+	zassert_ok(rzi_lorawan_backend.base.set_class(RZI_LORAWAN_CLASS_B));
+	for (size_t i = 0; i < ARRAY_SIZE(invalid); i++) {
+		mac_events = 0;
+		inject_modem_event(invalid[i]);
+		zassert_equal(mac_events, 0);
+	}
+	end_capture();
+}
+
+ZTEST(rzi_usp_platform, test_modem_reset_is_ignored_during_uplink)
 {
 	const uint8_t payload[] = {1};
 	const smtc_modem_event_t txdone = {
@@ -505,34 +811,28 @@ ZTEST(rzi_usp_platform, test_runtime_reset_ends_uplink_and_reports_reconfigurati
 		.event_data.txdone.status = SMTC_MODEM_EVENT_TXDONE_SENT,
 	};
 
-	zassert_ok(start_backend());
+	begin_capture();
 	mac_events = 0;
 	zassert_ok(rzi_lorawan_backend.base.send(1, payload, sizeof(payload),
-						 RZI_LORAWAN_MSG_UNCONFIRMED));
-	region_result = SMTC_MODEM_RC_FAIL;
-	inject_reset();
-	zassert_equal(mac_events, 1);
-	zassert_equal(last_mac_event.type, RZI_LORAWAN_BACKEND_RESET);
-	zassert_equal(last_mac_event.error, -RZI_ERR_IO);
-	zassert_true(last_mac_event.reset_aborted_uplink);
-	zassert_equal(rzi_lorawan_usp_enter(), -RZI_ERR_NOT_READY);
+						 RZI_LORAWAN_MSG_CONFIRMED));
+	zassert_equal(rzi_lorawan_backend.base.send(1, payload, sizeof(payload),
+						    RZI_LORAWAN_MSG_UNCONFIRMED),
+		      -RZI_ERR_BUSY);
+	zassert_equal(rzi_lorawan_backend.base.leave(), -RZI_ERR_BUSY);
+	int calls = region_sets;
 
+	inject_modem_event(
+		(smtc_modem_event_t){.event_type = SMTC_MODEM_EVENT_RESET, .missed_events = 2});
+	zassert_equal(mac_events, 0);
+	zassert_equal(region_sets, calls);
 	inject_modem_event(txdone);
 	zassert_equal(mac_events, 1);
-	region_result = SMTC_MODEM_RC_OK;
-	inject_reset();
-	zassert_equal(mac_events, 2);
-	zassert_equal(last_mac_event.type, RZI_LORAWAN_BACKEND_RESET);
-	zassert_ok(last_mac_event.error);
-	zassert_false(last_mac_event.reset_aborted_uplink);
-
-	zassert_ok(rzi_lorawan_backend.base.send(1, payload, sizeof(payload),
-						 RZI_LORAWAN_MSG_UNCONFIRMED));
-	inject_modem_event(txdone);
-	zassert_equal(mac_events, 3);
-	zassert_equal(last_mac_event.type, RZI_LORAWAN_BACKEND_TXDONE);
-	zassert_equal(last_mac_event.tx_status, RZI_LORAWAN_EVENT_TXDONE_SENT);
-	stop_backend();
+	zassert_equal(last_mac_event.payload.notification.event.type, RZI_LORAWAN_EVENT_TXDONE);
+	zassert_equal(last_mac_event.payload.notification.event.txdone.message_type,
+		      RZI_LORAWAN_MSG_CONFIRMED);
+	zassert_equal(last_mac_event.payload.notification.event.txdone.status,
+		      RZI_LORAWAN_EVENT_TXDONE_SENT);
+	end_capture();
 }
 
 ZTEST(rzi_usp_platform, test_class_b_reports_readiness_changes)
@@ -543,7 +843,7 @@ ZTEST(rzi_usp_platform, test_class_b_reports_readiness_changes)
 		.event_data.class_b_status.status = SMTC_MODEM_EVENT_CLASS_B_READY,
 	};
 
-	zassert_ok(start_backend());
+	begin_capture();
 	mac_events = 0;
 	zassert_ok(rzi_lorawan_backend.base.set_class(RZI_LORAWAN_CLASS_B));
 	zassert_equal(mac_events, 0);
@@ -552,8 +852,10 @@ ZTEST(rzi_usp_platform, test_class_b_reports_readiness_changes)
 
 	inject_modem_event(status);
 	zassert_equal(mac_events, 1);
-	zassert_equal(last_mac_event.type, RZI_LORAWAN_BACKEND_CLASS_B_STATUS);
-	zassert_equal(last_mac_event.class_b, RZI_LORAWAN_CLASS_B_ACTIVE);
+	zassert_equal(last_mac_event.payload.notification.event.type,
+		      RZI_LORAWAN_EVENT_CLASS_B_STATUS);
+	zassert_equal(last_mac_event.payload.notification.event.class_b.state,
+		      RZI_LORAWAN_CLASS_B_ACTIVE);
 	inject_modem_event(status);
 	zassert_ok(rzi_lorawan_backend.base.set_class(RZI_LORAWAN_CLASS_B));
 	zassert_equal(mac_events, 1);
@@ -563,7 +865,8 @@ ZTEST(rzi_usp_platform, test_class_b_reports_readiness_changes)
 	status.event_data.class_b_status.status = SMTC_MODEM_EVENT_CLASS_B_NOT_READY;
 	inject_modem_event(status);
 	zassert_equal(mac_events, 2);
-	zassert_equal(last_mac_event.class_b, RZI_LORAWAN_CLASS_B_IDLE);
+	zassert_equal(last_mac_event.payload.notification.event.class_b.state,
+		      RZI_LORAWAN_CLASS_B_IDLE);
 	inject_modem_event(status);
 	zassert_ok(rzi_lorawan_backend.base.set_class(RZI_LORAWAN_CLASS_B));
 	zassert_equal(mac_events, 2);
@@ -575,7 +878,8 @@ ZTEST(rzi_usp_platform, test_class_b_reports_readiness_changes)
 	zassert_equal(mac_events, 3);
 	zassert_ok(rzi_lorawan_backend.base.set_class(RZI_LORAWAN_CLASS_C));
 	zassert_equal(mac_events, 4);
-	zassert_equal(last_mac_event.class_b, RZI_LORAWAN_CLASS_B_IDLE);
+	zassert_equal(last_mac_event.payload.notification.event.class_b.state,
+		      RZI_LORAWAN_CLASS_B_IDLE);
 
 	zassert_ok(rzi_lorawan_backend.base.set_class(RZI_LORAWAN_CLASS_B));
 	zassert_equal(mac_events, 4);
@@ -583,10 +887,11 @@ ZTEST(rzi_usp_platform, test_class_b_reports_readiness_changes)
 	zassert_equal(mac_events, 5);
 	zassert_ok(usp_class_b_ops.stop());
 	zassert_equal(mac_events, 6);
-	zassert_equal(last_mac_event.class_b, RZI_LORAWAN_CLASS_B_IDLE);
+	zassert_equal(last_mac_event.payload.notification.event.class_b.state,
+		      RZI_LORAWAN_CLASS_B_IDLE);
 	inject_modem_event(status);
 	zassert_equal(mac_events, 6);
-	stop_backend();
+	end_capture();
 }
 
 ZTEST(rzi_usp_platform, test_unknown_txdone_and_device_time_status)
@@ -597,16 +902,15 @@ ZTEST(rzi_usp_platform, test_unknown_txdone_and_device_time_status)
 		.event_data.lorawan_mac_time.status = 0xff,
 	};
 
-	zassert_ok(start_backend());
+	begin_capture();
 	mac_events = 0;
 	inject_modem_event(time);
-	zassert_equal(mac_events, 1);
-	zassert_equal(last_mac_event.type, RZI_LORAWAN_BACKEND_ERROR);
-	zassert_equal(last_mac_event.error, -RZI_ERR_BAD_MESSAGE);
+	zassert_equal(mac_events, 0);
 	time.event_data.lorawan_mac_time.status = SMTC_MODEM_EVENT_MAC_REQUEST_NOT_ANSWERED;
 	inject_modem_event(time);
-	zassert_equal(last_mac_event.type, RZI_LORAWAN_BACKEND_LORAWAN_MAC_TIME);
-	zassert_equal(last_mac_event.lorawan_mac_time.status,
+	zassert_equal(last_mac_event.payload.notification.event.type,
+		      RZI_LORAWAN_EVENT_LORAWAN_MAC_TIME);
+	zassert_equal(last_mac_event.payload.notification.event.lorawan_mac_time.status,
 		      RZI_LORAWAN_EVENT_MAC_REQUEST_NOT_ANSWERED);
 
 	zassert_ok(rzi_lorawan_backend.base.send(1, payload, sizeof(payload),
@@ -615,10 +919,9 @@ ZTEST(rzi_usp_platform, test_unknown_txdone_and_device_time_status)
 		.event_type = SMTC_MODEM_EVENT_TXDONE,
 		.event_data.txdone.status = 0xff,
 	});
-	zassert_equal(mac_events, 3);
-	zassert_equal(last_mac_event.type, RZI_LORAWAN_BACKEND_ERROR);
-	zassert_equal(last_mac_event.error, -RZI_ERR_BAD_MESSAGE);
-	stop_backend();
+	zassert_equal(mac_events, 1);
+	zassert_false(rzi_lorawan_usp_tx_pending());
+	end_capture();
 }
 
 ZTEST_SUITE(rzi_usp_platform, NULL, NULL, NULL, NULL, NULL);

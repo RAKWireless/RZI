@@ -4,17 +4,17 @@ Status: normative
 
 <a id="surface"></a>
 
-These 11 headers declare 168 functions, counting getters/setters separately. Macros, enums, callback fields, private symbols, and the two AT headers are excluded. Counts include placeholders/conditional entries, not 168 supported operations.
+These 11 headers declare 165 functions, counting getters/setters separately. Macros, enums, callback fields, private symbols, and the two AT headers are excluded. Counts include placeholders/conditional entries, not 165 supported operations.
 
 | Service | Headers and counts | Total | Responsibility |
 | --- | --- | --- | --- |
 | Common | [init.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/init.h) (1), [version.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/version.h) (1), [err.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/err.h) (2) | 4 | Init, version, errors. |
-| LoRaWAN | [lorawan.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/lorawan.h) (115), [multicast.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/multicast.h) (5), [certification.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/certification.h) (4), [fuota.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/fuota.h) (6) | 130 | Activation, traffic, link control, packages, updates. |
-| Raw LoRa / FSK | [lora.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lora/lora.h) (18) | 18 | Configuration, traffic, tests. |
+| LoRaWAN | [lorawan.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/lorawan.h) (113), [multicast.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/multicast.h) (5), [certification.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/certification.h) (4), [fuota.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/fuota.h) (6) | 128 | Activation, traffic, link control, packages, updates. |
+| Raw LoRa / FSK | [lora.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lora/lora.h) (17) | 17 | Configuration, traffic, tests. |
 | Storage | [storage.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/storage/storage.h) (8) | 8 | Values, records, capacity. |
 | Power | [power.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/power/power.h) (6) | 6 | PM switch, references, sleep. |
 | Network Mode | [network_mode.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/network_mode.h) (2) | 2 | Persistent mode. |
-| Total | 11 headers | 168 | Service/foundation surface. |
+| Total | 11 headers | 165 | Service/foundation surface. |
 
 <a id="function-index"></a>
 
@@ -51,16 +51,13 @@ rzi_err_from_errno()
 </details>
 
 <details>
-<summary>lorawan/lorawan.h · 115 functions</summary>
+<summary>lorawan/lorawan.h · 113 functions</summary>
 
 ```text
 rzi_lorawan_register_callbacks()
 rzi_lorawan_unregister_callbacks()
 rzi_lorawan_set_region()
 rzi_lorawan_set_join_backoff_bypass()
-rzi_lorawan_init()
-rzi_lorawan_stop()
-rzi_lorawan_deinit()
 rzi_lorawan_get_state()
 rzi_lorawan_get_confirmed()
 rzi_lorawan_set_confirmed()
@@ -74,6 +71,8 @@ rzi_lorawan_get_app_eui()
 rzi_lorawan_set_app_eui()
 rzi_lorawan_get_app_key()
 rzi_lorawan_set_app_key()
+rzi_lorawan_get_nwk_key()
+rzi_lorawan_set_nwk_key()
 rzi_lorawan_get_gen_app_key()
 rzi_lorawan_set_gen_app_key()
 rzi_lorawan_get_dev_addr()
@@ -86,11 +85,11 @@ rzi_lorawan_get_activation()
 rzi_lorawan_set_activation()
 rzi_lorawan_get_join_backoff()
 rzi_lorawan_join()
-rzi_lorawan_cancel_join()
 rzi_lorawan_leave()
 rzi_lorawan_send()
 rzi_lorawan_get_link_check_mode()
 rzi_lorawan_request_link_check()
+rzi_lorawan_request_ping_slot_info()
 rzi_lorawan_get_device_time_enabled()
 rzi_lorawan_request_device_time()
 rzi_lorawan_get_network_time()
@@ -127,6 +126,7 @@ rzi_lorawan_get_lbt_rssi()
 rzi_lorawan_set_lbt_rssi()
 rzi_lorawan_get_lbt_scan_time()
 rzi_lorawan_set_lbt_scan_time()
+rzi_lorawan_get_prejoin_result()
 rzi_lorawan_get_adr_profile()
 rzi_lorawan_set_adr_profile()
 rzi_lorawan_get_nb_trans()
@@ -211,13 +211,11 @@ rzi_fuota_apply()
 </details>
 
 <details>
-<summary>lora/lora.h · 18 functions</summary>
+<summary>lora/lora.h · 17 functions</summary>
 
 ```text
 rzi_lora_register_callbacks()
-rzi_lora_init()
-rzi_lora_stop()
-rzi_lora_deinit()
+rzi_lora_set_modulation()
 rzi_lora_is_active()
 rzi_lora_get_config()
 rzi_lora_set_config()
@@ -225,6 +223,7 @@ rzi_lora_send()
 rzi_lora_receive()
 rzi_lora_receive_active()
 rzi_lora_poll()
+rzi_lora_get_rx_drops()
 rzi_lora_test_rssi()
 rzi_lora_test_get_rssi()
 rzi_lora_test_tone()

@@ -50,7 +50,7 @@ int rzi_lorawan_set_ping_slot_periodicity(uint8_t periodicity)
 	if (ops == NULL || ops->set_ping_slot_periodicity == NULL) {
 		return -RZI_ERR_NOT_SUPPORTED;
 	}
-	if (rzi_lorawan_backend.prejoin_region_rates) {
+	if (rzi_lorawan_backend.prejoin) {
 		return rzi_lorawan_prejoin_set(RZI_LORAWAN_PREJOIN_PING_SLOT_PERIODICITY,
 					       periodicity, NULL);
 	}

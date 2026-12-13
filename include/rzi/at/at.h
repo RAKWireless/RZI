@@ -109,42 +109,29 @@ struct rzi_at_io {
 };
 
 /**
- * @brief Register application AT commands.
- *
- * The array and all referenced command names and help strings must remain
- * valid for the lifetime of the AT service.
- *
- * @param commands Command array, or NULL when count is zero.
- * @param count Number of entries in commands.
- *
- * @retval 0 Commands registered.
- * @retval -RZI_ERR_ALREADY A command name is already registered.
- * @retval -RZI_ERR_INVALID The array, count, name, handler, or capacity is invalid.
- *
- * @note Thread context only. Register before the AT thread is running. The
- *       command table is not locked.
- */
-__must_check int rzi_at_register(const struct rzi_at_command *commands, size_t count);
-
-/**
  * @brief Initialize the process-wide AT service with an I/O binding.
  *
- * The I/O table is copied before this function returns. The object referenced
- * by io->user_data must remain valid for the service
- * lifetime.
+ * The service copies the I/O binding and borrows the application command
+ * array. Keep the descriptors, names, help strings and user data valid for
+ * the service lifetime. Command names must be unique across all groups.
  *
  * @param io Synchronous output binding.
+ * @param commands Optional array of application commands.
+ * @param count Number of commands. Pass NULL and 0 for built-ins only.
+ *
+ * @pre If the AT worker uses USP radio commands, rzi_init() has succeeded.
  *
  * @retval 0 Initialized.
- * @retval -RZI_ERR_INVALID io or write is NULL.
- * @retval -RZI_ERR_ALREADY The service has already been initialized.
+ * @retval -RZI_ERR_INVALID Invalid I/O, command array, name or handler.
+ * @retval -RZI_ERR_ALREADY The service is active or a command name is duplicated.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
  * @note Thread context only. Runtime stop and restart are not supported.
  *       Command-package or extension startup may also return a negative
  *       RZI_ERR_* from that package.
  */
-__must_check int rzi_at_init(const struct rzi_at_io *io);
+__must_check int rzi_at_init(const struct rzi_at_io *io, const struct rzi_at_command *commands,
+			     size_t count);
 
 /**
  * @brief Supply received bytes to the AT parser.

@@ -68,7 +68,7 @@ keep the system awake. Ordinary kernel CPU idle is distinct from STOP entry.
 
 | P2P activity | Required behavior |
 |---|---|
-| No RX and no TX | Permit low power; park the radio when no other radio owner needs it. |
+| No RX and no TX | Release the activity constraint; leave radio sleep and engine deadlines to USP. |
 | Timed or continuous RX enabled | Hold an activity PM reference for the entire receive operation. |
 | TX in progress | Hold an activity PM reference until completion, timeout, or cancellation. |
 | RX ends or is explicitly stopped | Release the RX reference once reception has actually stopped. |
@@ -161,8 +161,9 @@ Each matching `rzi_power_lock_put()` releases one. RZI tracks counts by
 owner so a mismatched release fails instead of unlocking somebody else's
 reference.
 Storage aborts before a write/delete when its reference cannot be acquired.
-Class C state and reference ownership are updated under the same config
-mutex, including releases on leave.
+Automatic Class C protection uses the [board policy](../api/power.md#pm-locks),
+independently of explicit lock references. Class changes and network leave
+serialize the update so a repeated notification cannot take a second reference.
 Without `CONFIG_PM`, only reference counts are tracked; these references
 do not restrict ordinary CPU idle or device runtime PM.
 

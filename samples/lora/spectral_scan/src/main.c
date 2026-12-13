@@ -5,6 +5,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/util.h>
+#include <rzi/init.h>
 #include <rzi/lora/lora.h>
 
 LOG_MODULE_REGISTER(rzi_spectral_scan, LOG_LEVEL_INF);
@@ -87,12 +88,18 @@ int main(void)
 	uint32_t sweep = 0;
 	int rc;
 
+	rc = rzi_init();
+	if (rc != 0) {
+		LOG_ERR("rzi_init failed: %s", rzi_err_str(rc));
+		return rc;
+	}
+
 	LOG_INF("RZI spectral scan: %d channels from %d Hz, %d Hz apart, %d samples each",
 		CONFIG_APP_SCAN_CHANNELS, CONFIG_APP_SCAN_START_HZ, CONFIG_APP_SCAN_STEP_HZ,
 		CONFIG_APP_SCAN_SAMPLES);
-	rc = rzi_lora_init(RZI_LORA_MOD_LORA);
+	rc = rzi_lora_set_modulation(RZI_LORA_MOD_LORA);
 	if (rc != 0) {
-		LOG_ERR("LoRa init failed: %s", rzi_err_str(rc));
+		LOG_ERR("Modulation selection failed: %s", rzi_err_str(rc));
 		return rc;
 	}
 	for (;;) {

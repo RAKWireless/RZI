@@ -30,7 +30,7 @@ The [RUI3 mapping](../compatibility/rui3-mapping.md#rui3-mapping) distinguishes 
 
 ## 1.3 Scope and evidence
 
-RZI 0.1.0 on USP / LBM and USP RAC has 168 declarations in 11 service/foundation headers. Counts include conditional functions and placeholders; declarations do not guarantee availability. See [Chapter 4](backend-coverage.md#coverage).
+RZI 0.1.0 on USP / LBM and USP RAC has 165 declarations in 11 service/foundation headers. Counts include conditional functions and placeholders; declarations do not guarantee availability. See [Chapter 4](backend-coverage.md#coverage).
 
 Call paths and support statements come from source inspection. Documentation builds do not validate firmware execution or hardware. Record test passes separately from the existence of test suites.
 
@@ -40,7 +40,7 @@ Call paths and support statements come from source inspection. Documentation bui
 | Baseline | Scope |
 | --- | --- |
 | SDK / backend | RZI 0.1.0; USP / LBM and USP RAC. Zephyr supplies the kernel and infrastructure. |
-| Public surface | 11 service/foundation headers, 168 declarations including conditional functions and placeholders. |
+| Public surface | 11 service/foundation headers, 165 declarations including conditional functions and placeholders. |
 | Source review | The original review used local HEAD `aee3710962502feb21438c65776e9ada6a5e833e` with working changes. This revision also reflects ABP simplification in `e3e0378`. These identifiers do not describe all uncommitted documentation. |
 | Historical digest | The original review recorded SHA-256 `538f7094ddffe50f57c6f1ec6ebad2ce03cd356fa7e25f79b2c10921a73ffc4f` over 65 selected headers, service/backend sources, and configurations. It is not a digest of the current tree. |
 | Dependencies | Revisions come from [west.yml](https://github.com/RAKWireless/RZI/blob/main/west.yml). Record board, region, final configuration, and patches with firmware builds. |
@@ -65,7 +65,7 @@ Dependency order: application -> public service -> private backend -> stack. Opt
 | Layer | Source | Responsibility | Boundary |
 | --- | --- | --- | --- |
 | Application | Native code, wrappers, adapters, [samples](https://github.com/RAKWireless/RZI/blob/main/samples/lorawan/periodical_uplink/src/main.c) | Scheduling, timeouts, retries. | Uses public APIs and combines returns with events. |
-| Service core | [Header](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/lorawan.h), [core](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c), [facades](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/api/lorawan_config.c) | Arguments, types, errors, configuration, state. | Calls private backends; cross-service clients use public APIs. The LoRaWAN dispatcher defers RESET and JOINED events when full and reports other dropped event types. |
+| Service core | [Header](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/lorawan.h), [core](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c), [facades](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/api/lorawan_config.c) | Arguments, types, errors, configuration, state. | Calls private backends; cross-service clients use public APIs. The dispatcher reserves space per type, reads downlinks from the modem FIFO and logs drops. See [callback delivery](../api/lorawan.md). |
 | Private backend | [LoRaWAN USP](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp.c), [Raw LoRa USP](https://github.com/RAKWireless/RZI/blob/main/src/lora/backend/lora_backend_usp.c), [LoRaWAN contract](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/lorawan_backend.h), [Raw LoRa contract](https://github.com/RAKWireless/RZI/blob/main/src/lora/backend/lora_backend.h) | Maps ops/events. | Uses [USP platform](https://github.com/RAKWireless/RZI/blob/main/src/usp/usp_platform.c), LBM/RAC. Vendor types stay private. Stacks own timing/sessions; boards own hardware. |
 | Optional service | [FUOTA](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/services/fuota/lorawan_fuota.c), [hooks](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan_service.h) | Additional feature state. | Receives private lifecycle/event hooks. |
 

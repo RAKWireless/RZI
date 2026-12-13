@@ -34,7 +34,7 @@ be read back. `query_tx_possible()` returns `0` when `size` fits the current dat
 rate. Class B ping-slot periodicity is 0–7. Channel masks are US915 / AU915
 only (72 channels, 5 or 6 words). The core stores the mask with the
 credentials and applies it at the next join, so the channel calls work before
-`rzi_lorawan_init()`.
+`rzi_lorawan_join()`.
 
 ## `include/rzi/lorawan/lorawan.h`
 
@@ -47,7 +47,6 @@ int rzi_lorawan_register_callbacks(const struct rzi_lorawan_callbacks *callbacks
 int rzi_lorawan_unregister_callbacks(const struct rzi_lorawan_callbacks *callbacks);
 int rzi_lorawan_set_region(enum rzi_lorawan_region region);
 int rzi_lorawan_set_join_backoff_bypass(bool enabled);
-int rzi_lorawan_init(enum rzi_lorawan_region region);
 int rzi_lorawan_get_dev_eui(uint8_t *eui, size_t len);
 int rzi_lorawan_set_dev_eui(const uint8_t *eui, size_t len);
 int rzi_lorawan_get_app_eui(uint8_t *eui, size_t len);
@@ -65,7 +64,6 @@ int rzi_lorawan_set_app_skey(const uint8_t *key, size_t len);
 int rzi_lorawan_get_activation(enum rzi_lorawan_activation *mode);
 int rzi_lorawan_set_activation(enum rzi_lorawan_activation mode);
 int rzi_lorawan_join(void);
-int rzi_lorawan_cancel_join(void);
 int rzi_lorawan_leave(void);
 int rzi_lorawan_send(uint8_t port, const uint8_t *data, size_t size,
                      enum rzi_lorawan_message_type type);
@@ -112,7 +110,7 @@ int rzi_lorawan_get_fixed_channel(uint32_t *frequency_hz);
 int rzi_lorawan_set_fixed_channel(uint32_t frequency_hz);
 
 int rzi_lorawan_get_last_rssi(int16_t *rssi_dbm);
-int rzi_lorawan_get_last_snr(int8_t *snr_quarter_db);
+int rzi_lorawan_get_last_snr(int8_t *snr_db);
 int rzi_lorawan_get_protocol_version(const char **version);
 int rzi_lorawan_get_net_id(uint32_t *net_id);
 int rzi_lorawan_get_dev_nonce(uint16_t *dev_nonce);
@@ -156,9 +154,10 @@ int rzi_lorawan_send_empty(bool with_port, uint8_t port,
                            enum rzi_lorawan_message_type type);
 ```
 
-`get_last_rssi` / `get_last_snr` are filled from the last application
-downlink. `get_protocol_version` comes from the selected backend. USP reads
-`smtc_modem_get_modem_version()` and returns `"LoRaWAN 1.0.4 (LBM <firmware>)"`.
+`get_last_rssi` (dBm) and `get_last_snr` (whole dB) use the latest application
+downlink. `get_protocol_version` comes from the selected backend. USP builds
+`"LoRaWAN 1.0.4 (LBM <firmware>)"` from `lora_basics_modem_version.h`.
+The query works before initialization and in modem test mode.
 
 ## LinkCheck and DeviceTime (`lorawan.h`)
 
@@ -218,7 +217,7 @@ Class C, multicast, and FUOTA. A NULL operation still returns
 | Duty-cycle enable | `smtc_modem_debug_set_duty_cycle_state()`; read via the modem state |
 | Channel mask, sub-band, fixed channel (US915 / AU915) | Yes (`usp/0003` patch) |
 | RSSI / SNR | Core downlink cache |
-| Protocol version | `"LoRaWAN 1.0.4 (LBM <firmware>)"` from `smtc_modem_get_modem_version()` |
+| Protocol version | `"LoRaWAN 1.0.4 (LBM <firmware>)"` from `lora_basics_modem_version.h` |
 | `query_tx_possible` / `is_busy` | TX size and busy |
 | DevNonce | Managed by LBM. Explicit reads and writes return `-RZI_ERR_NOT_SUPPORTED` once the service is ready. |
 | Class B ping-slot / state | Yes; beacon fields `-RZI_ERR_NOT_SUPPORTED` |
@@ -256,18 +255,18 @@ commands, RAK3172 `AT+UID`, and transparent / binary API modes.
 
 | Group | RUI3 | RZI | Status | Note |
 |---|---|---|---|---|
-| Lifecycle | `service_lora_init` | `rzi_lorawan_init` | present | Region is the argument |
+| Lifecycle | `service_lora_init` | `rzi_init` and `rzi_lorawan_set_region` | present | Explicit region selection after shared startup |
 | Lifecycle | `service_lora_get/set_band` | `rzi_lorawan_get/set_region` | limited | No EU433 / LA915 enum |
 | Lifecycle | `service_lora_region_isActive` | — | missing | No public “region compiled in?” probe |
 | Lifecycle | `service_lora_set_lora_default` | `rzi_lorawan_clear_settings`; `ATR` / `AT+FACTORY` | limited | Clears persisted service settings; reboot to reload defaults |
 | Credentials | `get/set` AppEUI, AppKey, DevEUI, DevAddr, NwkSKey, AppSKey | `rzi_lorawan_get/set_*` | present | AppEUI is the JoinEUI. GenAppKey is separate. OTAA DevAddr, NwkSKey, and AppSKey are read from the stack after join |
 | Credentials | `get/set_nwk_id` | `rzi_lorawan_get/set_net_id` | limited | Setter stores a fallback; active session NetID wins |
 | Credentials | `get_McRoot_key` | AT `MCROOTKEY` | AT-only | |
-| Join / send | `service_lora_join` | `rzi_lorawan_join` / `rzi_lorawan_cancel_join` | partial | Start and cancel use separate C APIs. The backend owns retry policy. |
+| Join / send | `service_lora_join` | `rzi_lorawan_join` / `rzi_lorawan_leave` | partial | Leave stops retries or ends the session. The backend owns retry policy. |
 | Join / send | `get/set_njm`, `get_njs` | `rzi_lorawan_get/set_activation`; `rzi_lorawan_is_joined` | present | `AT+NJM` maps 0/1 onto the activation enum |
-| Join / send | `get/set_nwm` | `rzi_lora_init/stop`; AT `NWM` | AT-only | P2P vs LoRaWAN is not LoRaWAN ABI |
+| Join / send | `get/set_nwm` | `rzi_lora_set_modulation`; AT `NWM` | AT-only | Dual-service preference selects P2P modulation and preserves the LoRaWAN session |
 | Join / send | `get/set_retry`, `get/set_cfm`, `get_cfs` | `rzi_lorawan_get/set_retries`, `get/set_confirmed`; AT `CFS` | limited | Shared persisted policy; CFS remains AT-owned |
-| Join / send | `get/set_join_start`, `auto_join*` | `rzi_lorawan_join` / `rzi_lorawan_cancel_join` | partial | AT keeps the input format. The three trailing policy fields are ignored. |
+| Join / send | `get/set_join_start`, `auto_join*` | `rzi_lorawan_join` / `rzi_lorawan_leave` | partial | AT keeps the input format. The three trailing policy fields are ignored. |
 | Join / send | `service_lora_send` | `rzi_lorawan_send` | present | Confirm flag comes from AT context |
 | Join / send | `get_last_recv` | AT `RECV` | AT-only | |
 | Join / send | `service_lora_lptp_send` | AT `LPSEND` | missing | LPSEND is one frame, max 242, not LPTP |
@@ -284,7 +283,7 @@ commands, RAK3172 `AT+UID`, and transparent / binary API modes.
 | Network | `systemMaxRxError` | — | missing | Internal RX-window calibration |
 | Channels | mask | `channel_mask` | limited | US915 / AU915; applied at the next join |
 | Channels | CHE, CHS | `sub_band`, `fixed_channel` | limited | US915 / AU915; views of the channel mask |
-| Info | RSSI, SNR, version | matching getters | present | SNR is quarter-dB in C, AT prints dB |
+| Info | RSSI, SNR, version | matching getters | present | C and AT report SNR in whole dB. |
 | Info | ARSSI | — | missing | Channel RSSI scan not provided |
 | Class B | ping slot, beacon freq/time/DR, BGW, state, force stop | matching getters/setters | present | |
 | Class B | `get_local_time` UTC text | `get_network_time` / AT `LTIME` | limited | GPS seconds, not RUI UTC string |
@@ -293,7 +292,7 @@ commands, RAK3172 `AT+UID`, and transparent / binary API modes.
 | Multicast | add / remove / list / clear | `rzi_lorawan_*_multicast_session` | present | |
 | Power | `suspend` / `resume` | `rzi_power_sleep` / `set_policy` | present | Different names |
 | FUOTA | RUI LmHandler FUOTA packages | `rzi_fuota_*` | limited | ChirpStack dual-slot, not LoRa Alliance FUOTA |
-| P2P | `p2p_init/config/send/recv` | `rzi_lora_init/set_config/send/receive` | present | USP runs P2P as RAC transactions below LoRaWAN priority |
+| P2P | `p2p_init/config/send/recv` | `rzi_lora_set_modulation/set_config/send/receive` | present | USP runs P2P as RAC transactions below LoRaWAN priority |
 | P2P | freq/SF/BW/CR/preamble/power/IQ/sync/CAD/FSK | `rzi_lora_get/set_config` | present | |
 | P2P | `check_runtime_*` validators | inside `set_config` | missing | No standalone validator APIs |
 | P2P | crypto enable/key/IV | `config.encrypt/key/iv` | limited | XOR of key+IV, not AES-CTR |

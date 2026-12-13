@@ -49,18 +49,16 @@ value returned by an API.
 | `RZI_ERR_DENIED` | 1016 | Caller is not allowed to perform this operation |
 | `RZI_ERR_INVALID_STATE` | 1017 | Service lifecycle does not allow this operation |
 
-`RZI_ERR_ALREADY` means the requested state or object is already present:
-a second `init`, or a duplicate AT command name. A setting
-changed after `rzi_lorawan_init` returns `RZI_ERR_INVALID_STATE`. `RZI_ERR_NO_DEVICE` means the hardware
+`RZI_ERR_ALREADY` can indicate a duplicate command or callback registration.
+A region change during activation or an active session returns `RZI_ERR_BUSY`.
+`RZI_ERR_NO_DEVICE` means the hardware
 device is missing. An adapter or service that is not active returns
 `RZI_ERR_NOT_READY`.
 
-Each public function documents the subset it actually returns. Asynchronous
-events use the same catalog. `ERROR` carries a negative `RZI_ERR_*`.
-For `JOINFAIL`, zero in `rzi_lorawan_event.error` means the
-failure reason was unavailable. For `LORAWAN_MAC_TIME` and `TXDONE`,
-zero means success and a negative value carries the corresponding error.
-`TXDONE` stores that code in `rzi_lorawan_tx_result.error`.
+Each public function documents the subset it returns. LoRaWAN reports an
+accepted uplink's result in `event->txdone.status` and any associated error
+in `event->txdone.error`. JOINFAIL has no payload. LORAWAN_MAC_TIME uses the
+MAC answer status. RZI logs internal event processing failures.
 
 ## Backend mapping
 

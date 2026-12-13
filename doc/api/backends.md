@@ -13,7 +13,8 @@ Remove `CONFIG_RZI_LORAWAN_BACKEND_ZEPHYR`, its worker settings, and
 `CONFIG_LORA_MODULE_BACKEND_LORAMAC_NODE` selection and
 `CONFIG_LORAWAN_REGION_*` settings. Keep `CONFIG_LORA=n` and
 `CONFIG_LORAWAN=n`. Use the product board's USP transceiver binding
-and select the LoRaWAN region with `rzi_lorawan_init()`.
+and call `rzi_init()` before selecting the LoRaWAN region with
+`rzi_lorawan_set_region()`.
 Reconfigure in a fresh build directory. Explicit USP selections remain valid.
 
 USP manages OTAA DevNonce in its own modem context. RZI has no importer
@@ -85,10 +86,10 @@ USP / LoRa Basics Modem is the reference. The private contract in
 - owns the protocol state: joined state, current data rate, busy state
   (`is_busy` is mandatory) and the enabled uplink data rates for the region
   (`get_enabled_data_rates`). The service keeps no shadow copies;
-- reports stack-side event loss as `ERROR` with `-RZI_ERR_OVERFLOW`;
+- logs modem event losses and missing downlink frames internally;
 - sets `RZI_LORAWAN_CAP_CLASS_B`, `RZI_LORAWAN_CAP_MULTICAST`, and
   `RZI_LORAWAN_CAP_FUOTA` exactly when the matching ops table is non-NULL.
-  `rzi_lorawan_init()` asserts this. Class C has a capability bit and no ops
+  `rzi_init()` asserts this. Class C has a capability bit and no ops
   table. USP derives those bits from `CONFIG_LORA_BASICS_MODEM_CLASS_B`,
   `_CLASS_C`, `_MULTICAST`, and `CONFIG_RZI_LORAWAN_FUOTA`. Network, session,
   MAC, and certification tables have no capability bit; a NULL table makes
@@ -115,25 +116,38 @@ LoRaWAN backend and the raw LoRa backend. It is backend support, not a feature
 module: it has no public header under `include/rzi/`, and `src/usp/` is on the
 library include path so backends write `#include "usp_platform.h"`.
 
-- `rzi_usp_init()` validates the radio and modem and runs platform, RAC, and
-  modem initialization once; failed initialization remains retryable;
-- `rzi_usp_acquire()` / `rzi_usp_release()` reference-count LoRaWAN and raw
-  LoRa users. The final release sleeps the radio and parks the USP engine;
-  the next acquire resumes it without repeating vendor initialization;
+- `rzi_init()` prepares the shared engine and attaches all selected services.
+  It consumes the startup RESET under the USP lock. A failed start can be
+  retried by calling `rzi_init()` again.
+- Services stay attached. The engine waits for events and deadlines between
+  operations.
 - `rzi_usp_lock()` / `rzi_usp_unlock()` take the recursive `rac_api_mutex`;
   unlock wakes the USP thread so queued requests run promptly;
-- `rzi_usp_set_event_handler()` routes LBM events to the LoRaWAN backend. An
-  undelivered RESET is replayed once with its original payload. Reattaching
-  after that event was delivered configures the service without replaying
-  RESET again;
+- the build selects the LoRaWAN event path before modem startup. Raw LoRa
+  uses RAC and needs no LBM event handler. LoRaWAN configures the selected
+  region and join backoff before enabling event delivery. Resets while
+  LoRaWAN is inactive are not replayed;
 - `rzi_usp_result()` is the single LBM-to-`RZI_ERR_*` mapping.
 
-The LoRaWAN-only LBM internals stay with the LoRaWAN backend.
-`src/lorawan/backend/usp/lorawan_backend_usp_lbm.h` declares the few
-LBM-internal functions it calls. `lbm_checks.cmake` in that directory checks
-their prototypes against the LBM sources and fails the build if LBM changes
-them. It also stops the build when the `usp/0003` patch
-(`smtc_modem_set_channel_mask()`) is missing.
+### LoRaWAN backend source layout
+
+The files in `src/lorawan/backend/usp/` share the `lorawan_backend_usp` prefix.
+
+| File | Responsibility |
+| --- | --- |
+| `lorawan_backend_usp.c` | Configure the region, attach the service, manage activation, submit uplinks and assemble the operation tables. |
+| `_event.c` | Route modem events, track pending uplinks and drain downlinks when the dispatcher requests them. |
+| `_class.c` | Select Class A/B/C and track Class B readiness and ping slots. |
+| `_network.c` | Configure ADR, data rates and channel access, monitor link state and check transmit limits. |
+| `_mac.c` | Submit MAC requests and translate their results. |
+| `_session.c` | Read the active device address and session keys. |
+| `_multicast.c`, `_certification.c`, `_fuota.c` | Implement the corresponding optional operations and package callbacks. |
+| `_priv.h` | Declare shared backend helpers and operation tables. |
+| `_lbm.c`, `_lbm.h` | Access modem internals for region capabilities, activation and duty cycle. The header also declares the internal LBM functions used directly by the backend. |
+
+`lbm_checks.cmake` compiles `lorawan_backend_usp_lbm.c` with the modem target
+so it sees the same private headers and region definitions as LBM. It checks
+the selected LBM prototypes and requires the `usp/0003` channel mask patch.
 
 ## Boot configuration
 

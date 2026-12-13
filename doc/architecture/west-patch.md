@@ -48,10 +48,15 @@ exclusively for external SX126x radios. `0006`
 replaces the deprecated `<zephyr/sys_clock.h>` include and
 `SPI_OP_MODE_MASTER` on Zephyr 4.5. `usp/0001` exports session keys
 from the software secure element. The LR11xx crypto engine cannot export key
-material and returns an error. `usp/0002` turns the SX126x frequency-limit
-redefinition in `ral_sx126x.h` into `#if`/`#else`; upstream's redefinition is
-a warning that twister's `-Werror` turns into a build failure on every SX1262
-board. `usp/0003` adds `smtc_modem_set_channel_mask()` and
+material and returns an error. `usp/0002` selects the frequency limits in
+`ral_sx126x.h` without redefining macros under `-Werror`. The STM32WL
+integrated radio uses the same 150-960 MHz range as SX1261 and SX1262.
+The patch checks `CONFIG_DT_HAS_ST_STM32WL_SUBGHZ_RADIO_ENABLED` because
+the STM32WL driver defines only the generic `SX126X` radio family. This
+allows 868.1 MHz LoRa P2P on STM32WL while keeping the SX1268 limit at
+810 MHz.
+
+`usp/0003` adds `smtc_modem_set_channel_mask()` and
 `smtc_modem_get_channel_mask()`. The upstream API has no way to limit the
 US915, AU915 or CN470 channels before join. The patch ANDs the user mask into
 every default channel mask (join, the post-join defaults, and the CN470

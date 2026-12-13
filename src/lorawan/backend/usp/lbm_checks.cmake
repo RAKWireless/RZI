@@ -1,11 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless
 # SPDX-License-Identifier: Apache-2.0
 
-set(RZI_LBM_CORE_DIR ${ZEPHYR_USP_MODULE_DIR}/protocols/lbm_lib/smtc_modem_core)
+set(RZI_LBM_DIR ${ZEPHYR_USP_MODULE_DIR}/protocols/lbm_lib)
+set(RZI_LBM_CORE_DIR ${RZI_LBM_DIR}/smtc_modem_core)
 set(RZI_LBM_SE_DIR ${RZI_LBM_CORE_DIR}/smtc_modem_crypto/smtc_secure_element)
-zephyr_library_include_directories(${RZI_LBM_SE_DIR})
+zephyr_library_include_directories(${RZI_LBM_DIR} ${RZI_LBM_SE_DIR})
 
-# lorawan_backend_usp_lbm.h repeats these prototypes; keep them in sync with LBM.
+# Check the LBM signatures used by the backend against the selected modem version.
 function(rzi_check_lbm_prototype header regex)
   set(path ${RZI_LBM_CORE_DIR}/${header})
   if(NOT EXISTS ${path})
@@ -37,15 +38,15 @@ rzi_check_lbm_prototype(lorawan_packages/fragmented_data_block_transport/lorawan
 rzi_check_lbm_prototype(smtc_modem_crypto/smtc_secure_element/smtc_secure_element.h
   "^smtc_se_return_code_t smtc_secure_element_get_key\\( smtc_se_key_identifier_t key_id")
 
-file(STRINGS ${RZI_LBM_CORE_DIR}/../smtc_modem_api/smtc_modem_api.h found
+file(STRINGS ${RZI_LBM_DIR}/smtc_modem_api/smtc_modem_api.h found
      REGEX "^smtc_modem_return_code_t smtc_modem_set_channel_mask\\(")
 if(NOT found)
   message(FATAL_ERROR "smtc_modem_set_channel_mask() is missing from USP. "
                       "Apply the RZI patches: west patch -sm rzi apply (see rzi/doc/west-patch.md).")
 endif()
 
-# Use the module's own include paths and region compile definitions.
-function(rzi_attach_region_bridge source)
+# Compile private LBM accesses with the modem's own headers and region definitions.
+function(rzi_attach_lbm_bridge source)
   get_property(libs GLOBAL PROPERTY ZEPHYR_LIBS)
   foreach(lib IN LISTS libs)
     get_target_property(dir ${lib} SOURCE_DIR)
@@ -54,7 +55,7 @@ function(rzi_attach_region_bridge source)
       return()
     endif()
   endforeach()
-  message(FATAL_ERROR "Could not locate the USP modem target for the region bridge")
+  message(FATAL_ERROR "Could not locate the USP modem target for the LBM bridge")
 endfunction()
 cmake_language(EVAL CODE
-  "cmake_language(DEFER DIRECTORY \"${CMAKE_SOURCE_DIR}\" CALL rzi_attach_region_bridge \"${CMAKE_CURRENT_LIST_DIR}/lorawan_backend_usp_region.c\")")
+  "cmake_language(DEFER DIRECTORY \"${CMAKE_SOURCE_DIR}\" CALL rzi_attach_lbm_bridge \"${CMAKE_CURRENT_LIST_DIR}/lorawan_backend_usp_lbm.c\")")

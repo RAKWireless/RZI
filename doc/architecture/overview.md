@@ -35,6 +35,19 @@ RZI is not a Zephyr distribution, a board fork, or another copy of LoRa Basics
 Modem. It does not replace Zephyr drivers and does not expose Semtech or backend
 headers as part of its public contract.
 
+### Build-time configuration and runtime state
+
+Choose fixed features at build time, keep immutable tables in flash where
+the target permits, and allocate RAM for the state that changes at runtime.
+
+For example, the AT dispatcher reads built-in command groups directly from
+read-only storage. An application can supply its own command array at startup.
+The service retains the array pointer and count, so adding a command to that
+array does not require another slot in a RAM registry.
+
+See the [coding rules for build-time configuration and runtime state](../development/coding-standards.md#23-build-time-configuration-and-runtime-state)
+and the [application command example](../api/at-framework.md#extending-commands).
+
 ## 2. Repository and workspace model
 
 The supported customer topology is an application-as-manifest west workspace:
@@ -213,11 +226,12 @@ include/rzi/
 ```
 
 `err.h`, `init.h`, `version.h`, `network_mode.h`, and the lorawan, at, storage,
-and power headers are implemented. `rzi_init()` eagerly prepares parameter-free shared
-infrastructure such as storage so applications can fail early during boot.
+and power headers are implemented. `rzi_init()` prepares storage and the
+shared USP engine when enabled. USP radio applications must call it before
+starting either service.
 Services that require application configuration or own active hardware
-resources retain independent lifecycle APIs. Shared dependencies may also
-initialize lazily. `diagnostics/diagnostics.h` is still planned.
+resources retain independent lifecycle APIs. `diagnostics/diagnostics.h`
+is still planned.
 
 ## 6. LoRaWAN service
 
@@ -230,20 +244,34 @@ The current `include/rzi/lorawan/lorawan.h` supports:
 - confirmed and unconfirmed uplink requests;
 - joined-state query;
 - one typed public event callback for join, send, downlink, state, MAC-command,
-  error, and Class B results;
+  and Class B results;
 - capability bits for Class B, Class C, multicast, and FUOTA;
 - multiple callback subscribers, one modem instance, and one outstanding uplink;
-- a fixed-size private event queue with overflow reporting.
+- a fixed-size private event queue with internal overflow logging.
 
 `src/lorawan/lorawan.c` validates requests and dispatches copied backend events
 to subscribers outside the modem callback context. The private contract in
 `src/lorawan/backend/lorawan_backend.h` is implemented by one source under
 `src/lorawan/backend/`. Optional capability groups are typed ops tables hung
 directly on that contract; a NULL pointer means the backend does not implement
-the group. Optional services attach through `rzi_lorawan_register_service()` in
-`src/lorawan/lorawan_service.h`. The LoRaWAN service fans those hooks out after
-start and on every dispatched event; it does not name FUOTA or include service
-headers.
+the group. Optional services use `RZI_LORAWAN_SERVICE_DEFINE()` from
+`src/lorawan/lorawan_service.h` to place their hooks in a read-only Zephyr
+iterable section. The core walks this section for lifecycle and event hooks.
+It holds no registry lock and needs no runtime registration or table copies.
+
+The shared startup path uses `radio_init_lock` to serialize calls to
+`rzi_init()`. The LoRaWAN core uses `lorawan_session_lock` for join, leave,
+uplink submission, session settings and cached downlink measurements.
+Successful leave advances `join_generation` under the session lock without
+waiting for the dispatcher. A single dispatcher delivers events in queue
+order. It copies the subscriber table under a separate spinlock and checks
+the generation before delivering each JOINED or JOINFAIL callback. Public
+subscribers run without either lock.
+
+FUOTA checks the JOINED generation under the same session lock before
+starting clock synchronization or sending a keepalive. This prevents delayed
+work from starting a modem operation on a later session.
+
 FUOTA operations live in `src/lorawan/backend/ops/lorawan_fuota_ops.h` with the
 other backend ops tables.
 See [lorawan-api.md](../api/lorawan.md) for the normative API and concurrency
@@ -283,15 +311,13 @@ The state is updated before `STATE_CHANGED` is dispatched, and
 `rzi_lorawan_get_state()` maps the internal idle and joining phases to the public `NOT_JOINED` state. Backend-specific
 `active` or `joined` fields remain private implementation details.
 
-Service lifecycle uses `init` / `stop` / `deinit`: `stop` drains callbacks and
-retains configuration and subscribers for restart; `deinit` additionally
-releases backend references and application callback tables. The USP platform
-reference-counts LoRaWAN and raw LoRa users, sleeping the radio and parking its
-engine after the final release.
+The application calls `rzi_init()` once. Enabled radio services stay
+attached until reset. Leaving a session or ending reception preserves the
+subscriptions. The modem and RAC share the radio and wait between operations.
 
 AT and FUOTA subscribe through the same dispatcher. Applications may
-register additional subscribers. Queue overflow is reported with
-`error(-RZI_ERR_OVERFLOW)`.
+register additional subscribers. The dispatcher logs queue overflow after releasing
+the queue lock.
 
 ## 7. Backend strategy
 
@@ -361,14 +387,14 @@ The implementation separates protocol processing, command packages, and I/O:
 src/at/
 ├── at.c                     lifecycle, RX queue, execution thread, output
 ├── at_parser.c              RUI3 line grammar and line editing
-├── at_registry.c            command registration
+├── at_registry.c            static command groups and package hooks
 ├── at_priv.h                cross-file private contract
 ├── commands/
 │   ├── at_system.c          system command package
 │   ├── at_network_mode.c    shared AT+NWM state
 │   └── lorawan/
 │       ├── at_lorawan.c
-│       │                         package state, callbacks, NVM, registration
+│       │                         package state, callbacks and NVM
 │       ├── at_lorawan_priv.h
 │       │                         private command-package contract
 │       ├── at_lorawan_key_id.c
@@ -397,7 +423,9 @@ allowed operations, and handlers have one source of truth.
 `CONFIG_RZI_AT` does not depend on LoRaWAN or UART. Command packages such as
 `CONFIG_RZI_AT_COMMAND_LORAWAN` depend only on the RZI service they expose, and
 adapters such as `CONFIG_RZI_AT_ADAPTER_UART` are selected independently.
-Applications may register static-lifetime commands before `rzi_at_init()`.
+Each enabled package exposes read-only command groups. The AT service
+accepts one optional application command array at initialization. See
+[Extending commands](../api/at-framework.md#extending-commands).
 
 ## 10. Configuration and NVM
 

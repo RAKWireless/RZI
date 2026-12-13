@@ -37,7 +37,7 @@ Local checks:
 ```bash
 tools/ci/check-style.sh
 tools/ci/check-style.sh --fix
-ZEPHYR_BASE=<zephyr-checkout> tools/ci/check-compliance.sh origin/main..HEAD
+ZEPHYR_BASE=<zephyr-checkout> tools/ci/check-compliance.sh origin/develop..HEAD
 tools/docs/generate-doxygen.sh
 reuse lint
 tools/sbom/generate-sbom.sh --allow-dirty
@@ -141,6 +141,33 @@ If `stop` or `deinit` fails, ownership and the last usable lifecycle state MUST
 remain retryable. An API that waits for its own dispatcher MUST reject calls
 from that dispatcher's callbacks rather than deadlock.
 
+### 2.3 Build-time configuration and runtime state
+
+RZI SHOULD resolve fixed choices at build time and keep immutable data in
+read-only storage. Reserve RAM for changing state, working buffers and data
+that hardware or timing constraints require in RAM.
+
+- Select features and backends with Kconfig. Describe fixed hardware wiring
+  in Devicetree. Read physical inputs such as the RAK3172 band strap at
+  startup and validate user settings against the detected hardware.
+- Use `static const` for file-local command descriptors, operation tables and
+  lookup tables. Build version strings from the selected dependency's version
+  macros. Reuse a backend's existing validation when it covers the same
+  constraint.
+- Prefer static tables for fixed extensions. When an application supplies
+  its own immutable table at initialization, retain a pointer and count if
+  the lifetime permits. Document who owns the table and how long it must
+  remain valid.
+- Initialize resident services once. Keep service readiness separate from
+  transient operations such as joining a network or receiving a frame.
+  Ending an operation SHOULD leave the service available for the next one.
+- Protect shared mutable state and operations that must run together.
+  Reading an immutable table alone needs no lock. Calling a function from
+  that table may still require exclusive access to a device.
+
+When reporting RAM savings, compare the linked images for the same board
+and configuration. The linker map shows where the target places each table.
+
 ## 3. Naming
 
 ### 3.1 General rules
@@ -215,7 +242,7 @@ for example `rzi_init()` and `rzi_get_network_mode()`. Do not invent a service
 prefix just to fit the service-specific form.
 
 ```c
-rzi_lorawan_init()
+rzi_init()
 rzi_lorawan_join()
 rzi_lorawan_send()
 rzi_lorawan_register_callbacks()
@@ -225,10 +252,9 @@ rzi_at_uart_init()
 
 - Use `init` to bring up a service. Do not expose a separate `start`
   operation unless initialization and processing are distinct lifecycle
-  phases. `rzi_init()` is limited to parameter-free shared infrastructure
-  that is safe to initialize eagerly and repeatedly. LoRaWAN, raw LoRa, AT,
-  and other services requiring configuration or active resources own their
-  service-specific initialization.
+  phases. `rzi_init()` prepares shared infrastructure and attaches the
+  enabled LoRaWAN and raw LoRa services once. Keep radio transactions
+  explicit. Initialize AT separately with the application transport.
 - Use `stop` to end active processing while retaining configuration,
   subscribers, and resources intended for restart. Use `deinit` only when it
   additionally releases backend resources or callback references. A successful
@@ -285,7 +311,7 @@ include/rzi/power/power.h      -> RZI_POWER_POWER_H
 - Backend operation implementations should use `<backend>_<operation>()`,
   for example `usp_init()` and `usp_send()`.
 - Booleans use predicates: `is_initialized`, `has_event`, `enabled`.
-- Name collections and bit masks explicitly: `lock_counts` for an array
+- Name collections and bit masks explicitly: `power_lock_refs` for an array
   of counts and `lock_mask` for a set of PM lock identities.
 - Include units in time values: `_ms`, `_us`, or `_ticks`. Distinguish an
   absolute deadline (`deadline_ticks`) from a relative duration
@@ -306,7 +332,7 @@ Choose helper verbs according to their behavior:
   `select_channel()`. Keep selection separate from applying
   the result when they are separate operations.
 - `update_<noun>()` synchronizes or changes existing state, for example
-  `update_class_c_power_locked()`.
+  `update_class_b_readiness()`.
 - `acquire_<noun>()` and `release_<noun>()` name paired resource or
   constraint operations.
 - `init_<noun>()` initializes state. The noun may be omitted when the file
@@ -319,7 +345,7 @@ comment or the function contract. Do not add `_locked` merely because a
 function acquires a lock internally. For example:
 
 ```c
-/* Helpers ending in _locked require the caller to hold power_lock. */
+/* Helpers ending in _locked require the caller to hold power_policy_lock. */
 static uint32_t get_lock_mask_locked(void);
 ```
 
@@ -483,11 +509,10 @@ line. Each commit ends with `Signed-off-by: Name <email>`. `git commit -s`
 adds that line from the configured committer. The local hook rejects a
 commit whose author line does not match that trailer. CI does not.
 
-PR branches are updated with rebase rather than merge. Merge through
-**Create a merge commit**, **Rebase and merge**, or **Squash and merge** after
-the applicable review requirements and a passing `CI required` gate. The designated maintainer has a PR-only review exception;
-CI still applies. See [CONTRIBUTING.md](https://github.com/RAKWireless/RZI/blob/main/CONTRIBUTING.md) for commands and
-[maintainer-workflow.md](maintainer-workflow.md) for repository protections.
+Rebase only short-lived branches onto their PR base. Keep `develop` and
+`main` intact. Follow the [branch workflow](maintainer-workflow.md#branch-workflow)
+for merge methods and the [contribution guide](https://github.com/RAKWireless/RZI/blob/main/CONTRIBUTING.md)
+for commands. All PRs require a passing `CI required` check.
 
 ## 10. Review checklist
 
@@ -507,6 +532,9 @@ CI still applies. See [CONTRIBUTING.md](https://github.com/RAKWireless/RZI/blob/
       radio drivers directly.
 - [ ] AT transport and system-platform exceptions remain in their owning
       adapter or system-command implementation.
+- [ ] [Build-time configuration and runtime state](coding-standards.md#23-build-time-configuration-and-runtime-state)
+      are separated. Each RAM copy, runtime registration step and lock has a
+      specific purpose.
 - [ ] Each service lifecycle has one authoritative service-core state; backend
       flags do not become a second public state source.
 - [ ] AT command names have no `AT+` and are uppercase ASCII.

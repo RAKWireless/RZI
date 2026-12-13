@@ -5,18 +5,16 @@
 #include <zephyr/sys/atomic.h>
 #include <zephyr/ztest.h>
 
+#include <rzi/init.h>
 #include <rzi/lorawan/lorawan.h>
 
-extern int fake_stop_calls;
-extern int fake_stop_error;
-extern int fake_deinit_calls;
-extern int fake_deinit_error;
+extern bool fake_join_hold;
 extern bool fake_start_error_event;
 
 struct callback_stats {
 	atomic_t joined;
-	atomic_t try_stop;
-	atomic_t stop_result;
+	atomic_t try_leave;
+	atomic_t leave_result;
 };
 
 static void on_event(const struct rzi_lorawan_event *event, void *user_data)
@@ -25,8 +23,8 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 
 	if (event->type == RZI_LORAWAN_EVENT_JOINED) {
 		atomic_inc(&stats->joined);
-		if (atomic_cas(&stats->try_stop, 1, 0)) {
-			atomic_set(&stats->stop_result, rzi_lorawan_stop());
+		if (atomic_cas(&stats->try_leave, 1, 0)) {
+			atomic_set(&stats->leave_result, rzi_lorawan_leave());
 		}
 	}
 }
@@ -57,62 +55,46 @@ static void wait_for_count(const atomic_t *value, atomic_val_t expected)
 	zassert_equal(atomic_get(value), expected);
 }
 
-ZTEST(rzi_lorawan_lifecycle, test_stop_restart_and_deinit_contract)
+ZTEST(rzi_lorawan_lifecycle, test_resident_service_and_region_windows)
 {
 	struct callback_stats stats = {0};
 	const struct rzi_lorawan_callbacks callbacks = {
 		.on_event = on_event,
 		.user_data = &stats,
 	};
-	zassert_ok(rzi_lorawan_set_join_backoff_bypass(true));
-	zassert_ok(rzi_lorawan_register_callbacks(&callbacks));
-	atomic_set(&stats.try_stop, 1);
-	zassert_ok(rzi_lorawan_init(RZI_LORAWAN_REGION_US_915));
-	/* init() blocks until the backend is configured. */
-	wait_for_state(RZI_LORAWAN_STATE_NOT_JOINED);
-	zassert_ok(rzi_lorawan_join());
-	wait_for_count(&stats.joined, 1);
-	zassert_equal(atomic_get(&stats.stop_result), -RZI_ERR_DENIED);
-
-	fake_stop_error = -RZI_ERR_BUSY;
-	zassert_equal(rzi_lorawan_stop(), -RZI_ERR_BUSY);
-	zassert_equal(fake_stop_calls, 1);
-	wait_for_state(RZI_LORAWAN_STATE_JOINED);
-
-	fake_stop_error = 0;
-	zassert_ok(rzi_lorawan_stop());
-	zassert_equal(fake_stop_calls, 2);
-	wait_for_state(RZI_LORAWAN_STATE_NOT_READY);
-	zassert_ok(rzi_lorawan_stop());
-	zassert_equal(fake_stop_calls, 2);
-
-	zassert_ok(rzi_lorawan_init(RZI_LORAWAN_REGION_US_915));
-	wait_for_state(RZI_LORAWAN_STATE_NOT_JOINED);
-	fake_deinit_error = -RZI_ERR_IO;
-	zassert_equal(rzi_lorawan_deinit(), -RZI_ERR_IO);
-	zassert_equal(fake_stop_calls, 3);
-	zassert_equal(fake_deinit_calls, 1);
-	wait_for_state(RZI_LORAWAN_STATE_NOT_READY);
-
-	fake_deinit_error = 0;
-	zassert_ok(rzi_lorawan_deinit());
-	zassert_equal(fake_stop_calls, 3);
-	zassert_equal(fake_deinit_calls, 2);
-
-	zassert_ok(rzi_lorawan_init(RZI_LORAWAN_REGION_US_915));
-	wait_for_state(RZI_LORAWAN_STATE_NOT_JOINED);
-	zassert_ok(rzi_lorawan_deinit());
+	enum rzi_lorawan_region region;
 
 	zassert_ok(rzi_lorawan_register_callbacks(&callbacks));
 	fake_start_error_event = true;
-	/* A startup error fails init() and releases the backend for a retry. */
-	zassert_equal(rzi_lorawan_init(RZI_LORAWAN_REGION_US_915), -RZI_ERR_IO);
+	zassert_equal(rzi_init(), -RZI_ERR_IO);
 	wait_for_state(RZI_LORAWAN_STATE_NOT_READY);
-	zassert_ok(rzi_lorawan_set_region(RZI_LORAWAN_REGION_US_915));
+	zassert_equal(rzi_lorawan_set_region(RZI_LORAWAN_REGION_US_915), -RZI_ERR_NOT_READY);
 	fake_start_error_event = false;
-	zassert_ok(rzi_lorawan_init(RZI_LORAWAN_REGION_US_915));
+	zassert_ok(rzi_init());
+	zassert_ok(rzi_lorawan_set_region(RZI_LORAWAN_REGION_US_915));
+
+	fake_join_hold = true;
+	zassert_ok(rzi_lorawan_join());
+	zassert_equal(rzi_lorawan_set_region(RZI_LORAWAN_REGION_EU_868), -RZI_ERR_BUSY);
+	zassert_ok(rzi_lorawan_leave());
+	fake_join_hold = false;
+	zassert_ok(rzi_lorawan_join());
+	wait_for_count(&stats.joined, 1);
+	zassert_ok(rzi_init());
+	wait_for_state(RZI_LORAWAN_STATE_JOINED);
+	zassert_equal(rzi_lorawan_set_region(RZI_LORAWAN_REGION_EU_868), -RZI_ERR_BUSY);
+	zassert_ok(rzi_lorawan_get_region(&region));
+	zassert_equal(region, RZI_LORAWAN_REGION_US_915);
+	zassert_ok(rzi_lorawan_leave());
+	zassert_ok(rzi_lorawan_set_region(RZI_LORAWAN_REGION_EU_868));
 	wait_for_state(RZI_LORAWAN_STATE_NOT_JOINED);
-	zassert_ok(rzi_lorawan_deinit());
+
+	atomic_set(&stats.try_leave, 1);
+	zassert_ok(rzi_lorawan_join());
+	wait_for_count(&stats.joined, 2);
+	wait_for_state(RZI_LORAWAN_STATE_NOT_JOINED);
+	zassert_ok(atomic_get(&stats.leave_result));
+	zassert_ok(rzi_lorawan_unregister_callbacks(&callbacks));
 }
 
 ZTEST_SUITE(rzi_lorawan_lifecycle, NULL, NULL, NULL, NULL, NULL);

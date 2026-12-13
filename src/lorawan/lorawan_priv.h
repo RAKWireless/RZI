@@ -77,7 +77,9 @@ int rzi_lorawan_credentials_get_channel_mask(uint16_t *mask, bool *set);
 /** Store and persist a validated channel mask, or clear it when mask is NULL. */
 int rzi_lorawan_credentials_set_channel_mask(const uint16_t *mask);
 
-/* Caller serializes region access with config_lock. */
+int rzi_lorawan_check_region(enum rzi_lorawan_region region);
+
+/* Caller serializes region access with lorawan_session_lock. */
 int rzi_lorawan_config_get_region(enum rzi_lorawan_region *region);
 int rzi_lorawan_config_set_region(enum rzi_lorawan_region region);
 int rzi_lorawan_config_get_net_id(uint32_t *net_id);
@@ -85,6 +87,8 @@ int rzi_lorawan_config_get_net_id(uint32_t *net_id);
 int rzi_lorawan_check_thread(void);
 /** Require an initialized backend; STARTING is not ready for service APIs. */
 int rzi_lorawan_check_ready(void);
+/** An accepted join or joined session prevents exclusive radio tests. Lock-free. */
+bool rzi_lorawan_owns_session(void);
 void rzi_lorawan_note_class(enum rzi_lorawan_class device_class);
 enum rzi_lorawan_uplink_mac_request {
 	RZI_LORAWAN_UPLINK_LINK_CHECK = 1U << 0,
@@ -94,7 +98,8 @@ enum rzi_lorawan_uplink_mac_request {
 /** Read the optional MAC requests to schedule for an accepted uplink. */
 uint8_t rzi_lorawan_get_uplink_mac_requests(void);
 /** Fill one backend join configuration from the stored credentials. */
-int rzi_lorawan_credentials_build_config(struct rzi_lorawan_join_config *config);
+int rzi_lorawan_credentials_build_config(enum rzi_lorawan_region region,
+					 struct rzi_lorawan_join_config *config);
 
 /** Mark whether a join sequence currently owns the stored credentials. */
 void rzi_lorawan_credentials_set_join_active(bool active);

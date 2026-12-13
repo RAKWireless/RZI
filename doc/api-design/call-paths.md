@@ -32,49 +32,33 @@ Runtime controls usually check arguments/readiness before ops dispatch. Credenti
 
 ## 3.1 Shared infrastructure and initialization
 
-USP init runs in the caller thread. RESET may arrive asynchronously or replay synchronously on handler registration; public delivery still uses the event sink.
+At boot, `rzi_init()` attaches the selected services synchronously.
+Only explicit operations start radio traffic.
 
 <details>
 <summary>Initialization call tree</summary>
 
 ```text
 rzi_init()                                      [src/common/common_init.c]
-└─ rzi_storage_init()                           [CONFIG_RZI_STORAGE only]
-   └─ settings_subsys_init()
-
-rzi_lorawan_init(region)                         [src/lorawan/lorawan.c]
-├─ check_backend_contract()
-├─ rzi_lorawan_config_set_region(region)
-├─ rzi_lorawan_backend.base.init(..., submit_event) → usp_init()
-│  ├─ rzi_usp_acquire()                          [first backend reference]
-│  │  └─ rzi_usp_init()                          [src/usp/usp_platform.c]
-│  │     ├─ SMTC_SW_PLATFORM_INIT()              [first platform init only]
-│  │     ├─ smtc_rac_init()
-│  │     └─ smtc_modem_init(modem_event_callback)
-│  └─ rzi_usp_set_event_handler(handle_event)
-│     ├─ [saved RESET] invoke handle_event() during registration
-│     └─ [RESET already delivered] usp_init() calls configure_after_reset()
-└─ attached[i]->on_initialized()                 [registered private hooks]
-
-[live or saved modem RESET]
-handle_event()
-└─ handle_reset()
-   ├─ configure_after_reset()
-   │  └─ configure_service() → apply region and join backoff bypass
-   │     [credentials are applied later by join()]
-   └─ publish RESET with LBM count, or ERROR → state update in Section 3.3
-      [during init, the result is returned by usp_init() instead]
+├─ rzi_storage_init()                           [CONFIG_RZI_STORAGE]
+├─ rzi_usp_init()                               [CONFIG_RZI_USP]
+│  ├─ SMTC_SW_PLATFORM_INIT()
+│  ├─ smtc_rac_init()
+│  └─ smtc_modem_init(modem_event_callback)
+├─ rzi_lora_prepare()                           [CONFIG_RZI_LORA]
+│  └─ reserve P2P TX and RX contexts
+└─ rzi_lorawan_prepare()                        [CONFIG_RZI_LORAWAN]
+   ├─ load the saved region or board default
+   ├─ configure the modem and attach the event sink
+   └─ invoke the registered service hooks
 ```
 
 </details>
 
-Shared init sets up storage and blocks until the backend is ready. Start joining after it returns. Reattaching after
-the saved RESET has already been delivered configures the backend again
-without publishing another `RESET`. The RZI dispatcher delivers all
-public events, including those queued during registration. Backend events
-and service-generated state notifications use the same submission function.
+After successful startup, configure the region if needed and request a join.
+The USP platform consumes modem RESET events internally.
 
-Sources: [shared init](https://github.com/RAKWireless/RZI/blob/main/src/common/common_init.c), [core](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c), [USP init/RESET](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp.c), [platform](https://github.com/RAKWireless/RZI/blob/main/src/usp/usp_platform.c).
+Sources: [shared init](https://github.com/RAKWireless/RZI/blob/main/src/common/common_init.c), [core](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c), [USP init](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp.c), [USP events](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp_event.c), [platform](https://github.com/RAKWireless/RZI/blob/main/src/usp/usp_platform.c).
 
 <a id="call-join"></a>
 
@@ -94,25 +78,29 @@ rzi_lorawan_join()
    └─ [ABP] smtc_modem_debug_connect_with_abp()
 
 [asynchronous JOINED / JOINFAIL]
-modem_event_callback() → handle_event() → rzi_lorawan_usp_publish()
+modem_event_callback() → rzi_lorawan_usp_on_event() → rzi_lorawan_usp_publish()
 → submit_event() → event queue → dispatcher() → dispatch()
-  ├─ update_state_from_backend()
-  └─ callbacks->on_event(..., user_data)        [JOINED / JOINFAIL]
+  ├─ apply_joined()                             [JOINED only]
+  ├─ notification_is_current() → on_event       [before each subscriber]
+  └─ notify_services()                         [unless the join was invalidated]
 ```
 
 </details>
 
-ABP activates without sending a Join-Request. Use `rzi_lorawan_cancel_join()`
-for a pending join. See [activation](../api/lorawan.md#4-activation) for
-backend-specific cancellation behavior.
+ABP activates without sending a Join-Request. `rzi_lorawan_leave()` returns
+success immediately when idle. During activation or an active session, it
+calls `usp_leave()` directly. On success, the service invalidates queued
+results for that activation and returns to READY. See
+[activation](../api/lorawan.md#4-activation).
 
-Sources: [join/retries](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c), [credentials](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/api/lorawan_credentials.c), [USP](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp.c).
+Sources: [join/retries](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c), [credentials](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/api/lorawan_credentials.c), [USP](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp.c), [USP events](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp_event.c).
 
 <a id="call-send"></a>
 
 ## 3.3 Uplink and downlink paths
 
-TXDONE is converted/published directly. DOWNDATA first reads LBM downlinks through publish_downlinks. Cross-thread delivery follows queuing.
+TXDONE carries the uplink result. DOWNDATA signals that the dispatcher
+can read frames from the modem FIFO.
 
 <details>
 <summary>Send and event call tree</summary>
@@ -122,42 +110,50 @@ rzi_lorawan_send(port, data, size, type)
 ├─ check_joined()
 │  ├─ check_context()
 │  └─ rzi_lorawan_backend.base.is_joined → usp_is_joined()
-├─ rzi_lorawan_mac_commands_on_uplink()
 └─ rzi_lorawan_backend.base.send → usp_send()
-   ├─ rzi_lorawan_usp_enter()
+   ├─ rzi_lorawan_usp_lock()
+   ├─ rzi_lorawan_usp_tx_pending()                [reject overlapping uplinks]
    ├─ smtc_modem_request_uplink()
-   └─ rzi_lorawan_usp_finish()
+   ├─ rzi_lorawan_usp_uplink_accepted()           [on success]
+   └─ rzi_lorawan_usp_unlock(rc)
 
 [asynchronous modem event, not a synchronous child of send]
 modem_event_callback()                           [src/usp/usp_platform.c]
 ├─ smtc_modem_get_event()
-└─ handler(...) → handle_event()                 [USP LoRaWAN handler]
-   ├─ [TXDONE] convert transmit status
-   └─ [DOWNDATA] publish_downlinks()
-      └─ smtc_modem_get_downlink_data()
+└─ rzi_lorawan_usp_on_event(...)                 [built-in USP LoRaWAN handler]
+   ├─ [TXDONE] publish_txdone()
+   └─ [DOWNDATA] count unread frames, notify once
    Both branches publish through rzi_lorawan_usp_publish()
-   └─ event_sink(...) → submit_event()            [sink bound in usp_init]
-      └─ k_msgq_put(..., K_NO_WAIT)
+   └─ event_sink(...) → submit_event()
+      └─ queue_entry() → sys_dlist_append()
 
 [RZI dispatcher thread]
 dispatcher()
-├─ k_msgq_get()
-└─ dispatch()
-   ├─ update_state_from_backend()
-   ├─ event_from_backend()
-   ├─ callbacks->on_event(..., user_data)         [TXDONE / DOWNDATA]
-   └─ attached[i]->on_event(...)                 [private optional services]
+├─ take_event()
+├─ [DOWNDATA] dispatch_downlinks()               [repeat while frames remain]
+│  ├─ base.get_downlink → usp_get_downlink()
+│  │  └─ smtc_modem_get_downlink_data()          [under USP lock]
+│  └─ dispatch()                                  [once per frame]
+└─ [other events] dispatch()
+
+dispatch()
+├─ rzi_lorawan_callbacks_snapshot()
+├─ on_event()                                     [outside USP and session locks]
+└─ notify_services()
 ```
 
 </details>
 
-Submission sets tx_pending and releases the USP lock. Further sends return BUSY. TXDONE clears the flag before queuing. RESET also clears it, so a cleared flag does not establish the original outcome.
+USP tracks the accepted uplink with `uplink_pending`. It clears that flag and
+publishes TXDONE under the same modem lock. The backend checks the flag for both normal
+and empty uplinks. The dispatcher can still have a pending TXDONE when the
+backend becomes idle. Serial callers wait for their completion event.
 
 Application callbacks run in the dispatcher, not inside modem submission. Chapter 5 covers loss.
 
-Sources: [send/dispatcher](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c), [USP traffic](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp.c), [modem events](https://github.com/RAKWireless/RZI/blob/main/src/usp/usp_platform.c).
+Sources: [send/dispatcher](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c), [USP uplink](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp.c), [USP events](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp_event.c), [modem events](https://github.com/RAKWireless/RZI/blob/main/src/usp/usp_platform.c).
 
-DOWNDATA is independent reception, including Class B/C windows. TXDONE and DOWNDATA are separate handle_event branches publishing to the same queue.
+DOWNDATA is independent reception, including Class B/C windows. A single DOWNDATA notification drains the FIFO in frame order, including frames that arrive during earlier callbacks.
 
 <a id="call-ops"></a>
 
@@ -174,13 +170,13 @@ rzi_lorawan_get_join_backoff(&remaining_s)         [api/lorawan_network.c]
    ├─ rzi_lorawan_check_ready()
    ├─ Check network table and get_join_backoff member for NULL
    └─ rzi_lorawan_backend.network->get_join_backoff → usp_get_join_backoff()
-      ├─ rzi_lorawan_usp_enter()
+      ├─ rzi_lorawan_usp_lock()
       ├─ smtc_modem_get_status()
       ├─ smtc_modem_get_join_duty_cycle_backoff_bypass()
       ├─ smtc_modem_get_certification_mode()
       ├─ lorawan_api_next_join_time_second_get()  [not joined, no bypass/certification]
       ├─ smtc_modem_hal_get_time_in_s()          [same branch; remaining seconds]
-      └─ rzi_lorawan_usp_finish()
+      └─ rzi_lorawan_usp_unlock(rc)
 ```
 
 </details>

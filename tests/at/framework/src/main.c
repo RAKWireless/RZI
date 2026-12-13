@@ -7,6 +7,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
 
+#include <rzi/init.h>
 #include <rzi/at/at.h>
 #include "../../../../src/at/at_priv.h"
 #if defined(CONFIG_RZI_POWER)
@@ -21,7 +22,7 @@
 K_SEM_DEFINE(response_ready, 0, 16);
 K_MUTEX_DEFINE(output_lock);
 
-static char output[2048];
+static char output[8192];
 static size_t output_size;
 static char last_argument[32];
 
@@ -59,11 +60,20 @@ static int custom_handler(const struct rzi_at_request *request, void *user_data)
 	return rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_CUSTOM, "value"));
 }
 
-static const struct rzi_at_command custom_command = {
-	.name = RZI_ATCMD_CUSTOM,
-	.help = "test command",
-	.allowed_operations = RZI_AT_ALLOW_READ | RZI_AT_ALLOW_WRITE,
-	.handler = custom_handler,
+static int handle_deferred(const struct rzi_at_request *request, void *user_data);
+
+static const struct rzi_at_command custom_commands[] = {
+	{
+		.name = RZI_ATCMD_CUSTOM,
+		.help = "test command",
+		.allowed_operations = RZI_AT_ALLOW_READ | RZI_AT_ALLOW_WRITE,
+		.handler = custom_handler,
+	},
+	{
+		.name = "DEFERRED",
+		.allowed_operations = RZI_AT_ALLOW_RUN,
+		.handler = handle_deferred,
+	},
 };
 
 static void reset_output(void)
@@ -105,24 +115,28 @@ static void send_command_until(const char *command, const char *expected)
 
 static K_SEM_DEFINE(startup_processed, 0, 1);
 
-static void process_startup(void)
-{
-	k_sem_give(&startup_processed);
-}
-
 static void *setup(void)
 {
 	static const struct rzi_at_io io = {
 		.write = io_write,
 	};
 
-	static const struct rzi_at_extension startup = {
-		.process = process_startup,
-	};
+	struct rzi_at_command invalid[] = {custom_commands[0], custom_commands[0]};
 
-	zassert_ok(rzi_at_registry_add_extension(&startup));
-	zassert_ok(rzi_at_register(&custom_command, 1));
-	zassert_ok(rzi_at_init(&io));
+	zassert_ok(rzi_init());
+	/* Failed validation must leave the service available for another attempt. */
+	zassert_equal(rzi_at_init(&io, NULL, 1), -RZI_ERR_INVALID);
+	zassert_equal(rzi_at_init(&io, invalid, ARRAY_SIZE(invalid)), -RZI_ERR_ALREADY);
+	invalid[1].name = "VER";
+	zassert_equal(rzi_at_init(&io, invalid, ARRAY_SIZE(invalid)), -RZI_ERR_ALREADY);
+	invalid[1].name = "lowercase";
+	zassert_equal(rzi_at_init(&io, invalid, ARRAY_SIZE(invalid)), -RZI_ERR_INVALID);
+	invalid[1].name = "NO_HANDLER";
+	invalid[1].handler = NULL;
+	zassert_equal(rzi_at_init(&io, invalid, ARRAY_SIZE(invalid)), -RZI_ERR_INVALID);
+
+	zassert_ok(rzi_at_init(&io, custom_commands, ARRAY_SIZE(custom_commands)));
+	zassert_equal(rzi_at_init(&io, NULL, 0), -RZI_ERR_ALREADY);
 	zassert_ok(k_sem_take(&startup_processed, K_SECONDS(1)),
 		   "Extensions must run before the first serial input");
 #if defined(CONFIG_RZI_POWER)
@@ -143,6 +157,25 @@ ZTEST(rzi_at_framework, test_command_name_is_case_insensitive)
 {
 	send_command("at+ver=?\r");
 	zassert_not_null(strstr(output, "AT+VER=RZI_0.1.0_"));
+}
+
+ZTEST(rzi_at_framework, test_application_commands_and_help)
+{
+	send_command_until("AT+CUSTOM=?\r", "AT+CUSTOM=value\r\nOK\r\n");
+	send_command_until("AT+CUSTOM?\r", "AT+CUSTOM: test command\r\nOK\r\n");
+	send_command_until("AT?\r", "\r\nOK\r\n");
+	const char *custom = strstr(output, "AT+CUSTOM: test command\r\n");
+	const char *builtin = strstr(output, "AT+VER: ");
+
+	zassert_not_null(custom);
+	zassert_not_null(builtin);
+	zassert_true(custom < builtin);
+	zassert_is_null(strstr(custom + 1, "AT+CUSTOM: "));
+	zassert_is_null(strstr(output, "AT+DEFERRED: "));
+#if defined(CONFIG_RZI_AT_COMMAND_LORA)
+	zassert_not_null(strstr(output, "AT+NWM: "));
+	zassert_not_null(strstr(output, "AT+P2P: "));
+#endif
 }
 
 ZTEST(rzi_at_framework, test_argument_case_is_preserved)
@@ -263,8 +296,13 @@ static void deferred_timer_expiry(struct k_timer *timer)
 
 static K_TIMER_DEFINE(deferred_timer, deferred_timer_expiry, NULL);
 
-static void deferred_process(void)
+/* Observe the real worker without registering a test extension at runtime. */
+void __real_rzi_at_registry_process_extensions(void);
+
+void __wrap_rzi_at_registry_process_extensions(void)
 {
+	__real_rzi_at_registry_process_extensions();
+	k_sem_give(&startup_processed);
 	if (atomic_cas(&deferred_ready, 1, 0)) {
 		k_sem_give(&deferred_done);
 	}
@@ -280,17 +318,6 @@ static int handle_deferred(const struct rzi_at_request *request, void *user_data
 
 ZTEST(rzi_at_framework, test_deferred_processing_without_next_uart_byte)
 {
-	static const struct rzi_at_extension ext = {
-		.process = deferred_process,
-	};
-	static const struct rzi_at_command command = {
-		.name = "DEFERRED",
-		.allowed_operations = RZI_AT_ALLOW_RUN,
-		.handler = handle_deferred,
-	};
-
-	zassert_ok(rzi_at_registry_add_extension(&ext));
-	zassert_ok(rzi_at_register(&command, 1));
 	send_command_until("AT+DEFERRED\r", "\r\nOK\r\n");
 	zassert_ok(k_sem_take(&deferred_done, K_SECONDS(1)));
 }

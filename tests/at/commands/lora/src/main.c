@@ -7,37 +7,27 @@
 #include <zephyr/sys/atomic.h>
 #include <zephyr/ztest.h>
 
+#include <rzi/init.h>
 #include <rzi/at/at.h>
 #include <rzi/lora/lora.h>
 #include <rzi/network_mode.h>
 
-static atomic_t init_error;
-static atomic_t stop_error;
-static atomic_t stop_calls;
+static atomic_t switch_error;
 static enum rzi_lora_modulation active_modulation;
 
-int __real_rzi_lora_init(enum rzi_lora_modulation modulation);
-int __real_rzi_lora_stop(void);
+int __real_rzi_lora_switch_modulation(enum rzi_lora_modulation modulation, bool force);
 
-int __wrap_rzi_lora_init(enum rzi_lora_modulation modulation)
+int __wrap_rzi_lora_switch_modulation(enum rzi_lora_modulation modulation, bool force)
 {
-	int rc = (int)atomic_set(&init_error, 0);
+	int rc = (int)atomic_set(&switch_error, 0);
 
 	if (rc == 0) {
-		rc = __real_rzi_lora_init(modulation);
+		rc = __real_rzi_lora_switch_modulation(modulation, force);
 	}
 	if (rc == 0) {
 		active_modulation = modulation;
 	}
 	return rc;
-}
-
-int __wrap_rzi_lora_stop(void)
-{
-	int rc = (int)atomic_set(&stop_error, 0);
-
-	atomic_inc(&stop_calls);
-	return rc != 0 ? rc : __real_rzi_lora_stop();
 }
 
 #if defined(CONFIG_RZI_AT_NVM)
@@ -64,22 +54,34 @@ int __wrap_rzi_storage_write_record(const char *ns, const char *key, uint16_t ve
 #if defined(CONFIG_RZI_LORAWAN)
 #include "backend/lorawan_backend.h"
 
-static int fake_init(enum rzi_lorawan_region region, bool bypass, rzi_lorawan_event_sink_t sink)
+static rzi_lorawan_event_sink_t wan_sink;
+static atomic_t joined;
+static atomic_t join_calls;
+
+static int fake_init(enum rzi_lorawan_region region, rzi_lorawan_event_sink_t sink)
 {
 	ARG_UNUSED(region);
-	ARG_UNUSED(bypass);
-	ARG_UNUSED(sink);
+	wan_sink = sink;
 	return 0;
 }
 
 static int fake_join(const struct rzi_lorawan_join_config *config)
 {
+	const struct rzi_lorawan_backend_event event = {
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_JOINED,
+	};
+
 	ARG_UNUSED(config);
-	return -RZI_ERR_NOT_SUPPORTED;
+	atomic_inc(&join_calls);
+	atomic_set(&joined, 1);
+	wan_sink(&event);
+	return 0;
 }
 
 static int fake_leave(void)
 {
+	atomic_clear(&joined);
 	return 0;
 }
 
@@ -89,13 +91,26 @@ static int fake_send(uint8_t port, const uint8_t *data, size_t size,
 	ARG_UNUSED(port);
 	ARG_UNUSED(data);
 	ARG_UNUSED(size);
+	const struct rzi_lorawan_backend_event event = {
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_TXDONE,
+		.payload.notification.event.txdone.status = RZI_LORAWAN_EVENT_TXDONE_SENT,
+	};
+
 	ARG_UNUSED(type);
-	return -RZI_ERR_NOT_SUPPORTED;
+	wan_sink(&event);
+	return 0;
 }
 
 static int fake_set_class(enum rzi_lorawan_class device_class)
 {
 	ARG_UNUSED(device_class);
+	return 0;
+}
+
+static int fake_is_joined(bool *value)
+{
+	*value = atomic_get(&joined) != 0;
 	return 0;
 }
 
@@ -111,7 +126,7 @@ const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 	.base.leave = fake_leave,
 	.base.send = fake_send,
 	.base.set_class = fake_set_class,
-	.base.is_joined = fake_false,
+	.base.is_joined = fake_is_joined,
 	.base.is_busy = fake_false,
 };
 #endif
@@ -163,7 +178,8 @@ static void *setup(void)
 {
 	const struct rzi_at_io io = {.write = io_write};
 
-	zassert_ok(rzi_at_init(&io));
+	zassert_ok(rzi_init());
+	zassert_ok(rzi_at_init(&io, NULL, 0));
 	return NULL;
 }
 
@@ -172,8 +188,7 @@ static void prepare_lora(void *fixture)
 	int64_t deadline = k_uptime_get() + 1000;
 
 	ARG_UNUSED(fixture);
-	atomic_clear(&init_error);
-	atomic_clear(&stop_error);
+	atomic_clear(&switch_error);
 	send_command("AT+NWM=0\r", "\r\nOK\r\n");
 	while (!rzi_lora_is_active() && k_uptime_get() < deadline) {
 		k_sleep(K_MSEC(1));
@@ -199,36 +214,92 @@ ZTEST(rzi_at_lora_command, test_switches_both_modulations)
 	assert_lora_restored();
 }
 
+ZTEST(rzi_at_lora_command, test_invalid_mode_preserves_receiver)
+{
+	send_command("AT+PRECV=65535\r", "\r\nOK\r\n");
+	send_command("AT+NWM=3\r", "AT_PARAM_ERROR");
+	assert_lora_restored();
+	send_command("AT+PRECV=?\r", "AT+PRECV=65535");
+	send_command("AT+PRECV=0\r", "\r\nOK\r\n");
+}
+
 ZTEST(rzi_at_lora_command, test_same_mode_does_not_restart_radio)
 {
-	atomic_val_t before = atomic_get(&stop_calls);
-
+	send_command("AT+PRECV=65535\r", "\r\nOK\r\n");
 	send_command("AT+NWM=0\r", "\r\nOK\r\n");
-	zassert_equal(atomic_get(&stop_calls), before);
+	zassert_true(rzi_lora_receive_active());
+	send_command("AT+PRECV=0\r", "\r\nOK\r\n");
 	assert_lora_restored();
 }
 
-ZTEST(rzi_at_lora_command, test_stop_failure_keeps_previous_mode)
+ZTEST(rzi_at_lora_command, test_switch_failure_keeps_previous_mode)
 {
-	atomic_set(&stop_error, -RZI_ERR_IO);
+	atomic_set(&switch_error, -RZI_ERR_IO);
 	send_command("AT+NWM=2\r", "\r\nAT_ERROR\r\n");
 	assert_lora_restored();
 }
 
-ZTEST(rzi_at_lora_command, test_init_failure_restores_previous_mode)
+ZTEST(rzi_at_lora_command, test_busy_preserves_previous_mode)
 {
-	atomic_set(&init_error, -RZI_ERR_IO);
-	send_command("AT+NWM=2\r", "\r\nAT_ERROR\r\n");
+	atomic_set(&switch_error, -RZI_ERR_BUSY);
+	send_command("AT+NWM=2\r", "\r\nAT_BUSY_ERROR\r\n");
 	assert_lora_restored();
 }
 
 #if defined(CONFIG_RZI_AT_COMMAND_LORAWAN)
-ZTEST(rzi_at_lora_command, test_lorawan_mode_stops_raw_radio)
+static void set_join_credentials(void)
 {
+	send_command("AT+DEVEUI=1122334455667788\r", "\r\nOK\r\n");
+	send_command("AT+APPEUI=0102030405060708\r", "\r\nOK\r\n");
+	send_command("AT+APPKEY=00112233445566778899AABBCCDDEEFF\r", "\r\nOK\r\n");
+}
+
+ZTEST(rzi_at_lora_command, test_direct_join_after_toff)
+{
+	atomic_val_t before = atomic_get(&join_calls);
+
+	set_join_credentials();
+	send_command("AT+TTONE\r", "\r\nOK\r\n");
+	send_command("AT+TOFF\r", "\r\nOK\r\n");
+	zassert_equal(atomic_get(&join_calls), before);
+	send_command("AT+JOIN\r", "+EVT:JOINED");
+	zassert_equal(atomic_get(&join_calls), before + 1);
+	send_command("AT+JOIN=0\r", "\r\nOK\r\n");
+}
+
+ZTEST(rzi_at_lora_command, test_p2p_between_uplinks_preserves_join)
+{
+	atomic_val_t before = atomic_get(&join_calls);
+
 	send_command("AT+NWM=1\r", "\r\nOK\r\n");
-	zassert_false(rzi_lora_is_active());
+	send_command("AT+PSEND=CC\r", "TXP2P DONE");
+	zassert_equal(atomic_get(&join_calls), before);
+	set_join_credentials();
+	send_command("AT+JOIN\r", "+EVT:JOINED");
+	send_command("AT+SEND=10:AA\r", "+EVT:TX_DONE");
+	send_command("AT+PSEND=BEEF\r", "+EVT:TXP2P DONE");
+	send_command("AT+PRECV=500\r", "RXP2P:-80:-7:BEEF");
+	send_command("AT+NJS=?\r", "AT+NJS=1");
+	send_command("AT+SEND=10:BB\r", "+EVT:TX_DONE");
+	zassert_equal(atomic_get(&join_calls), before + 1);
+	send_command("AT+JOIN=0\r", "\r\nOK\r\n");
+}
+
+ZTEST(rzi_at_lora_command, test_default_mode_stops_old_rx_and_allows_p2p)
+{
+	send_command("AT+PRECV=65535\r", "\r\nOK\r\n");
+	send_command("AT+NWM=1\r", "\r\nOK\r\n");
+	send_command("AT+PRECV=?\r", "AT+PRECV=0\r\nOK");
+	send_command("AT+PSEND=AABB\r", "TXP2P DONE");
+	zassert_equal(active_modulation, RZI_LORA_MOD_LORA);
+	send_command("AT+PRECV=65535\r", "RXP2P:-80:-7:AABB");
+	send_command("AT+NWM=1\r", "\r\nOK\r\n");
+	/* Read back the preference before sampling RX. A prior event can precede OK. */
+	send_command("AT+NWM=?\r", "AT+NWM=1\r\nOK\r\n");
+	zassert_true(rzi_lora_receive_active());
 	send_command("AT+NWM=0\r", "\r\nOK\r\n");
 	assert_lora_restored();
+	zassert_false(rzi_lora_receive_active());
 }
 #endif
 
