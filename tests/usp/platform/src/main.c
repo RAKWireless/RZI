@@ -147,19 +147,14 @@ smtc_modem_return_code_t smtc_modem_set_join_duty_cycle_backoff_bypass(uint8_t s
 	return SMTC_MODEM_RC_OK;
 }
 
-smtc_modem_return_code_t smtc_modem_get_list_region(uint8_t stack, uint8_t *list, uint8_t *count)
-{
-	zassert_equal(stack, RZI_LORAWAN_USP_STACK_ID);
-	list[0] = SMTC_MODEM_REGION_EU_868;
-	*count = 1;
-	return SMTC_MODEM_RC_OK;
-}
-
 smtc_modem_return_code_t smtc_modem_set_region(uint8_t stack, smtc_modem_region_t region)
 {
 	zassert_equal(stack, RZI_LORAWAN_USP_STACK_ID);
-	zassert_equal(region, SMTC_MODEM_REGION_EU_868);
 	region_sets++;
+	if (region == SMTC_MODEM_REGION_US_915) {
+		return SMTC_MODEM_RC_INVALID;
+	}
+	zassert_equal(region, SMTC_MODEM_REGION_EU_868);
 	return region_result;
 }
 

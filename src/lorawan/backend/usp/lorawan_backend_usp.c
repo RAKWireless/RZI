@@ -10,7 +10,6 @@
  * callbacks after the backend has queued the events.
  */
 
-#include <zephyr/logging/log.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 #include <lora_basics_modem_version.h>
@@ -32,9 +31,6 @@
 	 (IS_ENABLED(CONFIG_LORA_BASICS_MODEM_CLASS_C) ? RZI_LORAWAN_CAP_CLASS_C : 0U) |           \
 	 (IS_ENABLED(CONFIG_LORA_BASICS_MODEM_MULTICAST) ? RZI_LORAWAN_CAP_MULTICAST : 0U) |       \
 	 (IS_ENABLED(CONFIG_RZI_LORAWAN_FUOTA) ? RZI_LORAWAN_CAP_FUOTA : 0U))
-
-/* usp_zephyr v1.2.1 registers the usp log module in smtc_sw_platform_helper.c. */
-LOG_MODULE_DECLARE(usp, CONFIG_USP_LOG_LEVEL);
 
 BUILD_ASSERT(SMTC_MODEM_CHANNEL_MASK_MAX_LENGTH ==
 	     sizeof(uint16_t) * RZI_LORAWAN_CHANNEL_MASK_WORDS);
@@ -74,36 +70,17 @@ static int map_region(enum rzi_lorawan_region value, smtc_modem_region_t *out)
 	return 0;
 }
 
-/* A region can have an RZI mapping even when this LBM build omits it. */
-static int check_region_built(void)
-{
-	uint8_t built[32];
-	uint8_t count = 0;
-	int rc = rzi_usp_result(smtc_modem_get_list_region(STACK_ID, built, &count));
-
-	if (rc != 0) {
-		return rc;
-	}
-	for (uint8_t i = 0; i < MIN(count, sizeof(built)); ++i) {
-		if (built[i] == region) {
-			return 0;
-		}
-	}
-	LOG_ERR("Region %d is not enabled in the LoRa Basics Modem build", region);
-	return -RZI_ERR_NOT_SUPPORTED;
-}
-
 static int configure_service(void)
 {
+	smtc_modem_return_code_t result = smtc_modem_set_region(STACK_ID, region);
 	int rc;
 
-	rc = check_region_built();
-	if (rc != 0) {
-		return rc;
+	/* map_region() already validated the ID. LBM rejects regions omitted at build time. */
+	if (result == SMTC_MODEM_RC_INVALID) {
+		return -RZI_ERR_NOT_SUPPORTED;
 	}
-	rc = rzi_usp_result(smtc_modem_set_region(STACK_ID, region));
-	if (rc != 0) {
-		return rc;
+	if (result != SMTC_MODEM_RC_OK) {
+		return rzi_usp_result(result);
 	}
 	rc = rzi_usp_result(
 		smtc_modem_set_join_duty_cycle_backoff_bypass(STACK_ID, join_backoff_bypass));
