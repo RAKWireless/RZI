@@ -809,6 +809,7 @@ ZTEST(rzi_lorawan_service, test_prejoin_first_uplink_and_one_shot)
 	ensure_ready_and_left();
 	stats = subscribe();
 	fake_join_hold = true;
+	fake_tx_hold = true;
 	atomic_set(&stats->inspect_prejoin, 1);
 	memset(distribution, 3, sizeof(distribution));
 	zassert_ok(rzi_lorawan_set_adr(true));
@@ -845,7 +846,17 @@ ZTEST(rzi_lorawan_service, test_prejoin_first_uplink_and_one_shot)
 		     fake_setting_order[RZI_LORAWAN_PREJOIN_NB_TRANS]);
 	zassert_ok(rzi_lorawan_get_data_rate(&rate));
 	zassert_equal(rate, RZI_LORAWAN_DR_3);
+
+	/* The first uplink keeps the session and its settings result alive. */
+	zassert_equal(rzi_lorawan_leave(), -RZI_ERR_BUSY);
+	zassert_ok(rzi_lorawan_get_prejoin_result(&result));
+	zassert_equal(result.requested, expected);
+	fake_complete_tx();
+	fake_tx_hold = false;
+	wait_for_count(&stats->uplink, 1);
 	zassert_ok(rzi_lorawan_leave());
+	zassert_equal(rzi_lorawan_get_prejoin_result(&result), -RZI_ERR_NO_DATA);
+
 	zassert_ok(rzi_lorawan_join());
 	fake_complete_join();
 	wait_for_count(&stats->joined, 2);

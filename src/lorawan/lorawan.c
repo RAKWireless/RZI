@@ -51,7 +51,6 @@ static enum rzi_lorawan_class configured_class = RZI_LORAWAN_CLASS_A;
  * A successful leave advances it so queued results from the old session expire.
  */
 static atomic_t join_generation;
-static uint32_t active_join_generation;
 
 /* requested distinguishes an unset option from a zero value. */
 static struct {
@@ -60,9 +59,8 @@ static struct {
 	uint8_t distribution[RZI_LORAWAN_DR_DISTRIBUTION_LENGTH];
 } prejoin;
 
-/* Expose the result only for the matching join. */
+/* A successful leave clears requested without discarding unapplied settings. */
 static struct rzi_lorawan_prejoin_result prejoin_result;
-static uint32_t prejoin_result_generation;
 
 /* Publish both measurements before the first DOWNDATA callback. */
 static struct {
@@ -373,11 +371,11 @@ out:
 }
 
 /*
- * Apply the batch once under lorawan_session_lock, before publishing JOINED. NbTrans
- * depends on the uplink policy, and Class B depends on the ping-slot setting.
+ * The caller validates JOINED and holds lorawan_session_lock for the entire batch.
+ * NbTrans depends on the uplink policy, and Class B depends on the ping-slot setting.
  * A failed prerequisite skips only the dependent operation.
  */
-static void finish_prejoin(uint32_t generation)
+static void finish_prejoin_locked(void)
 {
 	static const enum rzi_lorawan_prejoin_setting order[] = {
 		RZI_LORAWAN_PREJOIN_ADR,
@@ -390,9 +388,6 @@ static void finish_prejoin(uint32_t generation)
 	struct rzi_lorawan_prejoin_result result = {.requested = prejoin.requested};
 	bool policy_failed = false;
 
-	if (!result.requested || generation != (uint32_t)atomic_get(&join_generation)) {
-		return;
-	}
 	for (size_t i = 0; i < ARRAY_SIZE(order); ++i) {
 		enum rzi_lorawan_prejoin_setting setting = order[i];
 		uint8_t value = prejoin.values[setting];
@@ -401,9 +396,6 @@ static void finish_prejoin(uint32_t generation)
 		if (!(result.requested & BIT(setting))) {
 			continue;
 		}
-		if (generation != (uint32_t)atomic_get(&join_generation)) {
-			break;
-		}
 		if ((setting == RZI_LORAWAN_PREJOIN_NB_TRANS && policy_failed) ||
 		    (setting == RZI_LORAWAN_PREJOIN_CLASS && value == RZI_LORAWAN_CLASS_B &&
 		     result.errors[RZI_LORAWAN_PREJOIN_PING_SLOT_PERIODICITY] != 0)) {
@@ -411,7 +403,7 @@ static void finish_prejoin(uint32_t generation)
 			continue;
 		}
 		rc = validate_prejoin_rate(setting, value, prejoin.distribution, false);
-		if (rc == 0 && generation == (uint32_t)atomic_get(&join_generation)) {
+		if (rc == 0) {
 			result.attempted |= BIT(setting);
 			rc = apply_setting(setting, value, prejoin.distribution);
 		}
@@ -421,10 +413,7 @@ static void finish_prejoin(uint32_t generation)
 		}
 	}
 	prejoin.requested = 0;
-	if (generation == (uint32_t)atomic_get(&join_generation)) {
-		prejoin_result = result;
-		prejoin_result_generation = generation;
-	}
+	prejoin_result = result;
 }
 
 int rzi_lorawan_get_prejoin_result(struct rzi_lorawan_prejoin_result *result)
@@ -440,8 +429,7 @@ int rzi_lorawan_get_prejoin_result(struct rzi_lorawan_prejoin_result *result)
 		if (!rzi_lorawan_backend.prejoin) {
 			rc = -RZI_ERR_NOT_SUPPORTED;
 		} else if (!prejoin_result.requested ||
-			   get_service_state() != RZI_LORAWAN_PHASE_JOINED ||
-			   prejoin_result_generation != (uint32_t)atomic_get(&join_generation)) {
+			   get_service_state() != RZI_LORAWAN_PHASE_JOINED) {
 			rc = -RZI_ERR_NO_DATA;
 		} else {
 			*result = prejoin_result;
@@ -455,24 +443,21 @@ int rzi_lorawan_get_prejoin_result(struct rzi_lorawan_prejoin_result *result)
 
 static bool apply_joined(const struct rzi_lorawan_backend_notification *notification)
 {
+	enum rzi_lorawan_phase phase;
 	bool joined = false;
 	bool current;
 
 	k_mutex_lock(&lorawan_session_lock, K_FOREVER);
+	phase = get_service_state();
 	/* In test mode, a failed session query does not invalidate a JOINED event. */
-	current = get_service_state() != RZI_LORAWAN_PHASE_STARTING &&
-		  (rzi_lorawan_backend.base.is_joined(&joined) != 0 || joined) &&
-		  notification->join_generation == (uint32_t)atomic_get(&join_generation);
-	if (current && prejoin.requested) {
-		/* Only the join that owns this batch may apply it. */
-		current = get_service_state() == RZI_LORAWAN_PHASE_JOINING &&
-			  active_join_generation == notification->join_generation;
-	}
-	if (current && prejoin.requested) {
-		finish_prejoin(notification->join_generation);
-		current = notification->join_generation == (uint32_t)atomic_get(&join_generation);
-	}
+	current = phase != RZI_LORAWAN_PHASE_STARTING &&
+		  notification->join_generation == (uint32_t)atomic_get(&join_generation) &&
+		  (!prejoin.requested || phase == RZI_LORAWAN_PHASE_JOINING) &&
+		  (rzi_lorawan_backend.base.is_joined(&joined) != 0 || joined);
 	if (current) {
+		if (prejoin.requested) {
+			finish_prejoin_locked();
+		}
 		rzi_lorawan_credentials_set_join_active(false);
 		transition_state(RZI_LORAWAN_PHASE_JOINED);
 	}
@@ -782,7 +767,6 @@ int rzi_lorawan_join(void)
 			atomic_val_t request_generation =
 				(atomic_val_t)((uintptr_t)previous_generation + 1U);
 
-			active_join_generation = (uint32_t)request_generation;
 			transition_state(RZI_LORAWAN_PHASE_JOINING);
 			rc = rzi_lorawan_backend.base.join(&config);
 			if (rc != 0) {
@@ -815,6 +799,7 @@ int rzi_lorawan_leave(void)
 		rc = rzi_lorawan_backend.base.leave();
 		if (rc == 0) {
 			atomic_inc(&join_generation);
+			prejoin_result.requested = 0;
 			rzi_lorawan_credentials_set_join_active(false);
 			note_class_locked(RZI_LORAWAN_CLASS_A);
 			transition_state(RZI_LORAWAN_PHASE_READY);
