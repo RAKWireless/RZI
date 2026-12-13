@@ -249,9 +249,15 @@ It holds no registry lock and needs no runtime registration or table copies.
 The shared startup path uses `radio_init_lock` to serialize calls to
 `rzi_init()`. The LoRaWAN core uses `lorawan_session_lock` for join, leave,
 uplink submission, session settings and cached downlink measurements.
-Leave takes `dispatch_lock` before `lorawan_session_lock`. The dispatcher
-copies the subscriber table under a separate spinlock and releases the
-dispatcher mutex while invoking public LoRaWAN subscribers.
+Successful leave advances `join_generation` under the session lock without
+waiting for the dispatcher. A single dispatcher delivers events in queue
+order. It copies the subscriber table under a separate spinlock and checks
+the generation before delivering each JOINED or JOINFAIL callback. Public
+subscribers run without either lock.
+
+FUOTA checks the JOINED generation under the same session lock before
+starting clock synchronization or sending a keepalive. This prevents delayed
+work from starting a modem operation on a later session.
 
 FUOTA operations live in `src/lorawan/backend/ops/lorawan_fuota_ops.h` with the
 other backend ops tables.

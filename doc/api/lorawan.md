@@ -457,7 +457,7 @@ did not cancel the retries. Do not wait or loop in the callback.
 
 If a callback successfully ends the activation, the dispatcher skips the
 remaining subscribers for that activation's current `JOINED` or `JOINFAIL`
-event. A callback already in progress
+event. Leave does not wait for the dispatcher. A callback already in progress
 may finish, and queued TXDONE and DOWNDATA events can still be delivered.
 Leave keeps both services available.
 

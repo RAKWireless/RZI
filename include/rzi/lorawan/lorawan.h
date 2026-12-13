@@ -1018,7 +1018,7 @@ __must_check int rzi_lorawan_join(void);
  *
  * If activation completes while its JOINED event is still queued, this call
  * ends that session too. Successful leave discards queued JOINED and JOINFAIL
- * results for that activation.
+ * results for that activation. Leave does not wait for the dispatcher.
  * A callback already in progress may finish, and queued TXDONE and DOWNDATA
  * events can still be delivered.
  * The service remains initialized and can join again.

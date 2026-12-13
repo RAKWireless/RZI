@@ -229,4 +229,137 @@ ZTEST(rzi_lorawan_fuota, test_session_and_image_access)
 	wait_for(1);
 }
 
+static void leave_on_joined(const struct rzi_lorawan_event *event, void *user_data)
+{
+	atomic_t *result = user_data;
+
+	if (event->type == RZI_LORAWAN_EVENT_JOINED) {
+		atomic_set(result, rzi_lorawan_leave());
+		k_sem_give(&fuota_sem);
+	}
+}
+
+ZTEST(rzi_lorawan_fuota, test_leave_from_joined_skips_fuota_start)
+{
+	static struct fuota_stats stats;
+	static atomic_t leave_result;
+	const struct rzi_lorawan_callbacks subscriber = {
+		.on_event = leave_on_joined,
+		.user_data = &leave_result,
+	};
+	const struct rzi_fuota_callbacks callbacks = {
+		.state_changed = on_state_changed,
+		.user_data = &stats,
+	};
+
+	k_sem_reset(&fuota_sem);
+	atomic_set(&clock_sync_calls, 0);
+	atomic_set(&leave_result, -EINPROGRESS);
+	zassert_ok(rzi_fuota_register_callbacks(&callbacks));
+	zassert_ok(rzi_init());
+	zassert_ok(rzi_lorawan_register_callbacks(&subscriber));
+	zassert_ok(rzi_lorawan_join());
+	wait_for(1);
+	zassert_ok(atomic_get(&leave_result));
+	zassert_ok(rzi_lorawan_unregister_callbacks(&subscriber));
+
+	/* Only the second JOINED may start clock synchronization. */
+	zassert_ok(rzi_lorawan_join());
+	wait_for(1);
+	zassert_equal(atomic_get(&stats.state), RZI_FUOTA_STATE_READY);
+	zassert_equal(atomic_get(&clock_sync_calls), 1);
+	zassert_ok(rzi_lorawan_leave());
+	wait_for(1);
+	zassert_equal(atomic_get(&stats.state), RZI_FUOTA_STATE_IDLE);
+}
+
+ZTEST(rzi_lorawan_fuota, test_leave_during_transfer_callback)
+{
+	static struct fuota_stats stats;
+	const struct rzi_fuota_callbacks callbacks = {
+		.state_changed = on_state_changed,
+		.complete = on_complete,
+		.user_data = &stats,
+	};
+
+	k_sem_reset(&fuota_sem);
+	k_sem_reset(&callback_release);
+	atomic_set(&stats.complete, -EINPROGRESS);
+	zassert_ok(rzi_fuota_register_callbacks(&callbacks));
+	zassert_ok(rzi_init());
+	zassert_ok(rzi_lorawan_join());
+	wait_for(1);
+	fake_sink(&(struct rzi_lorawan_backend_event){
+		.kind = RZI_LORAWAN_BACKEND_FUOTA,
+		.payload.fuota.kind = RZI_LORAWAN_BACKEND_FUOTA_SESSION_STARTED,
+	});
+	wait_for(1);
+	zassert_equal(atomic_get(&stats.state), RZI_FUOTA_STATE_TRANSFERRING);
+
+	/* Queue an old result while the dispatcher is inside the application callback. */
+	fake_sink(&(struct rzi_lorawan_backend_event){
+		.kind = RZI_LORAWAN_BACKEND_FUOTA,
+		.payload.fuota.kind = RZI_LORAWAN_BACKEND_FUOTA_TRANSFER_DONE,
+		.payload.fuota.successful = true,
+	});
+	zassert_ok(rzi_lorawan_leave());
+	zassert_ok(rzi_lorawan_join());
+	k_sem_give(&callback_release);
+	wait_for(2);
+	zassert_ok(atomic_get(&stats.wait_result), "Leave blocked behind the callback");
+	zassert_equal(atomic_get(&stats.complete), -EINPROGRESS);
+	zassert_equal(atomic_get(&stats.state), RZI_FUOTA_STATE_READY);
+	zassert_ok(rzi_lorawan_leave());
+	wait_for(1);
+}
+
+static void pause_dispatcher(const struct rzi_lorawan_event *event, void *user_data)
+{
+	struct fuota_stats *stats = user_data;
+
+	if (event->type == RZI_LORAWAN_EVENT_RESET) {
+		k_sem_give(&fuota_sem);
+		atomic_set(&stats->wait_result, k_sem_take(&callback_release, K_SECONDS(3)));
+	}
+}
+
+ZTEST(rzi_lorawan_fuota, test_keepalive_waits_for_new_joined)
+{
+	static struct fuota_stats stats;
+	const struct rzi_lorawan_callbacks subscriber = {
+		.on_event = pause_dispatcher,
+		.user_data = &stats,
+	};
+	const struct rzi_fuota_callbacks callbacks = {
+		.state_changed = on_state_changed,
+		.user_data = &stats,
+	};
+
+	k_sem_reset(&fuota_sem);
+	k_sem_reset(&callback_release);
+	k_sem_reset(&keepalive);
+	zassert_ok(rzi_fuota_register_callbacks(&callbacks));
+	zassert_ok(rzi_init());
+	zassert_ok(rzi_lorawan_register_callbacks(&subscriber));
+	zassert_ok(rzi_lorawan_join());
+	wait_for(1);
+	fake_sink(&(struct rzi_lorawan_backend_event){
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_RESET,
+	});
+	wait_for(1);
+	zassert_ok(rzi_lorawan_leave());
+	zassert_ok(rzi_lorawan_join());
+
+	/* The modem is joined again, but the dispatcher still sees the old READY. */
+	zassert_equal(k_sem_take(&keepalive, K_MSEC(1100)), -EAGAIN);
+	k_sem_give(&callback_release);
+	wait_for(2);
+	zassert_ok(atomic_get(&stats.wait_result));
+	zassert_ok(k_sem_take(&keepalive, K_SECONDS(2)));
+	zassert_ok(rzi_lorawan_unregister_callbacks(&subscriber));
+	zassert_ok(rzi_lorawan_leave());
+	wait_for(1);
+}
+
 ZTEST_SUITE(rzi_lorawan_fuota, NULL, NULL, NULL, NULL, NULL);

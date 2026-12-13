@@ -46,6 +46,8 @@ static K_MUTEX_DEFINE(fuota_state_lock);
 /* Initialization stays valid across transfers and network sessions. */
 static atomic_t fuota_initialized;
 static enum rzi_fuota_state fuota_state = RZI_FUOTA_STATE_IDLE;
+/* The JOINED notification owns the clock sync and subsequent keepalives. */
+static uint32_t fuota_join_generation;
 static bool fuota_image_ready;
 #if defined(CONFIG_RZI_POWER)
 static bool flash_pm_lock_held;
@@ -104,6 +106,11 @@ static void notify_complete(int status)
 {
 	struct rzi_fuota_callbacks table = callbacks;
 
+	/* The state_changed callback may have left the network. */
+	if (!rzi_lorawan_session_is_current(fuota_join_generation)) {
+		return;
+	}
+
 	k_mutex_unlock(&fuota_state_lock);
 	if (table.complete != NULL) {
 		table.complete(status, table.user_data);
@@ -114,6 +121,11 @@ static void notify_complete(int status)
 static void notify_session_started(void)
 {
 	struct rzi_fuota_callbacks table = callbacks;
+
+	/* The state_changed callback may have left the network. */
+	if (!rzi_lorawan_session_is_current(fuota_join_generation)) {
+		return;
+	}
 
 	k_mutex_unlock(&fuota_state_lock);
 	if (table.session_started != NULL) {
@@ -126,6 +138,7 @@ static void notify_session_started(void)
 static bool keepalive_allowed(void)
 {
 	return atomic_get(&fuota_initialized) &&
+	       rzi_lorawan_session_is_current(fuota_join_generation) &&
 	       (fuota_state == RZI_FUOTA_STATE_READY || fuota_state == RZI_FUOTA_STATE_FAILED);
 }
 
@@ -150,9 +163,11 @@ static void keepalive_work_handler(struct k_work *work)
 	ARG_UNUSED(work);
 	/* Serialize submission and rearming with session changes and cancellation. */
 	k_mutex_lock(&fuota_state_lock, K_FOREVER);
-	if (keepalive_allowed()) {
+	if (keepalive_allowed() && rzi_lorawan_session_acquire(fuota_join_generation)) {
+		/* The public send path re-enters the same Zephyr session mutex. */
 		rc = rzi_lorawan_send(CONFIG_RZI_LORAWAN_FUOTA_KEEPALIVE_PORT, payload,
 				      sizeof(payload), RZI_LORAWAN_MSG_UNCONFIRMED);
+		rzi_lorawan_session_release();
 		if (rc != 0 && rc != -RZI_ERR_BUSY && rc != -RZI_ERR_NOT_READY) {
 			LOG_WRN("FUOTA keepalive rejected: %d", rc);
 		}
@@ -277,16 +292,22 @@ static int copy_image_to_slot(void)
 }
 #endif
 
-static void handle_joined(void)
+static void handle_joined(uint32_t generation)
 {
 	int rc = 0;
 
+	/* Leave may have completed while this event waited for fuota_state_lock. */
+	if (!rzi_lorawan_session_acquire(generation)) {
+		return;
+	}
+	fuota_join_generation = generation;
 	fuota_image_ready = false;
 	image_size = expected_image_size;
 	last_fuota_error = 0;
 	if (ops != NULL && ops->start_clock_sync != NULL) {
 		rc = ops->start_clock_sync();
 	}
+	rzi_lorawan_session_release();
 	if (rc != 0) {
 		last_fuota_error = rc;
 		LOG_WRN("FUOTA clock sync failed: %d", rc);
@@ -493,7 +514,7 @@ static void fuota_on_event(const struct rzi_lorawan_backend_event *event)
 	switch (event->kind) {
 	case RZI_LORAWAN_BACKEND_PUBLIC:
 		if (event->payload.notification.event.type == RZI_LORAWAN_EVENT_JOINED) {
-			handle_joined();
+			handle_joined(event->payload.notification.join_generation);
 		}
 		break;
 	case RZI_LORAWAN_BACKEND_STATE_CHANGED:
@@ -505,7 +526,9 @@ static void fuota_on_event(const struct rzi_lorawan_backend_event *event)
 		}
 		break;
 	case RZI_LORAWAN_BACKEND_FUOTA:
-		handle_fuota_event(&event->payload.fuota);
+		if (rzi_lorawan_session_is_current(fuota_join_generation)) {
+			handle_fuota_event(&event->payload.fuota);
+		}
 		break;
 	default:
 		break;

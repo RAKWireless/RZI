@@ -29,7 +29,6 @@
  * Serialize join, leave and uplink submission with session configuration.
  * Also protects the prejoin batch, its result and the last downlink metrics.
  */
-static K_MUTEX_DEFINE(dispatch_lock);
 static K_MUTEX_DEFINE(lorawan_session_lock);
 
 /* One wakeup lets the dispatcher drain all queued events. */
@@ -238,6 +237,27 @@ bool rzi_lorawan_owns_session(void)
 	enum rzi_lorawan_phase phase = get_service_state();
 
 	return phase == RZI_LORAWAN_PHASE_JOINING || phase == RZI_LORAWAN_PHASE_JOINED;
+}
+
+bool rzi_lorawan_session_is_current(uint32_t generation)
+{
+	return get_service_state() == RZI_LORAWAN_PHASE_JOINED &&
+	       generation == (uint32_t)atomic_get(&join_generation);
+}
+
+bool rzi_lorawan_session_acquire(uint32_t generation)
+{
+	k_mutex_lock(&lorawan_session_lock, K_FOREVER);
+	if (!rzi_lorawan_session_is_current(generation)) {
+		k_mutex_unlock(&lorawan_session_lock);
+		return false;
+	}
+	return true;
+}
+
+void rzi_lorawan_session_release(void)
+{
+	k_mutex_unlock(&lorawan_session_lock);
 }
 
 static void transition_state(enum rzi_lorawan_phase next)
@@ -485,7 +505,7 @@ static void notify_services(const struct rzi_lorawan_backend_event *event)
 	}
 }
 
-/* The dispatcher enters and leaves this function with dispatch_lock held. */
+/* One dispatcher preserves event order. Leave can run during any callback. */
 static void dispatch(const struct rzi_lorawan_backend_event *event)
 {
 	const struct rzi_lorawan_backend_notification *notification = &event->payload.notification;
@@ -509,17 +529,12 @@ static void dispatch(const struct rzi_lorawan_backend_event *event)
 		k_mutex_unlock(&lorawan_session_lock);
 	}
 
-	/*
-	 * Subscribers can call leave(). Release dispatch_lock around application
-	 * code and recheck the join generation before each remaining callback.
-	 */
-	k_mutex_unlock(&dispatch_lock);
+	/* A subscriber can leave, invalidating this join for later subscribers. */
 	for (size_t i = 0; i < subscribers.count && notification_is_current(notification); i++) {
 		const struct rzi_lorawan_callbacks *subscriber = &subscribers.entries[i];
 
 		subscriber->on_event(result, subscriber->user_data);
 	}
-	k_mutex_lock(&dispatch_lock, K_FOREVER);
 	if (notification_is_current(notification)) {
 		notify_services(event);
 	}
@@ -562,7 +577,6 @@ static void dispatcher(void *unused1, void *unused2, void *unused3)
 
 		do {
 			received = take_event(&event);
-			k_mutex_lock(&dispatch_lock, K_FOREVER);
 			if (received && is_public_event(&event, RZI_LORAWAN_EVENT_DOWNDATA)) {
 				dispatch_downlinks(&event);
 			} else if (received) {
@@ -579,7 +593,6 @@ static void dispatcher(void *unused1, void *unused2, void *unused3)
 					.payload.notification.event.error = -RZI_ERR_OVERFLOW,
 				});
 			}
-			k_mutex_unlock(&dispatch_lock);
 		} while (received);
 	}
 }
@@ -846,7 +859,6 @@ int rzi_lorawan_leave(void)
 		return rc;
 	}
 
-	k_mutex_lock(&dispatch_lock, K_FOREVER);
 	k_mutex_lock(&lorawan_session_lock, K_FOREVER);
 	rc = rzi_lorawan_check_ready();
 	if (rc == 0 && rzi_lorawan_owns_session()) {
@@ -860,7 +872,6 @@ int rzi_lorawan_leave(void)
 		}
 	}
 	k_mutex_unlock(&lorawan_session_lock);
-	k_mutex_unlock(&dispatch_lock);
 	return rc;
 }
 

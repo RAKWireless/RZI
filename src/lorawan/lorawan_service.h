@@ -24,6 +24,16 @@ struct rzi_lorawan_service {
 	void (*on_event)(const struct rzi_lorawan_backend_event *event);
 };
 
+/** Snapshot for rejecting stale work. Use acquire for a modem operation. */
+bool rzi_lorawan_session_is_current(uint32_t generation);
+
+/**
+ * Acquire the existing session mutex only for the indicated JOINED generation.
+ * On success, release it after the modem operation and before any callback.
+ */
+bool rzi_lorawan_session_acquire(uint32_t generation);
+void rzi_lorawan_session_release(void);
+
 /** Define immutable hooks in ROM, available before rzi_init(). */
 #define RZI_LORAWAN_SERVICE_DEFINE(name)                                                           \
 	static const STRUCT_SECTION_ITERABLE(rzi_lorawan_service, name)

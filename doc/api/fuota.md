@@ -34,6 +34,11 @@ The two time sources are intentional: LBM uses valid MAC DeviceTime for
 multicast scheduling when available and otherwise uses ALCSync time. RZI
 logs the two synchronization results separately.
 
+If a JOINED subscriber leaves the network, FUOTA skips clock synchronization
+for that session. Leave does not wait for FUOTA callbacks to return. The
+dispatcher resets FUOTA to IDLE when it processes the leave notification.
+Pending keepalives cannot send on a new session before its JOINED is handled.
+
 Provision AppKey with `rzi_lorawan_set_app_key()` and the separate
 ChirpStack Gen App Key with `rzi_lorawan_set_gen_app_key()`. On USP,
 GenAppKey falls back to AppKey when unset. Applications do not construct
