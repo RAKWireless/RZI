@@ -113,7 +113,7 @@ int rzi_at_lora_ensure_active(void)
 	return rzi_lora_set_modulation(mode_modulation(mode));
 }
 
-static void on_tx_done(int error, void *user_data)
+static void at_lora_on_tx_done(int error, void *user_data)
 {
 	ARG_UNUSED(user_data);
 	if (error == 0) {
@@ -123,8 +123,8 @@ static void on_tx_done(int error, void *user_data)
 	}
 }
 
-static void on_rx_done(const uint8_t *data, size_t size, int16_t rssi_dbm, int8_t snr_db,
-		       void *user_data)
+static void at_lora_on_rx_done(const uint8_t *data, size_t size, int16_t rssi_dbm, int8_t snr_db,
+			       void *user_data)
 {
 	char hex[RZI_LORA_MAX_PAYLOAD * 2U + 1U];
 
@@ -133,14 +133,14 @@ static void on_rx_done(const uint8_t *data, size_t size, int16_t rssi_dbm, int8_
 	ignore_result(rzi_at_publish_event("RXP2P:%d:%d:%s", rssi_dbm, snr_db, hex));
 }
 
-static const struct rzi_lora_callbacks callbacks = {
-	.tx_done = on_tx_done,
-	.rx_done = on_rx_done,
+static const struct rzi_lora_callbacks at_lora_callbacks = {
+	.tx_done = at_lora_on_tx_done,
+	.rx_done = at_lora_on_rx_done,
 };
 
 static int extension_init(void)
 {
-	int rc = rzi_lora_register_callbacks(&callbacks);
+	int rc = rzi_lora_register_callbacks(&at_lora_callbacks);
 
 	if (rc != 0) {
 		return rc;

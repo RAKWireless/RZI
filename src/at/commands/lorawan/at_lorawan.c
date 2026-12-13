@@ -287,7 +287,7 @@ int rzi_at_lorawan_join_stop(void)
 	return rc;
 }
 
-static void on_event(const struct rzi_lorawan_event *event, void *user_data)
+static void at_lorawan_on_event(const struct rzi_lorawan_event *event, void *user_data)
 {
 	struct rzi_at_lorawan_context *context = &rzi_at_lorawan_context;
 
@@ -346,8 +346,8 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 	}
 }
 
-static const struct rzi_lorawan_callbacks callbacks = {
-	.on_event = on_event,
+static const struct rzi_lorawan_callbacks at_lorawan_callbacks = {
+	.on_event = at_lorawan_on_event,
 };
 
 static int extension_init(void)
@@ -382,7 +382,7 @@ static int extension_init(void)
 		}
 	}
 #endif
-	return rzi_lorawan_register_callbacks(&callbacks);
+	return rzi_lorawan_register_callbacks(&at_lorawan_callbacks);
 }
 
 #if defined(CONFIG_RZI_AT_NVM)
