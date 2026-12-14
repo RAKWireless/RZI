@@ -290,6 +290,25 @@ ZTEST(rzi_at_framework, test_api_lock_hides_password)
 	send_command_until("AT+PWORD=?\r", "AT+PWORD=hidden");
 }
 
+/* AT+PWORD cannot send a '?', so a password that has one could never unlock the port. */
+ZTEST(rzi_at_framework, test_password_refuses_question_mark)
+{
+	static const char *const passwords[] = {"ab?cd", "?abc", "abc?", "?"};
+
+	zassert_ok(rzi_at_set_password("abcd"));
+	for (size_t i = 0; i < ARRAY_SIZE(passwords); ++i) {
+		zassert_equal(rzi_at_set_password(passwords[i]), -RZI_ERR_INVALID, "%s",
+			      passwords[i]);
+	}
+	send_command_until("AT+PWORD=ab?cd\r", "AT_ERROR");
+	send_command_until("AT+PWORD=?\r", "AT+PWORD=abcd\r\n");
+	rzi_at_set_locked(true);
+	send_command_until("AT+PWORD=ab?cd\r", "AT_ERROR");
+	zassert_true(rzi_at_is_locked());
+	send_command_until("AT+PWORD=abcd\r", "\r\nOK\r\n");
+	zassert_false(rzi_at_is_locked());
+}
+
 /*
  * ATZ and ATR themselves are not sent: if this regressed they would reboot or
  * factory-reset the test. Their help forms take the same path through the parser.

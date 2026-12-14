@@ -230,10 +230,12 @@ bool rzi_at_is_locked(void);
  * The password is kept in RAM only. `AT+PWORD` also stores it when
  * CONFIG_RZI_AT_NVM is enabled. Until a password is set, it is `00000000`.
  *
- * @param password NUL-terminated password, 1 to 8 characters.
+ * @param password NUL-terminated password, 1 to 8 characters other than `?`,
+ *                 which `AT+PWORD` cannot send.
  *
  * @retval 0 Password set.
- * @retval -RZI_ERR_INVALID password is NULL, empty, or longer than 8 characters.
+ * @retval -RZI_ERR_INVALID password is NULL, empty, longer than 8 characters,
+ *         or contains a `?`.
  *
  * @note Thread context only. May be called before rzi_at_init().
  */

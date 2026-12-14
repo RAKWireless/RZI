@@ -76,7 +76,8 @@ int rzi_at_set_password(const char *value)
 		return -RZI_ERR_INVALID;
 	}
 	len = strlen(value);
-	if (len == 0U || len > 8U) {
+	/* The parser refuses '?' in a value, so AT+PWORD could not send it. */
+	if (len == 0U || len > 8U || strchr(value, '?') != NULL) {
 		return -RZI_ERR_INVALID;
 	}
 	memcpy(password, value, len + 1U);
