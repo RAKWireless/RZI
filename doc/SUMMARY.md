@@ -34,7 +34,6 @@
   - [Maintainer workflow](development/maintainer-workflow.md)
   - [SBOM](development/sbom.md)
   - [Security](development/security.md)
-  - [Historical naming page](development/naming-conventions.md)
 - [Compatibility and migration](compatibility/index.md)
   - [RUI3 migration](compatibility/rui3-mapping.md)
   - [AT compatibility](compatibility/at-commands.md)

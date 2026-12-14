@@ -22,12 +22,6 @@ static int test_init(enum rzi_lora_modulation modulation)
 	return 0;
 }
 
-static int test_stop(void)
-{
-	last_size = 0U;
-	return 0;
-}
-
 static int test_apply(const struct rzi_lora_config *config)
 {
 	ARG_UNUSED(config);
@@ -48,7 +42,7 @@ static int test_receive(uint32_t timeout_ms)
 		return 0;
 	}
 	if (last_size > 0U) {
-		rzi_lora_publish_rx(last_payload, last_size, -80, 0);
+		rzi_lora_publish_rx(last_payload, last_size, -80, -7);
 	}
 	return 0;
 }
@@ -80,8 +74,7 @@ static int test_cw(uint32_t frequency_hz, int8_t power_dbm, uint32_t duration_ms
 
 const struct rzi_lora_backend_api rzi_lora_backend = {
 	.init = test_init,
-	.stop = test_stop,
-	.deinit = test_ok,
+	.set_modulation = test_init,
 	.apply_config = test_apply,
 	.send = test_send,
 	.receive = test_receive,

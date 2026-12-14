@@ -25,10 +25,11 @@ The sample enables both command packages:
    ``AT+PRECV`` and the ``AT+P*`` parameters) and radio tests (``AT+TTX``,
    ``AT+TRX``, ``AT+TRSSI``, ``AT+CW`` and others).
 
-``AT+NWM`` switches between them: ``0`` is P2P LoRa, ``1`` is LoRaWAN (the
-default) and ``2`` is P2P FSK. The mode is stored in flash and the board
-reboots into it. P2P and radio-test commands return ``AT_BUSY_ERROR`` in
-LoRaWAN mode.
+Both services share the radio. The default NWM preference (1) permits ordinary
+LoRa P2P alongside LoRaWAN. Select 0 for P2P LoRa or 2 for P2P FSK. A write
+takes effect on the current connection and preserves the LoRaWAN session.
+Hosts that previously waited for a boot event should wait for the command
+response. The configured preference survives reboot when AT NVM is enabled.
 
 Remove either package from ``prj.conf`` for a LoRaWAN-only or P2P-only
 modem; ``main.c`` does not change.
@@ -56,7 +57,8 @@ through devicetree, following the standard Zephyr convention:
   including one on external SPI flash.
 
 Boards without either definition fail at build time instead of writing to a
-wrong address at runtime. In LoRaWAN mode the sample initializes the stored
+wrong address at runtime. The sample calls ``rzi_init()`` before starting
+the AT worker. In LoRaWAN mode it initializes the stored
 region on the main thread before publishing the boot event. Wait for that
 event before sending ``AT+JOIN``. An early join returns ``AT_ERROR``.
 With both command packages enabled, set ``AT+BAND`` in P2P mode before
@@ -68,6 +70,23 @@ select ABP with ``AT+NJM=0`` and provision DevAddr, NwkSKey and AppSKey.
 
 See ``doc/compatibility/at-commands.md`` for the complete command reference and
 the precise compatibility limits compared with RUI3.
+
+Application command example
+***************************
+
+The sample passes the static ``user_commands`` array in ``src/main.c`` to
+``rzi_at_uart_init()``. This adds ``AT+LED`` to the sample and to its ``AT?``
+listing. Other applications keep their own command sets.
+
+* ``AT+LED=1`` turns on the board's ``led0`` and returns ``OK``.
+* ``AT+LED=0`` turns it off and returns ``OK``.
+* ``AT+LED?`` shows the command help. The command has no read operation.
+* ``AT+LED=2`` returns ``AT_PARAM_ERROR`` and leaves the LED unchanged.
+
+The handler uses the GPIO polarity from devicetree and only configures the
+pin on a valid write. On boards without a ``led0`` GPIO, including the
+current RAK3362 target, LED writes return ``AT_ERROR``. Other commands remain
+available.
 
 Requirements
 ************
@@ -239,16 +258,19 @@ type:
    OK
    +EVT:TX_DONE
 
-To switch to P2P LoRa, set the mode and reconnect after the reboot.
-``AT+PSEND`` then transmits with the current ``AT+P2P`` settings:
+On the same connection, send an ordinary LoRa P2P packet with the default
+preference. Check its payload at the peer, then continue on the joined session:
 
 .. code-block:: text
 
-   AT+NWM=0
-   OK
    AT+PSEND=112233
    OK
    +EVT:TXP2P DONE
+   AT+NJS=?
+   AT+NJS=1
+   OK
+   AT+SEND=2:44
+   OK
 
 Troubleshooting
 ***************

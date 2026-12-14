@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless
+# SPDX-License-Identifier: Apache-2.0
+
+description: Board-specific MCU sleep constraints while LoRaWAN Class C is receiving
+compatible: "rakwireless,class-c-pm"
+include: base.yaml
+
+properties:
+  blocked-states:
+    type: phandles
+    description: |
+      CPU power states in which Class C downlink wakeup is not supported
+      or has not been verified. An enabled policy node without this list
+      means the board needs no additional Class C constraint.

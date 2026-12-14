@@ -32,14 +32,13 @@ config RZI_LORAWAN_BACKEND_TEST
 endchoice
 
 config RZI_LORAWAN_EVENT_QUEUE_SIZE
-	int "LoRaWAN event queue depth"
+	int "Additional queued LoRaWAN results"
 	range 4 64
 	default 8
-
-config RZI_LORAWAN_INIT_TIMEOUT_MS
-	int "Maximum time rzi_lorawan_init() waits for backend readiness (ms)"
-	range 100 120000
-	default 10000
+	help
+	  Shared by repeated results and internal notifications. Each public
+	  event type has independent space for its first pending notification.
+	  Downlink payloads stay in the modem FIFO until dispatch.
 
 config RZI_LORAWAN_MAX_CALLBACKS
 	int "Maximum LoRaWAN callback subscribers"

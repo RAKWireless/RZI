@@ -24,17 +24,12 @@ extern "C" {
 /**
  * @brief Eagerly initialize compiled-in shared RZI infrastructure.
  *
- * This initializes only parameter-free infrastructure that is safe to prepare
- * before individual services, currently storage when enabled. It does not
- * initialize LoRaWAN, raw LoRa, AT, or any service that requires application
- * configuration or owns an active hardware resource.
+ * Prepares storage, the shared radio engine and all enabled LoRaWAN and
+ * P2P services. No join, send, receive or test is started by this call.
+ * Start the AT worker separately after successful initialization.
  *
- * Service APIs may initialize their own dependencies lazily, so calling this
- * function is optional. Applications can call it during boot to detect shared
- * infrastructure failures early.
- *
- * Repeated calls are idempotent. After a failed call, a later call retries
- * initialization.
+ * Repeated calls preserve sessions, settings and callbacks. Retry this
+ * entry point if startup fails. Check for success before using radio APIs.
  *
  * @retval 0 Shared infrastructure initialized.
  * @retval -RZI_ERR_ISR Called from an ISR.

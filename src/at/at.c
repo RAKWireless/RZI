@@ -18,29 +18,34 @@
 #include "at_priv.h"
 
 RING_BUF_DECLARE(rx_ring, CONFIG_RZI_AT_RX_BUFFER_SIZE);
-K_SEM_DEFINE(rx_ready, 0, 1);
-K_MUTEX_DEFINE(tx_lock);
+/* Both serial input and deferred extension work wake the AT thread. */
+K_SEM_DEFINE(at_worker_wakeup, 0, 1);
+
+/* Keep command responses and asynchronous event writes from interleaving. */
+K_MUTEX_DEFINE(at_output_lock);
 K_THREAD_STACK_DEFINE(at_stack, CONFIG_RZI_AT_THREAD_STACK_SIZE);
 
 static struct k_thread at_thread;
 static struct rzi_at_io active_io;
-static atomic_t active;
-static atomic_t rx_overflow;
-static atomic_t locked;
+static atomic_t at_service_active;
+static atomic_t at_rx_overflow_pending;
+
+/* Command access policy is independent of output serialization. */
+static atomic_t at_commands_locked;
 static atomic_t echo_enabled = ATOMIC_INIT(IS_ENABLED(CONFIG_RZI_AT_ECHO));
 static char password[9];
 
 bool rzi_at_is_locked(void)
 {
-	return atomic_get(&locked) != 0;
+	return atomic_get(&at_commands_locked) != 0;
 }
 
 void rzi_at_set_locked(bool enable)
 {
 	if (enable) {
-		atomic_set(&locked, 1);
+		atomic_set(&at_commands_locked, 1);
 	} else {
-		atomic_clear(&locked);
+		atomic_clear(&at_commands_locked);
 	}
 }
 
@@ -93,15 +98,15 @@ static int write_all(const char *text)
 	size_t size = strlen(text);
 	int rc;
 
-	k_mutex_lock(&tx_lock, K_FOREVER);
+	k_mutex_lock(&at_output_lock, K_FOREVER);
 	rc = active_io.write((const uint8_t *)text, size, active_io.user_data);
-	k_mutex_unlock(&tx_lock);
+	k_mutex_unlock(&at_output_lock);
 	return rc;
 }
 
 int rzi_at_write_raw(const char *text)
 {
-	if (!atomic_get(&active) || text == NULL) {
+	if (!atomic_get(&at_service_active) || text == NULL) {
 		return -RZI_ERR_INVALID;
 	}
 	return write_all(text);
@@ -143,7 +148,7 @@ int rzi_at_respond_status(enum rzi_at_status status)
 	};
 	char buffer[48];
 
-	if (!atomic_get(&active) || status < 0 || status >= ARRAY_SIZE(names)) {
+	if (!atomic_get(&at_service_active) || status < 0 || status >= ARRAY_SIZE(names)) {
 		return -RZI_ERR_INVALID;
 	}
 	(void)snprintk(buffer, sizeof(buffer), "\r\n%s\r\n", names[status]);
@@ -179,7 +184,7 @@ int rzi_at_respond_value(const char *format, ...)
 	va_list args;
 	int rc;
 
-	if (!atomic_get(&active) || format == NULL) {
+	if (!atomic_get(&at_service_active) || format == NULL) {
 		return -RZI_ERR_INVALID;
 	}
 	va_start(args, format);
@@ -193,7 +198,7 @@ int rzi_at_publish_event(const char *format, ...)
 	va_list args;
 	int rc;
 
-	if (!atomic_get(&active) || format == NULL) {
+	if (!atomic_get(&at_service_active) || format == NULL) {
 		return -RZI_ERR_INVALID;
 	}
 	va_start(args, format);
@@ -206,7 +211,7 @@ int rzi_at_receive(const uint8_t *data, size_t size)
 {
 	uint32_t written;
 
-	if (!atomic_get(&active)) {
+	if (!atomic_get(&at_service_active)) {
 		return -RZI_ERR_NOT_READY;
 	}
 	if (data == NULL && size != 0U) {
@@ -214,16 +219,16 @@ int rzi_at_receive(const uint8_t *data, size_t size)
 	}
 	written = ring_buf_put(&rx_ring, data, size);
 	if (written != size) {
-		atomic_set(&rx_overflow, 1);
+		atomic_set(&at_rx_overflow_pending, 1);
 	}
-	k_sem_give(&rx_ready);
+	k_sem_give(&at_worker_wakeup);
 	return written == size ? 0 : -RZI_ERR_OVERFLOW;
 }
 
 void rzi_at_wake(void)
 {
-	if (atomic_get(&active)) {
-		k_sem_give(&rx_ready);
+	if (atomic_get(&at_service_active)) {
+		k_sem_give(&at_worker_wakeup);
 	}
 }
 
@@ -232,7 +237,7 @@ static void process_input(void)
 	uint8_t buffer[64];
 	uint32_t count;
 
-	if (atomic_cas(&rx_overflow, 1, 0)) {
+	if (atomic_cas(&at_rx_overflow_pending, 1, 0)) {
 		rzi_at_parser_reset();
 		ignore_result(rzi_at_respond_status(RZI_AT_STATUS_TEST_PARAM_OVERFLOW));
 	}
@@ -252,13 +257,13 @@ static void thread_entry(void *unused1, void *unused2, void *unused3)
 	/* Deferred startup must not depend on the first UART byte. */
 	rzi_at_registry_process_extensions();
 	for (;;) {
-		(void)k_sem_take(&rx_ready, K_FOREVER);
+		(void)k_sem_take(&at_worker_wakeup, K_FOREVER);
 		process_input();
 		rzi_at_registry_process_extensions();
 	}
 }
 
-int rzi_at_init(const struct rzi_at_io *io)
+int rzi_at_init(const struct rzi_at_io *io, const struct rzi_at_command *commands, size_t count)
 {
 	int rc;
 
@@ -268,16 +273,13 @@ int rzi_at_init(const struct rzi_at_io *io)
 	if (io == NULL || io->write == NULL) {
 		return -RZI_ERR_INVALID;
 	}
-	if (!atomic_cas(&active, 0, 1)) {
+	if (!atomic_cas(&at_service_active, 0, 1)) {
 		return -RZI_ERR_ALREADY;
 	}
 	active_io = *io;
-	rc = rzi_at_builtin_register();
-	if (rc == 0) {
-		rc = rzi_at_registry_init_extensions();
-	}
+	rc = rzi_at_registry_init(commands, count);
 	if (rc != 0) {
-		atomic_clear(&active);
+		atomic_clear(&at_service_active);
 		return rc;
 	}
 	k_thread_create(&at_thread, at_stack, K_THREAD_STACK_SIZEOF(at_stack), thread_entry, NULL,

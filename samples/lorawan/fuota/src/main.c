@@ -5,6 +5,7 @@
 #include <zephyr/devicetree.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <rzi/init.h>
 #include <rzi/lorawan/fuota.h>
 #include <rzi/lorawan/lorawan.h>
 
@@ -74,22 +75,15 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 		k_sem_give(&join_done);
 		break;
 	case RZI_LORAWAN_EVENT_JOINFAIL:
-		if (event->error == 0) {
-			LOG_WRN("Join attempt failed");
-		} else {
-			LOG_WRN("Join attempt failed: %s", rzi_err_str(event->error));
-		}
+		LOG_WRN("Join attempt failed");
 		break;
 	case RZI_LORAWAN_EVENT_TXDONE:
-		log_uplink_done(&event->tx);
+		log_uplink_done(&event->txdone);
 		break;
 	case RZI_LORAWAN_EVENT_DOWNDATA:
-		LOG_INF("Downlink: port %u, %u bytes, RSSI %d dBm, SNR %d/4 dB",
-			event->downlink.port, (unsigned int)event->downlink.size,
-			event->downlink.rssi_dbm, event->downlink.snr_quarter_db);
-		break;
-	case RZI_LORAWAN_EVENT_ERROR:
-		LOG_ERR("Error: %s", rzi_err_str(event->error));
+		LOG_INF("Downlink: port %u, %u bytes, RSSI %d dBm, SNR %d dB", event->downlink.port,
+			(unsigned int)event->downlink.size, event->downlink.rssi_dbm,
+			event->downlink.snr_db);
 		break;
 	default:
 		break;
@@ -152,6 +146,12 @@ int main(void)
 	static const uint8_t payload[] = "RZI FUOTA";
 	int rc;
 
+	rc = rzi_init();
+	if (rc != 0) {
+		LOG_ERR("rzi_init failed: %s", rzi_err_str(rc));
+		return rc;
+	}
+
 	LOG_INF("RZI LoRaWAN FUOTA sample");
 	rc = rzi_fuota_register_callbacks(&fuota_callbacks);
 	if (rc != 0) {
@@ -188,9 +188,9 @@ int main(void)
 		LOG_ERR("Credentials failed: %s", rzi_err_str(rc));
 		return rc;
 	}
-	rc = rzi_lorawan_init(LORAWAN_REGION);
+	rc = rzi_lorawan_set_region(LORAWAN_REGION);
 	if (rc != 0) {
-		LOG_ERR("LoRaWAN init failed: %s", rzi_err_str(rc));
+		LOG_ERR("Region selection failed: %s", rzi_err_str(rc));
 		return rc;
 	}
 

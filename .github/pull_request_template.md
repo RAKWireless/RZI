@@ -16,8 +16,9 @@ evidence for bug fixes.
 
 ## Review checklist
 
-- [ ] Commits are independent logical changes with explanatory messages.
-- [ ] Every commit has its author's DCO sign-off; no merge or fixup commits.
+- [ ] The PR targets `develop` for routine work or `main` for a release or hotfix.
+- [ ] Each authored commit explains one logical change and includes its author's DCO sign-off.
+- [ ] Short-lived branches contain no merge or fixup commits.
 - [ ] Relevant tests, samples, and documentation are updated.
 - [ ] User-visible changes and migration steps are recorded under
       `Unreleased` in `CHANGELOG.md`, or this change needs no changelog entry.

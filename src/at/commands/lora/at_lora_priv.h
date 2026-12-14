@@ -11,21 +11,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <rzi/at/at.h>
 #include <rzi/lora/lora.h>
 
-/** One cohesive group of raw LoRa AT command descriptors. */
-struct rzi_at_lora_command_group {
-	/** Static-lifetime command descriptor array. */
-	const struct rzi_at_command *commands;
-	/** Number of descriptors in commands. */
-	size_t count;
-};
-
-/** P2P parameter and send/receive command descriptors. */
-extern const struct rzi_at_lora_command_group rzi_at_lora_p2p_group;
-/** Radio certification test command descriptors. */
-extern const struct rzi_at_lora_command_group rzi_at_lora_test_group;
+#include "../../at_priv.h"
 
 /** Convert an exact-length hexadecimal string into bytes. */
 int rzi_at_lora_hex_to_bin(const char *hex, uint8_t *out, size_t out_len);

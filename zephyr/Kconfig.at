@@ -58,16 +58,6 @@ config RZI_AT_NVM
 	  selects the Zephyr settings backend itself (CONFIG_SETTINGS_NVS=y
 	  recommended). RZI never hardcodes flash addresses.
 
-config RZI_AT_MAX_COMMANDS
-	int "Maximum registered AT commands"
-	range 8 256
-	default 160
-
-config RZI_AT_MAX_EXTENSIONS
-	int "Maximum AT command extensions"
-	range 1 16
-	default 4
-
 config RZI_AT_LINE_MAX
 	int "Maximum AT input line length"
 	range 64 2048

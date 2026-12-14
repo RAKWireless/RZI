@@ -20,7 +20,7 @@ with `rzi_fuota_register_callbacks()`. Protocol and reassembly run
 automatically when `CONFIG_RZI_LORAWAN_FUOTA=y`:
 
 ```text
-rzi_lorawan_init() -> automatic rzi_fuota_init()
+rzi_init() -> automatic rzi_fuota_init()
   -> init returns -> application requests OTAA join -> JOINED
   -> start ALCSync and request MAC DeviceTime
   -> periodic uplink (ChirpStack advances unicast steps from this)
@@ -33,6 +33,11 @@ rzi_lorawan_init() -> automatic rzi_fuota_init()
 The two time sources are intentional: LBM uses valid MAC DeviceTime for
 multicast scheduling when available and otherwise uses ALCSync time. RZI
 logs the two synchronization results separately.
+
+If a JOINED subscriber leaves the network, FUOTA skips clock synchronization
+for that session. Leave does not wait for FUOTA callbacks to return. The
+dispatcher resets FUOTA to IDLE when it processes the leave notification.
+Pending keepalives cannot send on a new session before its JOINED is handled.
 
 Provision AppKey with `rzi_lorawan_set_app_key()` and the separate
 ChirpStack Gen App Key with `rzi_lorawan_set_gen_app_key()`. On USP,

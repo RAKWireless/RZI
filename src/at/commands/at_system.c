@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /**
  * @file
- * @brief Built-in system AT commands and optional command-package registration.
+ * @brief Built-in system AT commands and persisted settings.
  */
 
 #include <errno.h>
@@ -38,9 +38,6 @@
 #endif
 
 #include "../at_priv.h"
-#if defined(CONFIG_RZI_AT_COMMAND_LORAWAN) || defined(CONFIG_RZI_AT_COMMAND_LORA)
-#include "at_network_mode.h"
-#endif
 
 #define RZI_ATCMD_VER         "VER"
 #define RZI_ATCMD_FIRMWAREVER "FIRMWAREVER"
@@ -65,13 +62,6 @@ static __maybe_unused void ignore_result(int result)
 {
 	ARG_UNUSED(result);
 }
-
-#if defined(CONFIG_RZI_AT_COMMAND_LORAWAN)
-int rzi_at_lorawan_register(void);
-#endif
-#if defined(CONFIG_RZI_AT_COMMAND_LORA)
-int rzi_at_lora_register(void);
-#endif
 
 #define VERSION_STRING "RZI_" RZI_VERSION_STRING "_" CONFIG_BOARD
 #define ALIAS_MAX      16U
@@ -623,35 +613,23 @@ static const struct rzi_at_command commands[] = {
 	},
 };
 
-int rzi_at_builtin_register(void)
+const struct rzi_at_command_group rzi_at_system_group = {
+	.commands = commands,
+	.count = ARRAY_SIZE(commands),
+};
+
+static int load_system_settings(void)
 {
-	int rc = rzi_at_register(commands, ARRAY_SIZE(commands));
+	char stored[9] = {0};
 
-	if (rc == 0) {
-		(void)load_string("alias", alias_name, ALIAS_MAX);
-		(void)load_string("sn", serial_number, SN_MAX);
-		{
-			char stored[9] = {0};
-
-			if (load_string("pword", stored, 8U) == 0 && stored[0] != '\0') {
-				(void)rzi_at_set_password(stored);
-			}
-		}
+	(void)load_string("alias", alias_name, ALIAS_MAX);
+	(void)load_string("sn", serial_number, SN_MAX);
+	if (load_string("pword", stored, 8U) == 0 && stored[0] != '\0') {
+		(void)rzi_at_set_password(stored);
 	}
-#if defined(CONFIG_RZI_AT_COMMAND_LORAWAN) || defined(CONFIG_RZI_AT_COMMAND_LORA)
-	if (rc == 0) {
-		rc = rzi_at_network_mode_register();
-	}
-#endif
-#if defined(CONFIG_RZI_AT_COMMAND_LORAWAN)
-	if (rc == 0) {
-		rc = rzi_at_lorawan_register();
-	}
-#endif
-#if defined(CONFIG_RZI_AT_COMMAND_LORA)
-	if (rc == 0) {
-		rc = rzi_at_lora_register();
-	}
-#endif
-	return rc;
+	return 0;
 }
+
+const struct rzi_at_extension rzi_at_system_extension = {
+	.init = load_system_settings,
+};

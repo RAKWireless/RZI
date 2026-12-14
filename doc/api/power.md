@@ -55,7 +55,7 @@ locks. Acquiring a reference does not wait for other owners to release theirs.
 | PM lock | Owner |
 |---|---|
 | `APP` | Application |
-| `LORAWAN` | Class C only |
+| `LORAWAN` | Class C reception; the mask also includes explicit references |
 | `FLASH` | Storage writes/deletes; FUOTA transfer/apply |
 | `TRANSPORT` | Application during a transport session |
 | `UPDATE` | Application during a dedicated update session |
@@ -66,6 +66,20 @@ reference returns `-RZI_ERR_INVALID`; a full owner count returns
 `-RZI_ERR_NO_RESOURCE`. Without `CONFIG_PM`, only reference counts are tracked.
 `CONFIG_RZI_POWER=y` enables automatic service ownership;
 Class A join/send does not take a PM lock for the whole radio exchange.
+
+Automatic Class C protection is independent of explicit lock references.
+USP manages radio RX. With system PM, an enabled `rakwireless,class-c-pm`
+board node identifies the MCU states to exclude in `blocked-states`. A board
+without a policy retains the conservative all-state lock. Omit the list
+in an enabled policy node only if all selectable states support Class C.
+When adding CPU sleep states to a board, include them in the blocked list
+until radio IRQ wake and Class C downlink delivery have been verified.
+Leaving Class C removes only the automatic constraint.
+
+| Board | Current Class C policy / evidence |
+| --- | --- |
+| RAK3172 and RAK3372-F | STOP1 and STOP2 are both blocked pending separate over-the-air wake tests. RTC wake alone does not establish radio wake. |
+| RAK4631 and RAK3362 | No board-specific wake evidence recorded; retain the fallback when system PM is enabled. |
 
 ## Thread sleep
 

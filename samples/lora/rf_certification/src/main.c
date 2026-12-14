@@ -7,6 +7,7 @@
 #include <zephyr/random/random.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
+#include <rzi/init.h>
 #include <rzi/lora/lora.h>
 
 LOG_MODULE_REGISTER(rzi_rf_certification, LOG_LEVEL_INF);
@@ -233,7 +234,6 @@ static int run_step(size_t index, uint32_t duration_ms, uint32_t *counter)
 	int64_t next_log = start + PROGRESS_LOG_MS;
 	uint32_t sent = 0;
 	uint8_t hop = 0;
-	int stop_rc;
 	int rc;
 
 	LOG_INF("Step %zu of %zu:", index + 1U, ARRAY_SIZE(steps));
@@ -243,9 +243,9 @@ static int run_step(size_t index, uint32_t duration_ms, uint32_t *counter)
 		LOG_ERR("Step %zu setup failed: %s", index + 1U, rzi_err_str(rc));
 		return rc;
 	}
-	rc = rzi_lora_init(step->modulation);
+	rc = rzi_lora_set_modulation(step->modulation);
 	if (rc != 0) {
-		LOG_ERR("Step %zu init failed: %s", index + 1U, rzi_err_str(rc));
+		LOG_ERR("Step %zu modulation failed: %s", index + 1U, rzi_err_str(rc));
 		return rc;
 	}
 	if (step->hop_channels != 0U) {
@@ -255,7 +255,7 @@ static int run_step(size_t index, uint32_t duration_ms, uint32_t *counter)
 		if (step->hop_channels != 0U) {
 			rc = configure(step, step->frequency_hz + hop_order[hop] * FCC_HOP_STEP_HZ);
 			if (rc != 0) {
-				goto stop_radio;
+				return rc;
 			}
 			if (++hop == step->hop_channels) {
 				hop = 0U;
@@ -264,7 +264,7 @@ static int run_step(size_t index, uint32_t duration_ms, uint32_t *counter)
 		}
 		rc = send_packet((*counter)++, step->payload_size);
 		if (rc != 0) {
-			goto stop_radio;
+			return rc;
 		}
 		++sent;
 		if (k_uptime_get() >= next_log) {
@@ -274,15 +274,19 @@ static int run_step(size_t index, uint32_t duration_ms, uint32_t *counter)
 	}
 	LOG_INF("Step %zu done: %u packets", index + 1U, sent);
 
-stop_radio:
-	stop_rc = rzi_lora_stop();
-	return rc != 0 ? rc : stop_rc;
+	return 0;
 }
 
 int main(void)
 {
 	uint32_t counter = 0;
 	int rc;
+
+	rc = rzi_init();
+	if (rc != 0) {
+		LOG_ERR("rzi_init failed: %s", rzi_err_str(rc));
+		return rc;
+	}
 
 	memcpy(payload, HEADER, HEADER_SIZE);
 	for (size_t i = HEADER_SIZE; i < sizeof(payload); ++i) {

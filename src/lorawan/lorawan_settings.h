@@ -15,9 +15,9 @@
 int rzi_lorawan_setting_read(const char *key, void *value, size_t size, bool *found);
 /* Persist first, then publish to the cache. Unchanged cached values need no write. */
 int rzi_lorawan_setting_write(const char *key, const void *value, size_t size);
-/* Delete every registered current/legacy key. Only invalidates cache on success. */
+/* Delete all registered LoRaWAN settings. Only invalidates cache on success. */
 int rzi_lorawan_settings_clear(void);
-/* Clear persisted settings and the credential cache under credential_lock. */
+/* Clear persisted settings and the credential cache under lorawan_credentials_lock. */
 int rzi_lorawan_credentials_clear_settings(void);
 
 #endif /* RZI_LORAWAN_SETTINGS_H */

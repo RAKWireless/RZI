@@ -165,8 +165,8 @@ struct rzi_lorawan_link_check_result {
 	uint8_t gateway_count;
 	/** RSSI of the associated downlink in dBm, or zero if unknown. */
 	int16_t rssi_dbm;
-	/** SNR of the associated downlink in quarter-dB units. */
-	int8_t snr_quarter_db;
+	/** SNR of the associated downlink in whole dB, or zero if unknown. */
+	int8_t snr_db;
 };
 
 /** Result of a status-only MAC request event. */
@@ -221,7 +221,7 @@ enum rzi_lorawan_capability {
  * delivered as callback events.
  */
 enum rzi_lorawan_state {
-	/** Service is stopped, starting, or unavailable after a reset configuration error. */
+	/** Service is stopped or starting. */
 	RZI_LORAWAN_STATE_NOT_READY = 0,
 	/** Initialized without an active session, including while joining. */
 	RZI_LORAWAN_STATE_NOT_JOINED = 2,
@@ -245,6 +245,8 @@ struct rzi_lorawan_tx_result {
 	enum rzi_lorawan_event_txdone_status status;
 	/** Zero on normal completion, otherwise a negative RZI_ERR_* value. */
 	int error;
+	/** Confirmation policy of the accepted uplink. */
+	enum rzi_lorawan_message_type message_type;
 };
 
 /** Receive window that carried a downlink. */
@@ -276,8 +278,8 @@ struct rzi_lorawan_downlink {
 	size_t size;
 	/** Received signal strength in dBm. */
 	int16_t rssi_dbm;
-	/** Signal-to-noise ratio in quarter-dB units. */
-	int8_t snr_quarter_db;
+	/** Signal-to-noise ratio in whole dB, truncated toward zero. */
+	int8_t snr_db;
 	/** Bitwise OR of RZI_LORAWAN_DOWNLINK_* flags. */
 	uint32_t flags;
 	/** Receive window, or RZI_LORAWAN_RX_WINDOW_UNKNOWN. */
@@ -317,27 +319,24 @@ enum rzi_lorawan_event_test_mode_status {
 /**
  * @brief Events delivered to rzi_lorawan_callbacks.on_event.
  *
- * Events follow the order of the matching SMTC_MODEM_EVENT_* values. ERROR is
- * RZI-only and comes last.
+ * Events follow the order of the matching SMTC_MODEM_EVENT_* values.
  * FUOTA session progress stays on the FUOTA callback table.
  */
 enum rzi_lorawan_event_type {
-	/** USP modem reset. Active member is modem_reset_count. */
-	RZI_LORAWAN_EVENT_RESET,
 	/** Network activation succeeded. */
-	RZI_LORAWAN_EVENT_JOINED,
-	/** An accepted uplink attempt completed, including NOT_SENT. Active member is tx. */
+	RZI_LORAWAN_EVENT_JOINED = 1,
+	/** An accepted uplink attempt completed, including NOT_SENT. Active member is txdone. */
 	RZI_LORAWAN_EVENT_TXDONE,
 	/** An application downlink was received. Active member is downlink. */
 	RZI_LORAWAN_EVENT_DOWNDATA,
-	/** A network join attempt failed. The backend handles retries. Active member is error. */
+	/** A network join attempt failed. The backend handles retries. */
 	RZI_LORAWAN_EVENT_JOINFAIL,
 	/** LinkCheck request result. Active member is link_check. */
 	RZI_LORAWAN_EVENT_LINK_CHECK,
 	/** PingSlotInfo request result. Active member is class_b_ping_slot_info. */
 	RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO,
 	/**
-	 * Class B state changed. Active member is class_b.
+	 * Class B state changed. Active member is class_b.state.
 	 * USP SMTC_MODEM_EVENT_CLASS_B_READY is delivered as
 	 * RZI_LORAWAN_CLASS_B_ACTIVE, and SMTC_MODEM_EVENT_CLASS_B_NOT_READY as
 	 * RZI_LORAWAN_CLASS_B_IDLE. Selecting Class B does not itself
@@ -347,58 +346,65 @@ enum rzi_lorawan_event_type {
 	RZI_LORAWAN_EVENT_CLASS_B_STATUS,
 	/** DeviceTime request result. Active member is lorawan_mac_time. */
 	RZI_LORAWAN_EVENT_LORAWAN_MAC_TIME,
-	/** USP radio test-mode status. Active member is test_mode_status. */
+	/** USP radio test-mode status. Active member is test_mode.status. */
 	RZI_LORAWAN_EVENT_TEST_MODE,
 	/**
 	 * Regional duty cycle started or stopped delaying uplinks. Active member
-	 * is duty_cycle_limited.
+	 * is regional_duty_cycle.limited.
 	 */
 	RZI_LORAWAN_EVENT_REGIONAL_DUTY_CYCLE,
 	/**
-	 * Uplinks went unanswered for too long. Active member is no_downlink,
+	 * Uplinks went unanswered for too long. Active member is no_downlink.reason_mask,
 	 * a bitwise OR of RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_* reasons.
 	 */
 	RZI_LORAWAN_EVENT_NO_DOWNLINK_THRESHOLD,
-	/** An asynchronous error. Active member is error. RZI only; LBM has no such event. */
-	RZI_LORAWAN_EVENT_ERROR,
 };
 
 /**
- * @brief One queued LoRaWAN event.
+ * @brief LoRaWAN event delivered to on_event().
  *
- * type selects the active union member. Downlink data is valid only for the
- * duration of on_event().
+ * Check type before reading the union. JOINED and JOINFAIL have no payload.
+ * See enum rzi_lorawan_event_type for the member used by each event.
  */
 struct rzi_lorawan_event {
 	/** Selects the active union member. */
 	enum rzi_lorawan_event_type type;
+
 	union {
-		/**
-		 * JOINFAIL carries a negative RZI_ERR_* if known, or zero
-		 * when the backend did not report a reason for the failed attempt.
-		 * ERROR carries a negative RZI_ERR_*.
-		 */
-		int error;
-		/** Reset count reported by the USP modem. */
-		uint16_t modem_reset_count;
-		/** Status for RZI_LORAWAN_EVENT_TEST_MODE. */
-		enum rzi_lorawan_event_test_mode_status test_mode_status;
-		/** Uplink result for RZI_LORAWAN_EVENT_TXDONE. */
-		struct rzi_lorawan_tx_result tx;
-		/** Downlink metadata for RZI_LORAWAN_EVENT_DOWNDATA. */
+		/** Radio test result for TEST_MODE. */
+		struct {
+			enum rzi_lorawan_event_test_mode_status status;
+		} test_mode;
+
+		/* Uplink and downlink */
+		/** TXDONE result, including NOT_SENT. */
+		struct rzi_lorawan_tx_result txdone;
+		/** DOWNDATA payload bytes are valid only during on_event(). */
 		struct rzi_lorawan_downlink downlink;
-		/** Result for RZI_LORAWAN_EVENT_LINK_CHECK. */
+
+		/* MAC request results */
+		/** LinkCheck measurements are valid only when the network answered. */
 		struct rzi_lorawan_link_check_result link_check;
-		/** Result for RZI_LORAWAN_EVENT_CLASS_B_PING_SLOT_INFO. */
+		/** PingSlotInfo answer status, independent of Class B readiness. */
 		struct rzi_lorawan_mac_request_result class_b_ping_slot_info;
-		/** Result for RZI_LORAWAN_EVENT_LORAWAN_MAC_TIME. */
+		/** DeviceTime answer status. See rzi_lorawan_get_network_time(). */
 		struct rzi_lorawan_mac_request_result lorawan_mac_time;
-		/** Class B state for RZI_LORAWAN_EVENT_CLASS_B_STATUS. */
-		enum rzi_lorawan_class_b_state class_b;
+
+		/* Network status */
+		/** Class B readiness reported by CLASS_B_STATUS. */
+		struct {
+			enum rzi_lorawan_class_b_state state;
+		} class_b;
+
 		/** True while the regional duty cycle delays uplinks. */
-		bool duty_cycle_limited;
-		/** RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_* reasons. */
-		enum rzi_lorawan_event_no_rx_threshold_status no_downlink;
+		struct {
+			bool limited;
+		} regional_duty_cycle;
+
+		/** Test each RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_* bit independently. */
+		struct {
+			uint8_t reason_mask;
+		} no_downlink;
 	};
 };
 
@@ -407,14 +413,22 @@ struct rzi_lorawan_event {
  *
  * on_event executes serially in the RZI dispatcher thread, never in an ISR
  * or the backend modem callback. Each delivered public event produces one call.
- * JOINED and the first backend startup error are deferred if the RZI event
- * queue is full. Deferred events of the same type can be coalesced. A JOINED
- * for an ended session is discarded. Other dropped events are reported through
- * ERROR with -RZI_ERR_OVERFLOW; see rzi_lorawan_get_dropped_event_mask().
- * Implementations must return promptly and must copy downlink data they need
- * after returning.
+ * Each type has independent space for its first pending result. Downlink
+ * frames are read from the modem FIFO at dispatch. A single notification
+ * can deliver several frames before the next queued event. Pending Class B
+ * and regional duty-cycle updates of the same type collapse to the latest
+ * value. Other repeated results share bounded storage.
+ * Queued JOINED and JOINFAIL for an ended activation are discarded.
+ * Startup failures are returned by rzi_init(). Internal errors and event loss
+ * are logged. Use a deadline when waiting for an asynchronous result.
  *
- * @note A callback may call non-blocking RZI LoRaWAN APIs.
+ * Return promptly. Waiting for a later event in this callback prevents the
+ * dispatcher from delivering it. Copy any downlink data needed after return
+ * and defer lengthy work to another thread.
+ *
+ * @note A callback may call non-blocking RZI LoRaWAN APIs and may call
+ *       rzi_lorawan_leave(). Check its return value before assuming that
+ *       retries have stopped or the session has ended.
  */
 struct rzi_lorawan_callbacks {
 	/** Called once for each delivered public event. */
@@ -472,15 +486,17 @@ __must_check int rzi_lorawan_unregister_callbacks(const struct rzi_lorawan_callb
  *
  * @param region Region used by the selected backend.
  *
- * @retval 0 Region stored.
- * @retval -RZI_ERR_INVALID The region value is invalid.
- * @retval -RZI_ERR_INVALID_STATE The service has already been initialized.
+ * @retval 0 Region applied and stored.
+ * @retval -RZI_ERR_INVALID Invalid region or incompatible RF band.
+ * @retval -RZI_ERR_NOT_SUPPORTED Region not built into the backend.
+ * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
+ * @retval -RZI_ERR_BUSY A join request, session or exclusive test is active.
+ * @retval -RZI_ERR_IO The backend or storage failed.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
- * @pre The service has not been initialized. @ref rzi_lorawan_init explicitly
- *      overrides this value. With CONFIG_RZI_STORAGE, this setting persists.
- * @note Thread context only. Channel-mask commands use the stored region
- *       before initialization.
+ * @note Thread context only. Use rzi_lorawan_leave() to cancel a pending
+ *       join or end a session before changing the region. This call never
+ *       starts a join. With CONFIG_RZI_STORAGE the selection persists.
  */
 __must_check int rzi_lorawan_set_region(enum rzi_lorawan_region region);
 
@@ -490,71 +506,17 @@ __must_check int rzi_lorawan_set_region(enum rzi_lorawan_region region);
  * @param enabled True to bypass join backoff; false for standards-compliant
  *        behavior.
  *
- * @retval 0 Policy stored.
- * @retval -RZI_ERR_INVALID_STATE The service has already been initialized.
+ * @retval 0 Policy applied.
+ * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
+ * @retval -RZI_ERR_BUSY The modem is in test mode.
+ * @retval -RZI_ERR_NOT_SUPPORTED Backend cannot change this policy.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
  * @warning Enabling this option may violate regional duty-cycle requirements
- *          and must not be used in production. Backends that have no join
- *          duty-cycle control ignore this setting.
- * @pre The service has not been initialized.
+ *          and must not be used in production.
  * @note Thread context only.
  */
 __must_check int rzi_lorawan_set_join_backoff_bypass(bool enabled);
-
-/**
- * @brief Initialize the process-wide LoRaWAN service for one region.
- *
- * Stores @p region (persistently with CONFIG_RZI_STORAGE) and brings the backend
- * up. Blocks until the backend is configured and can accept a join, or until
- * CONFIG_RZI_LORAWAN_INIT_TIMEOUT_MS expires. A return value of zero means the
- * backend is configured. On failure the service is stopped
- * and init may be called again.
- *
- * @param region Region used by the selected backend.
- *
- * @retval 0 Initialized; join() may be called.
- * @retval -RZI_ERR_INVALID The region value is invalid.
- * @retval -RZI_ERR_ALREADY The service has already been initialized.
- * @retval -RZI_ERR_TIMEOUT The backend did not become ready in time.
- * @retval -RZI_ERR_IO Backend initialization failed.
- * @retval other A negative RZI_ERR_* reported by the backend during startup.
- * @retval -RZI_ERR_ISR Called from an ISR.
- *
- * @note Thread context only; not callable from a LoRaWAN callback.
- *       After stop, call init again before joining.
- *       Credentials may be stored before or after init, and before join.
- */
-__must_check int rzi_lorawan_init(enum rzi_lorawan_region region);
-
-/**
- * @brief Stop LoRaWAN processing while retaining configuration and subscribers.
- *
- * Cancels pending joins, leaves the network and releases service power locks.
- * Queued uplink completions and callbacks finish before this returns. Restart
- * with rzi_lorawan_init(); a new join is required. Repeated calls succeed.
- *
- * @retval 0 Stopped.
- * @retval -RZI_ERR_BUSY An uplink or non-cancellable service operation is active.
- * @retval -RZI_ERR_NOT_SUPPORTED The backend cannot stop safely.
- * @retval -RZI_ERR_DENIED Called from the LoRaWAN dispatcher.
- * @retval -RZI_ERR_ISR Called from an ISR.
- * @retval -RZI_ERR_IO Backend stop failed.
- * @note Thread context only. Waits for callbacks, which must return.
- */
-__must_check int rzi_lorawan_stop(void);
-
-/**
- * @brief Stop LoRaWAN and release backend resources and callback references.
- *
- * Persistent credentials/settings and static shared infrastructure are kept.
- * Register callbacks again before the next init. Stop/deinit errors preserve
- * ownership so the caller can retry after resolving the failure.
- *
- * @return 0 on success, otherwise a negative RZI_ERR_* from stop or release.
- * @note Thread context only; not callable from a LoRaWAN callback.
- */
-__must_check int rzi_lorawan_deinit(void);
 
 /**
  * @brief Read the authoritative LoRaWAN service state.
@@ -572,22 +534,6 @@ __must_check int rzi_lorawan_deinit(void);
  * @note May be called from any context.
  */
 __must_check int rzi_lorawan_get_state(enum rzi_lorawan_state *state);
-
-/**
- * @brief Read and clear the public event types lost to callback queue overflow.
- *
- * Bit (1U << enum rzi_lorawan_event_type) is set for each dropped event type.
- * Call this after an ERROR event carrying -RZI_ERR_OVERFLOW. Dropped internal
- * events set no bit, so a zero mask is possible.
- *
- * @param[out] mask Destination for the accumulated mask.
- *
- * @retval 0 Mask stored and cleared.
- * @retval -RZI_ERR_INVALID mask is NULL.
- *
- * @note May be called from any context.
- */
-__must_check int rzi_lorawan_get_dropped_event_mask(uint32_t *mask);
 
 /** @} */
 
@@ -661,7 +607,7 @@ __must_check int rzi_lorawan_set_retries(uint8_t count);
 __must_check int rzi_lorawan_set_net_id(uint32_t net_id);
 
 /**
- * Delete persisted LoRaWAN credentials and settings, including legacy AT keys.
+ * Delete registered credentials and settings in the lorawan namespace.
  * Clears the service configuration caches on success. Reboot to discard the
  * active backend session and reload application defaults.
  * Does not erase protocol-stack contexts (including DevNonce) or AT system keys.
@@ -782,6 +728,18 @@ __must_check int rzi_lorawan_get_app_key(uint8_t *key, size_t len);
  * @note Thread context only. The value is applied on the next join.
  */
 __must_check int rzi_lorawan_set_app_key(const uint8_t *key, size_t len);
+
+/**
+ * @copydoc rzi_lorawan_get_app_key
+ * @note Reads the network root key from the same slot as @ref rzi_lorawan_get_app_key.
+ */
+__must_check int rzi_lorawan_get_nwk_key(uint8_t *key, size_t len);
+
+/**
+ * @copydoc rzi_lorawan_set_app_key
+ * @note Stores the network root key in the same slot as @ref rzi_lorawan_set_app_key.
+ */
+__must_check int rzi_lorawan_set_nwk_key(const uint8_t *key, size_t len);
 
 /**
  * @brief Read the stored GenAppKey.
@@ -980,7 +938,7 @@ __must_check int rzi_lorawan_set_activation(enum rzi_lorawan_activation mode);
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
  * @note Thread context only. May be called before, during, or after joining
- *       once rzi_lorawan_init() has returned.
+ *       once rzi_init() has returned.
  */
 __must_check int rzi_lorawan_get_join_backoff(uint32_t *remaining_s);
 
@@ -990,7 +948,7 @@ __must_check int rzi_lorawan_get_join_backoff(uint32_t *remaining_s);
  * Zero means the backend accepted the request. on_event() reports
  * RZI_LORAWAN_EVENT_JOINED on success and RZI_LORAWAN_EVENT_JOINFAIL
  * for each failed attempt the backend reports. The backend owns retries
- * until activation succeeds or the application cancels the join.
+ * until activation succeeds or the application calls rzi_lorawan_leave().
  *
  * @retval 0 Request accepted.
  * @retval -RZI_ERR_NOT_READY The service or backend is not ready.
@@ -999,37 +957,26 @@ __must_check int rzi_lorawan_get_join_backoff(uint32_t *remaining_s);
  * @retval -RZI_ERR_IO Credentials could not be loaded or the backend failed.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
- * @pre rzi_lorawan_init() has returned successfully.
+ * @pre rzi_init() has returned successfully.
  * @note Thread context only. USP uses the LBM regional join backoff.
  */
 __must_check int rzi_lorawan_join(void);
 
 /**
- * @brief Cancel a pending join and its backend retries.
+ * @brief Stop a pending join and its retries or leave the active network.
  *
- * If activation has already succeeded, use rzi_lorawan_leave() to leave
- * the network. An attempt result already queued may still be delivered.
+ * Cancellation is allowed before the first OTAA attempt and between retries.
+ * An attempt in progress (TX through RX1/RX2) returns -RZI_ERR_BUSY. A busy
+ * request is not deferred. Retry during the next waiting interval.
  *
- * @retval 0 Cancellation accepted or there was no pending join.
- * @retval -RZI_ERR_ALREADY Activation succeeded and its completion is pending.
- * @retval -RZI_ERR_BUSY The modem is busy.
- * @retval -RZI_ERR_ISR Called from an ISR.
- * @retval -RZI_ERR_IO The backend operation failed.
+ * If activation completes while its JOINED event is still queued, this call
+ * ends that session too. Successful leave discards queued JOINED and JOINFAIL
+ * results for that activation. Leave does not wait for the dispatcher.
+ * A callback already in progress may finish, and queued TXDONE and DOWNDATA
+ * events can still be delivered.
+ * The service remains initialized and can join again.
  *
- * @note Thread context only.
- */
-__must_check int rzi_lorawan_cancel_join(void);
-
-/** @} */
-
-/** @name Uplink
- *  @{
- */
-
-/**
- * @brief Leave the current network session.
- *
- * @retval 0 Leave request accepted.
+ * @retval 0 The service left the network or was already idle.
  * @retval -RZI_ERR_NOT_READY The service or backend is not ready.
  * @retval -RZI_ERR_BUSY An uplink is outstanding or the modem is busy.
  * @retval -RZI_ERR_INVALID The backend rejected the current session state.
@@ -1037,9 +984,15 @@ __must_check int rzi_lorawan_cancel_join(void);
  * @retval -RZI_ERR_IO The backend operation failed.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
- * @note Thread context only.
+ * @note Thread context only. May be called from a LoRaWAN event callback.
  */
 __must_check int rzi_lorawan_leave(void);
+
+/** @} */
+
+/** @name Uplink
+ *  @{
+ */
 
 /**
  * @brief Request an application uplink.
@@ -1094,8 +1047,8 @@ __must_check int rzi_lorawan_get_link_check_mode(enum rzi_lorawan_link_check_mod
  *
  * The result is reported as RZI_LORAWAN_EVENT_LINK_CHECK. Read
  * link_check.status to check whether the network answered. The other
- * link_check fields are valid for an answered result. A USP answer whose
- * data cannot be read is reported as RZI_LORAWAN_EVENT_ERROR.
+ * link_check fields are valid for an answered result. If the backend cannot
+ * read the answer data, it logs the failure and skips this result.
  * ONCE and EVERY_UPLINK trigger a request immediately. On successful
  * submission, ONCE returns to DISABLED. EVERY_UPLINK also schedules a
  * request for each subsequent uplink accepted by the backend.
@@ -1233,7 +1186,7 @@ uint32_t rzi_lorawan_get_capabilities(void);
  */
 
 /**
- * @brief Return the region stored by set_region() or init().
+ * @brief Return the effective region selected at startup or by rzi_lorawan_set_region().
  *
  * @param[out] region Stored region.
  *
@@ -1241,7 +1194,7 @@ uint32_t rzi_lorawan_get_capabilities(void);
  * @retval -RZI_ERR_INVALID region is NULL.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
- * @note Thread context only. May be called before @ref rzi_lorawan_init.
+ * @note Thread context only. May be called before rzi_init().
  */
 __must_check int rzi_lorawan_get_region(enum rzi_lorawan_region *region);
 
@@ -2110,7 +2063,7 @@ __must_check int rzi_lorawan_send_empty(bool with_port, uint8_t port,
  * @retval -RZI_ERR_NOT_SUPPORTED The region or backend does not support channel masks.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
- * @note Thread context only. Works before @ref rzi_lorawan_init.
+ * @note Thread context only. Works before rzi_init().
  */
 __must_check int rzi_lorawan_get_channel_mask(uint16_t *mask, size_t words);
 
@@ -2129,7 +2082,7 @@ __must_check int rzi_lorawan_get_channel_mask(uint16_t *mask, size_t words);
  * @retval -RZI_ERR_NOT_SUPPORTED The region or backend does not support channel masks.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
- * @note Thread context only. Works before @ref rzi_lorawan_init.
+ * @note Thread context only. Works before rzi_init().
  */
 __must_check int rzi_lorawan_set_channel_mask(const uint16_t *mask, size_t words);
 
@@ -2221,32 +2174,31 @@ __must_check int rzi_lorawan_set_fixed_channel(uint32_t frequency_hz);
 __must_check int rzi_lorawan_get_last_rssi(int16_t *rssi_dbm);
 
 /**
- * @brief Read SNR of the last application downlink.
+ * @brief Read SNR of the last application downlink in whole dB.
  *
- * @param[out] snr_quarter_db Stored SNR in quarter-dB units.
+ * @param[out] snr_db SNR in dB, truncated toward zero.
  *
  * @retval 0 Value stored.
- * @retval -RZI_ERR_INVALID snr_quarter_db is NULL.
+ * @retval -RZI_ERR_INVALID snr_db is NULL.
  * @retval -RZI_ERR_NO_DATA No downlink has been received.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
  * @note Thread context only.
  */
-__must_check int rzi_lorawan_get_last_snr(int8_t *snr_quarter_db);
+__must_check int rzi_lorawan_get_last_snr(int8_t *snr_db);
 
 /**
  * @brief Return the LoRaWAN specification implemented by the selected backend.
  *
- * The USP backend appends the LoRa Basics Modem firmware version it reads from
- * the modem, for example "LoRaWAN 1.0.4 (LBM 4.9.0)". A backend without a
- * queryable modem version returns the specification string alone.
+ * The USP backend includes the build-time LoRa Basics Modem version,
+ * for example "LoRaWAN 1.0.4 (LBM 4.9.0)". The string is available even
+ * in modem test mode. Other backends may report the specification alone.
  *
  * @param[out] version Pointer to a static NUL-terminated string.
  *
  * @retval 0 Pointer stored.
  * @retval -RZI_ERR_INVALID version is NULL.
  * @retval -RZI_ERR_NOT_SUPPORTED This backend does not report a version.
- * @retval -RZI_ERR_BUSY The modem is in test mode.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
  * @note Thread context only. Initialization is not required. After success,
@@ -2313,8 +2265,9 @@ __must_check int rzi_lorawan_query_tx_possible(size_t size);
 /**
  * @brief Query whether startup or backend activity keeps the stack busy.
  *
- * A stopped service reports false. Startup and failed reset reconfiguration
- * report true. Once the backend is ready, it reports its current activity.
+ * Before startup the service reports false. Startup reports true. A running service
+ * reports backend activity only. Wait for TXDONE to know when a previous
+ * uplink result has been delivered.
  *
  * @param[out] busy Destination for the busy indication.
  *

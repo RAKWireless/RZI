@@ -2,9 +2,10 @@
 
 Status: implemented
 
-GitHub Actions gates every push to `main` and every pull request. Compliance
-follows Zephyr's `scripts/ci/check_compliance.py` workflow. Tests and samples
-follow the `example-application` twister invocation (`--integration`).
+CI runs on every pull request and on pushes to `main`, `develop` and
+`release/**`. Compliance follows Zephyr's `scripts/ci/check_compliance.py`
+workflow. Tests and samples follow the `example-application` Twister
+invocation (`--integration`).
 Public-header, documentation, and SBOM checks are RZI gates.
 `CI required` aggregates all gates and fails on any failure, cancellation,
 or unexpected skip. Server-side activation is documented in
@@ -51,11 +52,10 @@ version and mainline ancestry, calls the complete CI workflow on that tag,
 and prepares a draft with release images, SBOMs, and checksums; see
 [sbom.md](sbom.md#releases).
 
-CI runs for PRs, pushes to `main` and `release/**`, manual invocations, and
-merge-queue groups. `workflow_call` supports release validation. PR build
-jobs check out GitHub's synthetic merge result, not just the contributor's
-tip. The compliance range still selects original PR commits for patch-based
-checks. CI never rebases or pushes a PR branch. Merge queues test the exact
+CI also runs for manual invocations and merge-queue groups. The release
+workflow uses `workflow_call` for validation. PR builds check out GitHub's
+synthetic merge result. Patch-based compliance checks use the original PR
+commits. CI never rebases or pushes a PR branch. Merge queues test the exact
 queued integration. Commit messages and DCO sign-offs are not CI gates.
 
 External Actions use full commit SHA pins; checkouts do not retain credentials.
@@ -156,6 +156,10 @@ are `device-tree-compiler`, `gperf`, `gcc-multilib`, `g++-multilib`, and
 and run `npm --prefix ../zephyr/scripts/ci ci` for devicetree linting.
 Doxygen must match the version pinned in CI.
 
+The examples assume `origin` points to RZI and the PR targets `develop`.
+Use the actual remote and base branch for your PR, such as `origin/main`
+for a hotfix.
+
 ### One preflight entry point
 
 Keep build/SBOM and compliance tools in separate virtual environments.
@@ -178,7 +182,7 @@ PATH="$(cd ../.venv-compliance/bin && pwd):$PATH" tools/ci/install-deps.sh compl
 
 # Fast gates, including the complete Zephyr compliance check, without firmware builds.
 python tools/ci/preflight.py --mode quick \
-    --compliance-python ../.venv-compliance/bin/python --range origin/main..HEAD
+    --compliance-python ../.venv-compliance/bin/python --range origin/develop..HEAD
 
 # Before committing: validate only staged content in a disposable Git clone.
 # Unstaged and untracked files are neither included nor changed.
@@ -188,7 +192,7 @@ python tools/ci/preflight.py --mode quick --staged \
 # All local gates, plus native tests, public headers, samples, and firmware SBOM.
 # Requires a clean tracked tree and a configured west workspace.
 python tools/ci/preflight.py --mode full \
-    --compliance-python ../.venv-compliance/bin/python --range origin/main..HEAD
+    --compliance-python ../.venv-compliance/bin/python --range origin/develop..HEAD
 ```
 
 The quick mode runs actionlint, tool tests, style, complete
@@ -241,8 +245,8 @@ tools/ci/check-commit-msg.sh .git/COMMIT_EDITMSG
 
 # Zephyr check_compliance.py. ZEPHYR_BASE may be omitted when this repo
 # sits in a west workspace.
-python3 tools/ci/check-commits.py origin/main..HEAD
-tools/ci/check-compliance.sh origin/main..HEAD
+python3 tools/ci/check-commits.py origin/develop..HEAD
+tools/ci/check-compliance.sh origin/develop..HEAD
 
 # Commit-policy regression tests, using temporary Git repositories
 python3 -m unittest discover -s tools/tests -p 'test_*.py' -v

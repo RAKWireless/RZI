@@ -31,7 +31,7 @@ static int handle_snr(const struct rzi_at_request *request, void *user_data)
 	ARG_UNUSED(request);
 	ARG_UNUSED(user_data);
 	rc = rzi_lorawan_get_last_snr(&snr);
-	return rc != 0 ? rc : rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_SNR, "%d"), snr / 4);
+	return rc != 0 ? rc : rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_SNR, "%d"), snr);
 }
 
 static const struct rzi_at_command commands[] = {
@@ -49,7 +49,7 @@ static const struct rzi_at_command commands[] = {
 	},
 };
 
-const struct rzi_at_lorawan_command_group rzi_at_lorawan_information_group = {
+const struct rzi_at_command_group rzi_at_lorawan_information_group = {
 	.commands = commands,
 	.count = ARRAY_SIZE(commands),
 };

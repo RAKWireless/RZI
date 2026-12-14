@@ -8,7 +8,6 @@
 #include <errno.h>
 #include <string.h>
 
-#include <zephyr/init.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/atomic.h>
@@ -43,16 +42,19 @@ LOG_MODULE_REGISTER(rzi_fuota, LOG_LEVEL_INF);
 #define IMAGE_HEAD_LOG  16U
 #define APPLY_CHUNK     256U
 
-static K_MUTEX_DEFINE(lock);
-static atomic_t active;
-static enum rzi_fuota_state state = RZI_FUOTA_STATE_IDLE;
-static bool image_ready;
+static K_MUTEX_DEFINE(fuota_state_lock);
+/* Initialization stays valid across transfers and network sessions. */
+static atomic_t fuota_initialized;
+static enum rzi_fuota_state fuota_state = RZI_FUOTA_STATE_IDLE;
+/* The JOINED notification owns the clock sync and subsequent keepalives. */
+static uint32_t fuota_join_generation;
+static bool fuota_image_ready;
 #if defined(CONFIG_RZI_POWER)
-static bool power_flash_held;
+static bool flash_pm_lock_held;
 #endif
 static size_t image_size;
-static size_t expected_size;
-static int last_error;
+static size_t expected_image_size;
+static int last_fuota_error;
 static struct rzi_fuota_callbacks callbacks;
 static const struct rzi_lorawan_fuota_ops *ops;
 
@@ -76,68 +78,81 @@ static void set_state_locked(enum rzi_fuota_state next)
 {
 	struct rzi_fuota_callbacks table = callbacks;
 
-	if (state == next) {
+	if (fuota_state == next) {
 		return;
 	}
-	state = next;
+	fuota_state = next;
 #if defined(CONFIG_RZI_POWER)
 	{
 		bool want =
 			next == RZI_FUOTA_STATE_TRANSFERRING || next == RZI_FUOTA_STATE_APPLYING;
 
-		if (want && !power_flash_held && rzi_power_lock_get(RZI_POWER_LOCK_FLASH) == 0) {
-			power_flash_held = true;
-		} else if (!want && power_flash_held) {
+		if (want && !flash_pm_lock_held && rzi_power_lock_get(RZI_POWER_LOCK_FLASH) == 0) {
+			flash_pm_lock_held = true;
+		} else if (!want && flash_pm_lock_held) {
 			ignore_result(rzi_power_lock_put(RZI_POWER_LOCK_FLASH));
-			power_flash_held = false;
+			flash_pm_lock_held = false;
 		}
 	}
 #endif
-	k_mutex_unlock(&lock);
+	k_mutex_unlock(&fuota_state_lock);
 	if (table.state_changed != NULL) {
 		table.state_changed(next, table.user_data);
 	}
-	k_mutex_lock(&lock, K_FOREVER);
+	k_mutex_lock(&fuota_state_lock, K_FOREVER);
 }
 
 static void notify_complete(int status)
 {
 	struct rzi_fuota_callbacks table = callbacks;
 
-	k_mutex_unlock(&lock);
+	/* The state_changed callback may have left the network. */
+	if (!rzi_lorawan_session_is_current(fuota_join_generation)) {
+		return;
+	}
+
+	k_mutex_unlock(&fuota_state_lock);
 	if (table.complete != NULL) {
 		table.complete(status, table.user_data);
 	}
-	k_mutex_lock(&lock, K_FOREVER);
+	k_mutex_lock(&fuota_state_lock, K_FOREVER);
 }
 
 static void notify_session_started(void)
 {
 	struct rzi_fuota_callbacks table = callbacks;
 
-	k_mutex_unlock(&lock);
+	/* The state_changed callback may have left the network. */
+	if (!rzi_lorawan_session_is_current(fuota_join_generation)) {
+		return;
+	}
+
+	k_mutex_unlock(&fuota_state_lock);
 	if (table.session_started != NULL) {
 		table.session_started(table.user_data);
 	}
-	k_mutex_lock(&lock, K_FOREVER);
+	k_mutex_lock(&fuota_state_lock, K_FOREVER);
 }
 
 #if CONFIG_RZI_LORAWAN_FUOTA_KEEPALIVE_INTERVAL_S > 0
+static bool keepalive_allowed(void)
+{
+	return atomic_get(&fuota_initialized) &&
+	       rzi_lorawan_session_is_current(fuota_join_generation) &&
+	       (fuota_state == RZI_FUOTA_STATE_READY || fuota_state == RZI_FUOTA_STATE_FAILED);
+}
+
 static void schedule_keepalive(void)
 {
-	k_work_schedule(&keepalive_work, K_SECONDS(CONFIG_RZI_LORAWAN_FUOTA_KEEPALIVE_INTERVAL_S));
+	if (keepalive_allowed()) {
+		k_work_schedule(&keepalive_work,
+				K_SECONDS(CONFIG_RZI_LORAWAN_FUOTA_KEEPALIVE_INTERVAL_S));
+	}
 }
 
 static void cancel_keepalive(void)
 {
 	(void)k_work_cancel_delayable(&keepalive_work);
-}
-
-static void cancel_keepalive_sync(void)
-{
-	struct k_work_sync sync;
-
-	(void)k_work_cancel_delayable_sync(&keepalive_work, &sync);
 }
 
 static void keepalive_work_handler(struct k_work *work)
@@ -146,16 +161,19 @@ static void keepalive_work_handler(struct k_work *work)
 	int rc;
 
 	ARG_UNUSED(work);
-	if (!atomic_get(&active) || state == RZI_FUOTA_STATE_TRANSFERRING ||
-	    state == RZI_FUOTA_STATE_APPLYING) {
-		return;
+	/* Serialize submission and rearming with session changes and cancellation. */
+	k_mutex_lock(&fuota_state_lock, K_FOREVER);
+	if (keepalive_allowed() && rzi_lorawan_session_acquire(fuota_join_generation)) {
+		/* The public send path re-enters the same Zephyr session mutex. */
+		rc = rzi_lorawan_send(CONFIG_RZI_LORAWAN_FUOTA_KEEPALIVE_PORT, payload,
+				      sizeof(payload), RZI_LORAWAN_MSG_UNCONFIRMED);
+		rzi_lorawan_session_release();
+		if (rc != 0 && rc != -RZI_ERR_BUSY && rc != -RZI_ERR_NOT_READY) {
+			LOG_WRN("FUOTA keepalive rejected: %d", rc);
+		}
+		schedule_keepalive();
 	}
-	rc = rzi_lorawan_send(CONFIG_RZI_LORAWAN_FUOTA_KEEPALIVE_PORT, payload, sizeof(payload),
-			      RZI_LORAWAN_MSG_UNCONFIRMED);
-	if (rc != 0 && rc != -RZI_ERR_BUSY && rc != -RZI_ERR_NOT_READY) {
-		LOG_WRN("FUOTA keepalive rejected: %d", rc);
-	}
-	schedule_keepalive();
+	k_mutex_unlock(&fuota_state_lock);
 }
 #else
 static void schedule_keepalive(void)
@@ -166,9 +184,6 @@ static void cancel_keepalive(void)
 {
 }
 
-static void cancel_keepalive_sync(void)
-{
-}
 #endif
 
 static void log_image_head(void)
@@ -200,8 +215,8 @@ static int detect_image_size(size_t reported)
 	uint32_t payload_size;
 	int rc;
 
-	if (expected_size != 0U) {
-		image_size = expected_size;
+	if (expected_image_size != 0U) {
+		image_size = expected_image_size;
 		return 0;
 	}
 	if (reported != 0U) {
@@ -277,27 +292,33 @@ static int copy_image_to_slot(void)
 }
 #endif
 
-static void handle_joined(void)
+static void handle_joined(uint32_t generation)
 {
 	int rc = 0;
 
-	image_ready = false;
-	image_size = expected_size;
-	last_error = 0;
+	/* Leave may have completed while this event waited for fuota_state_lock. */
+	if (!rzi_lorawan_session_acquire(generation)) {
+		return;
+	}
+	fuota_join_generation = generation;
+	fuota_image_ready = false;
+	image_size = expected_image_size;
+	last_fuota_error = 0;
 	if (ops != NULL && ops->start_clock_sync != NULL) {
 		rc = ops->start_clock_sync();
 	}
+	rzi_lorawan_session_release();
 	if (rc != 0) {
-		last_error = rc;
+		last_fuota_error = rc;
 		LOG_WRN("FUOTA clock sync failed: %d", rc);
 	}
 	set_state_locked(RZI_FUOTA_STATE_READY);
 	schedule_keepalive();
 }
 
-static void handle_fuota_event(const struct rzi_lorawan_backend_event *event)
+static void handle_fuota_event(const struct rzi_lorawan_backend_fuota_event *event)
 {
-	switch (event->fuota.kind) {
+	switch (event->kind) {
 	case RZI_LORAWAN_BACKEND_FUOTA_CLOCK_SYNCED:
 		LOG_INF("FUOTA ALCSync clock synchronized");
 		break;
@@ -310,17 +331,17 @@ static void handle_fuota_event(const struct rzi_lorawan_backend_event *event)
 		notify_session_started();
 		break;
 	case RZI_LORAWAN_BACKEND_FUOTA_SESSION_ENDED:
-		if (state == RZI_FUOTA_STATE_TRANSFERRING && !image_ready) {
-			schedule_keepalive();
+		if (fuota_state == RZI_FUOTA_STATE_TRANSFERRING && !fuota_image_ready) {
 			set_state_locked(RZI_FUOTA_STATE_READY);
+			schedule_keepalive();
 		}
 		break;
 	case RZI_LORAWAN_BACKEND_FUOTA_TRANSFER_DONE:
-		if (event->fuota.successful) {
-			int rc = detect_image_size(event->fuota.image_size);
+		if (event->successful) {
+			int rc = detect_image_size(event->image_size);
 
-			image_ready = true;
-			last_error = rc == -RZI_ERR_NO_DATA ? 0 : rc;
+			fuota_image_ready = true;
+			last_fuota_error = rc == -RZI_ERR_NO_DATA ? 0 : rc;
 			if (rc == 0) {
 				LOG_INF("FUOTA image ready, %u bytes", (unsigned int)image_size);
 			} else {
@@ -330,15 +351,15 @@ static void handle_fuota_event(const struct rzi_lorawan_backend_event *event)
 			set_state_locked(RZI_FUOTA_STATE_COMPLETE);
 			notify_complete(0);
 		} else {
-			image_ready = false;
-			last_error = -RZI_ERR_IO;
+			fuota_image_ready = false;
+			last_fuota_error = -RZI_ERR_IO;
 			set_state_locked(RZI_FUOTA_STATE_FAILED);
 			notify_complete(-RZI_ERR_IO);
 			schedule_keepalive();
 		}
 		break;
 	case RZI_LORAWAN_BACKEND_FUOTA_REBOOT_REQUESTED:
-		if (image_ready) {
+		if (fuota_image_ready) {
 			LOG_INF("FMP reboot requested; call rzi_fuota_apply()");
 		}
 		break;
@@ -354,9 +375,9 @@ int rzi_fuota_register_callbacks(const struct rzi_fuota_callbacks *table)
 		return -RZI_ERR_INVALID;
 	}
 
-	k_mutex_lock(&lock, K_FOREVER);
+	k_mutex_lock(&fuota_state_lock, K_FOREVER);
 	callbacks = *table;
-	k_mutex_unlock(&lock);
+	k_mutex_unlock(&fuota_state_lock);
 	return 0;
 }
 
@@ -366,18 +387,18 @@ int rzi_fuota_init(void)
 		return -RZI_ERR_ISR;
 	}
 
-	k_mutex_lock(&lock, K_FOREVER);
-	if (atomic_get(&active)) {
-		k_mutex_unlock(&lock);
+	k_mutex_lock(&fuota_state_lock, K_FOREVER);
+	if (atomic_get(&fuota_initialized)) {
+		k_mutex_unlock(&fuota_state_lock);
 		return 0;
 	}
 	ops = resolve_ops();
 	if (ops == NULL && (rzi_lorawan_get_capabilities() & RZI_LORAWAN_CAP_FUOTA) == 0U) {
-		k_mutex_unlock(&lock);
+		k_mutex_unlock(&fuota_state_lock);
 		return -RZI_ERR_NOT_SUPPORTED;
 	}
-	atomic_set(&active, 1);
-	k_mutex_unlock(&lock);
+	atomic_set(&fuota_initialized, 1);
+	k_mutex_unlock(&fuota_state_lock);
 	LOG_INF("FUOTA coordination initialized");
 	return 0;
 }
@@ -391,12 +412,12 @@ int rzi_fuota_get_status(struct rzi_fuota_status *status)
 		return -RZI_ERR_INVALID;
 	}
 
-	k_mutex_lock(&lock, K_FOREVER);
-	status->state = state;
-	status->image_ready = image_ready;
+	k_mutex_lock(&fuota_state_lock, K_FOREVER);
+	status->state = fuota_state;
+	status->image_ready = fuota_image_ready;
 	status->image_size = image_size;
-	status->last_error = last_error;
-	k_mutex_unlock(&lock);
+	status->last_error = last_fuota_error;
+	k_mutex_unlock(&fuota_state_lock);
 	return 0;
 }
 
@@ -409,12 +430,12 @@ int rzi_fuota_set_expected_size(size_t size)
 		return -RZI_ERR_INVALID;
 	}
 
-	k_mutex_lock(&lock, K_FOREVER);
-	expected_size = size;
-	if (image_ready && image_size == 0U) {
+	k_mutex_lock(&fuota_state_lock, K_FOREVER);
+	expected_image_size = size;
+	if (fuota_image_ready && image_size == 0U) {
 		image_size = size;
 	}
-	k_mutex_unlock(&lock);
+	k_mutex_unlock(&fuota_state_lock);
 	return 0;
 }
 
@@ -429,15 +450,15 @@ int rzi_fuota_read_image(size_t offset, void *buffer, size_t size)
 		return -RZI_ERR_INVALID;
 	}
 
-	k_mutex_lock(&lock, K_FOREVER);
-	if (!image_ready) {
+	k_mutex_lock(&fuota_state_lock, K_FOREVER);
+	if (!fuota_image_ready) {
 		rc = -RZI_ERR_NOT_FOUND;
 	} else if (ops == NULL || ops->read_image == NULL) {
 		rc = -RZI_ERR_NOT_SUPPORTED;
 	} else {
 		rc = ops->read_image((uint32_t)offset, buffer, size);
 	}
-	k_mutex_unlock(&lock);
+	k_mutex_unlock(&fuota_state_lock);
 	return rc;
 }
 
@@ -447,33 +468,33 @@ int rzi_fuota_apply(void)
 		return -RZI_ERR_ISR;
 	}
 
-	k_mutex_lock(&lock, K_FOREVER);
-	if (!image_ready) {
-		k_mutex_unlock(&lock);
+	k_mutex_lock(&fuota_state_lock, K_FOREVER);
+	if (!fuota_image_ready) {
+		k_mutex_unlock(&fuota_state_lock);
 		return -RZI_ERR_NOT_FOUND;
 	}
 	if (image_size == 0U) {
-		k_mutex_unlock(&lock);
+		k_mutex_unlock(&fuota_state_lock);
 		return -RZI_ERR_NO_DATA;
 	}
 	set_state_locked(RZI_FUOTA_STATE_APPLYING);
-	k_mutex_unlock(&lock);
+	k_mutex_unlock(&fuota_state_lock);
 
 #ifndef CONFIG_IMG_MANAGER
 	ARG_UNUSED(ops);
-	k_mutex_lock(&lock, K_FOREVER);
-	last_error = -RZI_ERR_NOT_SUPPORTED;
+	k_mutex_lock(&fuota_state_lock, K_FOREVER);
+	last_fuota_error = -RZI_ERR_NOT_SUPPORTED;
 	set_state_locked(RZI_FUOTA_STATE_COMPLETE);
-	k_mutex_unlock(&lock);
+	k_mutex_unlock(&fuota_state_lock);
 	return -RZI_ERR_NOT_SUPPORTED;
 #else
 	int rc = copy_image_to_slot();
 
 	if (rc != 0) {
-		k_mutex_lock(&lock, K_FOREVER);
-		last_error = rc;
+		k_mutex_lock(&fuota_state_lock, K_FOREVER);
+		last_fuota_error = rc;
 		set_state_locked(RZI_FUOTA_STATE_COMPLETE);
-		k_mutex_unlock(&lock);
+		k_mutex_unlock(&fuota_state_lock);
 		return rc;
 	}
 	if (ops != NULL && ops->reboot != NULL) {
@@ -485,29 +506,34 @@ int rzi_fuota_apply(void)
 
 static void fuota_on_event(const struct rzi_lorawan_backend_event *event)
 {
-	if (event == NULL || !atomic_get(&active)) {
+	if (event == NULL || !atomic_get(&fuota_initialized)) {
 		return;
 	}
 
-	k_mutex_lock(&lock, K_FOREVER);
-	switch (event->type) {
-	case RZI_LORAWAN_BACKEND_JOINED:
-		handle_joined();
+	k_mutex_lock(&fuota_state_lock, K_FOREVER);
+	switch (event->kind) {
+	case RZI_LORAWAN_BACKEND_PUBLIC:
+		if (event->payload.notification.event.type == RZI_LORAWAN_EVENT_JOINED) {
+			handle_joined(event->payload.notification.join_generation);
+		}
 		break;
 	case RZI_LORAWAN_BACKEND_STATE_CHANGED:
-		if (event->state == RZI_LORAWAN_PHASE_READY && state != RZI_FUOTA_STATE_IDLE) {
+		if (event->payload.state == RZI_LORAWAN_PHASE_READY &&
+		    fuota_state != RZI_FUOTA_STATE_IDLE) {
 			cancel_keepalive();
-			image_ready = false;
+			fuota_image_ready = false;
 			set_state_locked(RZI_FUOTA_STATE_IDLE);
 		}
 		break;
 	case RZI_LORAWAN_BACKEND_FUOTA:
-		handle_fuota_event(event);
+		if (rzi_lorawan_session_is_current(fuota_join_generation)) {
+			handle_fuota_event(&event->payload.fuota);
+		}
 		break;
 	default:
 		break;
 	}
-	k_mutex_unlock(&lock);
+	k_mutex_unlock(&fuota_state_lock);
 }
 
 static void fuota_on_initialized(void)
@@ -515,54 +541,7 @@ static void fuota_on_initialized(void)
 	ignore_result(rzi_fuota_init());
 }
 
-static int fuota_on_stopping(void)
-{
-	k_mutex_lock(&lock, K_FOREVER);
-	if (state == RZI_FUOTA_STATE_APPLYING) {
-		k_mutex_unlock(&lock);
-		return -RZI_ERR_BUSY;
-	}
-	k_mutex_unlock(&lock);
-	return 0;
-}
-
-static void fuota_on_stopped(void)
-{
-	atomic_clear(&active);
-	cancel_keepalive_sync();
-	k_mutex_lock(&lock, K_FOREVER);
-#if defined(CONFIG_RZI_POWER)
-	if (power_flash_held) {
-		ignore_result(rzi_power_lock_put(RZI_POWER_LOCK_FLASH));
-		power_flash_held = false;
-	}
-#endif
-	state = RZI_FUOTA_STATE_IDLE;
-	image_ready = false;
-	image_size = expected_size;
-	last_error = 0;
-	ops = NULL;
-	k_mutex_unlock(&lock);
-}
-
-static void fuota_on_deinit(void)
-{
-	k_mutex_lock(&lock, K_FOREVER);
-	memset(&callbacks, 0, sizeof(callbacks));
-	k_mutex_unlock(&lock);
-}
-
-static int fuota_register(void)
-{
-	static const struct rzi_lorawan_service service = {
-		.on_initialized = fuota_on_initialized,
-		.on_stopping = fuota_on_stopping,
-		.on_stopped = fuota_on_stopped,
-		.on_deinit = fuota_on_deinit,
-		.on_event = fuota_on_event,
-	};
-
-	return rzi_lorawan_register_service(&service);
-}
-
-SYS_INIT(fuota_register, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
+RZI_LORAWAN_SERVICE_DEFINE(fuota_service) = {
+	.on_initialized = fuota_on_initialized,
+	.on_event = fuota_on_event,
+};

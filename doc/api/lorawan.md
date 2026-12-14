@@ -44,7 +44,7 @@ separate `CONFIG_RZI_LORA` and `include/rzi/lora/lora.h`.
 Configure the credentials and initialize the service before joining:
 
 ```text
-set credentials -> init(region) -> join() -> JOINED -> send
+rzi_init() -> register callbacks -> set region and credentials -> join() -> JOINED -> send
 ```
 
 - DevEUI, AppEUI, AppKey, GenAppKey, and ABP credentials are stored before join;
@@ -102,22 +102,17 @@ needed for AT-owned system settings and also enables the public storage service.
 Storage errors propagate to both API and AT callers. All credential and shared
 configuration setters commit storage before publishing a new RAM value.
 A central schema in `src/lorawan/lorawan_settings.c` owns keys, defaults,
-validation, migration, and the reset manifest. First reads load and validate
-settings; subsequent reads use the cache, and writes of unchanged cached values
-are skipped. Raw `rzi_storage_*` calls must not modify service-owned keys behind
-this cache. New values use the `lorawan` namespace. Existing `rzi/band`,
-`rzi/cfm`, `rzi/rety`, and `rzi/netid` values migrate on first read; new service
-values take precedence. Invalid/unknown stored schemas are reported, not reset.
+validation, and the reset manifest. The service reads only the `lorawan`
+namespace. First reads validate and cache values without writing defaults.
+Invalid values return an error. Setters skip writes of unchanged cached values.
+Use the service APIs to keep the cache consistent. A zero channel mask clears
+the channel restriction.
 
-Legacy join policy keys are ignored during normal operation and removed by
-factory reset. Independent credentials retain separate keys.
-Clearing a channel restriction writes an explicit zero mask so a legacy mask
-cannot reappear.
-
-`rzi_lorawan_get_region()` restores the configured region before initialization.
-To start with it, read the region and pass it to `rzi_lorawan_init(region)`.
-An explicit `init(region)` overrides and persists that region; applications
-that hardcode a region deliberately replace the saved selection.
+`rzi_init()` loads the saved region or a board-compatible default. Use
+`rzi_lorawan_get_region()` to read it. To select a different region, call
+`rzi_lorawan_set_region()` before joining. The service applies the new
+region before saving it. A failed save rolls the modem back. If rollback
+also fails, set a valid region successfully before joining.
 
 `rzi_lorawan_send()` still accepts an explicit confirmed/unconfirmed type;
 call `get_confirmed()` when the application wants the stored default. `RETY`
@@ -125,8 +120,8 @@ remains stored policy only, as before: it does not implement backend retries
 or replace `NbTrans`. Configuring NetID does not change a joined network's
 NetID; `get_net_id()` prefers the active session and otherwise reads the fallback.
 
-`rzi_lorawan_clear_settings()` deletes credentials and shared settings in both
-namespaces. Reboot after success to discard runtime state and reload defaults.
+`rzi_lorawan_clear_settings()` deletes registered credentials and settings in
+`lorawan`. Reboot after success to discard runtime state and reload defaults.
 The service caches are cleared after a successful reset; a join sequence in
 progress returns BUSY. Partial reset failures require retry and are not an
 atomic transaction across all keys. AT factory reset delegates to this API.
@@ -144,40 +139,29 @@ static const struct rzi_lorawan_callbacks callbacks = {
     .user_data = context,
 };
 
+rzi_init(); /* Check each return value before continuing. */
 rzi_lorawan_register_callbacks(&callbacks);
+rzi_lorawan_set_region(RZI_LORAWAN_REGION_EU_868);
 rzi_lorawan_set_dev_eui(dev_eui, sizeof(dev_eui));
 rzi_lorawan_set_app_eui(app_eui, sizeof(app_eui));
 rzi_lorawan_set_app_key(app_key, sizeof(app_key));
 rzi_lorawan_set_activation(RZI_LORAWAN_ACTIVATION_OTAA);
-rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868);
-/* init() blocks until the backend can accept a join */
 rzi_lorawan_join();
 ```
 
-Rules:
+Call `rzi_init()` once at boot. It prepares all enabled radio services.
+Retry the same call on startup failure. Repeating a successful call preserves
+the current session, settings, subscriptions and pending results.
 
-1. Callbacks may be registered before `init`. Doing so is recommended so
-   no early event is missed;
-2. `set_region` stores a region for channel-mask commands before `init`.
-   `set_join_backoff_bypass` may be called only before `init`. After
-   `init` both return `-RZI_ERR_INVALID_STATE`. `init` overwrites the
-   stored region;
-3. `init` returns `-RZI_ERR_ALREADY` while the service is active. After a
-   successful `stop` or `deinit`, it may be called again;
-4. `init` blocks until the backend can accept a join, bounded by
-   `CONFIG_RZI_LORAWAN_INIT_TIMEOUT_MS`. It returns `-RZI_ERR_TIMEOUT` if
-   the backend is not ready in time, or the startup error otherwise. A failed
-   `init` releases the backend, so it can be called again. Success does not
-   mean the device has joined the network;
-5. On USP, the backend reconfigures the modem after an LBM reset and only then
-   publishes `RESET` with the reset count. A reset that clears the session permits a new join from the
-   `RESET` handler. If reconfiguration fails, `ERROR` is reported instead;
-6. `stop` cancels join activity, leaves the network, drains accepted uplink
-   completions and callbacks, and retains configuration and subscribers.
-   `deinit` additionally releases backend resources and public callback
-   references. Neither operation erases persistent settings;
-7. While the state is `NOT_READY`, APIs that require a ready backend return
-   `-RZI_ERR_NOT_READY`.
+- Configure the region while idle. An accepted join request (including the
+  first scheduling delay and retry intervals), an active session or an
+  exclusive test makes `rzi_lorawan_set_region()` return `-RZI_ERR_BUSY`.
+  The rejected change leaves the previous selection intact.
+- Cancel the request or leave the session explicitly before changing region.
+  Check that leave succeeded, then set the region and request a new join when
+  needed. Changing region never starts a join.
+- For development tests only, configure the join backoff override after
+  initialization. It has its own modem constraints.
 
 The public lifecycle states are:
 
@@ -187,8 +171,7 @@ NOT_READY -> NOT_JOINED -> JOINED
                  +------------+
 ```
 
-`rzi_lorawan_get_state()` reports `NOT_READY` before initialization, during
-startup, after stop, or if modem reconfiguration fails after a reset.
+`rzi_lorawan_get_state()` reports `NOT_READY` until initialization succeeds.
 Once the backend is ready, it reports `NOT_JOINED` both before activation and while
 a join request is in flight. A successful `join()` return means the request was
 accepted. During activation another join request and changes to supported prejoin
@@ -201,17 +184,9 @@ activation and changes the service state to `RZI_LORAWAN_STATE_JOINED`.
 `JOINFAIL` reports one failed attempt while the backend stays in
 charge of retries.
 
-`rzi_lorawan_stop()` is idempotent. It may return `-RZI_ERR_BUSY` while an
-uplink or optional service owns a non-cancellable operation, and
-`-RZI_ERR_NOT_SUPPORTED` when the selected backend has no safe stop primitive.
-It cannot be called from a LoRaWAN callback because it waits for the dispatcher
-to drain. `rzi_lorawan_deinit()` first applies the same stop contract, then
-releases backend resources and clears registered application callbacks. A
-failed stop or deinit preserves ownership so the caller can retry.
-
 ### Join-backoff status
 
-After `rzi_lorawan_init()` returns, applications may query
+After `rzi_init()` returns, applications may query
 `rzi_lorawan_get_join_backoff(uint32_t *remaining_s)` before, during, or after
 joining. USP/LBM reports the remaining join-backoff restriction in seconds,
 using LBM's seconds clock. An expired deadline, a joined session, or an
@@ -254,11 +229,24 @@ session-key reads after an OTAA join. DevAddr is still read from the MAC.
 calls LBM once and LBM schedules subsequent OTAA Join-Requests using its
 regional backoff. Each LBM `JOINFAIL` is mapped to
 `RZI_LORAWAN_EVENT_JOINFAIL`. A successful activation reports
-`RZI_LORAWAN_EVENT_JOINED`. On USP, use `rzi_lorawan_cancel_join()` for a
-pending join and `rzi_lorawan_leave()` to leave an active session. Queued
-attempt failures may still be delivered after cancellation. If the backend
-has already joined and RZI is dispatching the result, cancellation may return
-`-RZI_ERR_ALREADY`.
+`RZI_LORAWAN_EVENT_JOINED`.
+
+Use `rzi_lorawan_leave()` to stop retrying or end an active session. If the
+modem has already joined but JOINED is still queued, leave ends that session
+too. After success the dispatcher skips queued JOINED and JOINFAIL events
+for the old activation. A callback already running may finish.
+
+| State when leave runs | Result |
+| --- | --- |
+| Initialization incomplete | `-RZI_ERR_NOT_READY` |
+| Initialized and idle | Success without calling the backend |
+| Before the first attempt or between attempts | Cancel the pending request. No further Join-Request for this activation. |
+| Attempt running, including TX, RX1, RX2 and the gaps between them | `-RZI_ERR_BUSY`. This attempt continues. Retry cancellation during the next waiting interval. |
+| Joined | End the session and return to idle on success. |
+| Uplink outstanding or modem busy | `-RZI_ERR_BUSY`. Retry after the operation finishes. |
+
+Leave keeps the service initialized, so the application can call
+`rzi_lorawan_join()` again without another initialization.
 
 `rzi_lorawan_set_join_backoff_bypass()` bypasses the LBM restriction for test
 setups.
@@ -277,20 +265,18 @@ advertise baseline operations. Typical applications call the API and handle
 |---|---|---|
 | USP | Class B, Class C, and multicast when the matching `CONFIG_LORA_BASICS_MODEM_*` option is enabled | Adds FUOTA, which also selects Class B, Class C, multicast, and ALCSync |
 
-`AT+APPKEY` stores one AppKey. Native C callers that need a separate
-ChirpStack GenAppKey call `rzi_lorawan_set_gen_app_key()`. The AT package
-does not expose that key.
+`AT+APPKEY` and `AT+NWKKEY` address the same network root key.
+Use `AT+GENAPPKEY` or `rzi_lorawan_set_gen_app_key()` to provision an
+independent ChirpStack GenAppKey before join.
 
 Credential setters copy their input before returning. A return of `0` from
 `rzi_lorawan_join()` only means the backend accepted the request.
 `RZI_LORAWAN_EVENT_JOINED` means network activation finished.
-`RZI_LORAWAN_EVENT_JOINFAIL` identifies a failed attempt. Its
-`error` is negative if the backend reported a specific error, or zero
-if the reason is unavailable. USP reports zero for LBM `JOINFAIL`.
+`RZI_LORAWAN_EVENT_JOINFAIL` reports one failed attempt without a payload.
+LBM controls subsequent retries.
 
 When `CONFIG_RZI_STORAGE=y`, the service persists credentials in the
-`lorawan` namespace. A missing key is copied once from the older AT
-`rzi/<key>` entry. Without storage, the values stay in RAM.
+`lorawan` namespace. Without storage, the values stay in RAM.
 
 ## 5. Uplink and downlink
 
@@ -301,15 +287,17 @@ rate cannot carry the frame. The backend copies the payload before the
 function returns. Only one outstanding uplink is allowed. A second request
 returns `-RZI_ERR_BUSY`. Unjoined devices return `-RZI_ERR_NOT_JOINED`.
 
-`RZI_LORAWAN_EVENT_TXDONE` carries a `rzi_lorawan_tx_result` that is valid
-only for the duration of `on_event()`:
+`RZI_LORAWAN_EVENT_TXDONE` carries a `rzi_lorawan_tx_result` in `event->txdone`,
+valid for the duration of `on_event()`. Use `event->txdone.message_type` for the
+confirmation policy of the accepted request and `event->txdone.status` for
+the result.
 
 - `RZI_LORAWAN_EVENT_TXDONE_CONFIRMED`: a confirmed uplink received an acknowledgment;
 - `RZI_LORAWAN_EVENT_TXDONE_SENT`: the frame was sent and no acknowledgment was reported.
   This is the expected result for an unconfirmed uplink. USP can also report it
   for a confirmed uplink without an ACK.
 - `RZI_LORAWAN_EVENT_TXDONE_NOT_SENT`: the uplink did not complete successfully.
-  `error` is negative when the backend reports a failure code. USP maps
+  `event->txdone.error` is negative when the backend reports a failure code. USP maps
   an unsuccessful modem status to `-RZI_ERR_IO`.
 
 Metadata and payload pointers in `RZI_LORAWAN_EVENT_DOWNDATA` are valid only
@@ -319,7 +307,9 @@ until `on_event()` returns. Subscribers that need the data later must copy it.
 optionally with an FPort, for example to flush pending MAC answers or open
 class A receive windows. It follows the same joined and one-outstanding-uplink
 rules and completes with `RZI_LORAWAN_EVENT_TXDONE`. `rzi_lorawan_is_busy()`
-reports the stack's own view of whether an uplink is still in progress.
+reports backend activity once the service is running. The backend can be
+idle while TXDONE is waiting for dispatch. Wait for TXDONE or the corresponding
+AT `+EVT` before starting the next uplink. A rejected request has no TXDONE.
 
 `enum rzi_lorawan_data_rate` names the 4-bit MAC index (0-15). The core does
 not keep regional tables. `rzi_lorawan_set_data_rate()` checks the intrinsic regional uplink
@@ -339,12 +329,13 @@ reports: `window` (`RX1`, `RX2`, `RXC`, `RXB`, or `UNKNOWN`), `data_rate`,
 
 Two stack status events report conditions LoRa Basics Modem detects on its own:
 
-- `RZI_LORAWAN_EVENT_REGIONAL_DUTY_CYCLE`: `duty_cycle_limited` is true while regional
+- `RZI_LORAWAN_EVENT_REGIONAL_DUTY_CYCLE`: `event->regional_duty_cycle.limited` is true while regional
   duty-cycle limits block transmission, false when they lift;
-- `RZI_LORAWAN_EVENT_NO_DOWNLINK_THRESHOLD`: `no_downlink` holds
+- `RZI_LORAWAN_EVENT_NO_DOWNLINK_THRESHOLD`: `event->no_downlink.reason_mask` holds
   `RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_ADR_BACKOFF_END` and/or
   `RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_USER_THRESHOLD` after too many uplinks without a
-  downlink (see `rzi_lorawan_set_no_downlink_threshold()`).
+  downlink (see `rzi_lorawan_set_no_downlink_threshold()`). Both bits can be set.
+  Test each reason independently with `&`.
 
 ### MAC request results
 
@@ -354,8 +345,8 @@ result uses `RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED` or
 
 - `RZI_LORAWAN_EVENT_LINK_CHECK` uses `event->link_check.status`. The remaining
   `link_check` fields are valid when the network answered. If
-  USP/LBM reports an answer whose data cannot be read, RZI reports
-  `RZI_LORAWAN_EVENT_ERROR`.
+  the backend cannot read the answer data, RZI logs the failure and skips
+  the callback. A missing callback leaves the result unknown.
 - After joining, `rzi_lorawan_request_ping_slot_info()` submits a one-shot
   PingSlotInfo request on USP builds with Class B enabled. A zero return
   means the modem accepted the request. An active backend without this
@@ -371,7 +362,6 @@ result uses `RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED` or
   Use `rzi_lorawan_get_network_time()` to read the stored GPS time after an answer.
 
 All three results use the `on_event()` subscription and dispatcher.
-Backend or queue event loss continues to use the existing overflow event.
 
 ### LBM to RZI event mapping
 
@@ -379,19 +369,17 @@ The RZI names in the middle column omit the RZI_LORAWAN_EVENT_ prefix.
 
 | USP/LBM source | RZI LoRaWAN event | Delivery |
 | --- | --- | --- |
-| SMTC_MODEM_EVENT_RESET | RESET | USP reports each delivered reset with its original counter. RZI reconfigures the modem first and publishes RESET afterwards, so the state is `NOT_JOINED` (or `JOINED` if the modem kept its session) when the callback runs. |
-| SMTC_MODEM_EVENT_TEST_MODE | TEST_MODE | USP radio test status. TX_DONE indicates a repetition remains, while TX_COMPLETED marks the final packet. |
+| SMTC_MODEM_EVENT_RESET | Internal | The platform consumes this event without notifying applications. |
+| SMTC_MODEM_EVENT_TEST_MODE | TEST_MODE | `event->test_mode.status` reports the USP radio test result. TX_DONE indicates a repetition remains, while TX_COMPLETED marks the final packet. |
 | SMTC_MODEM_EVENT_JOINED | JOINED | The modem reports successful activation. |
-| SMTC_MODEM_EVENT_JOINFAIL | JOINFAIL | USP reports each failed attempt with `error = 0` because LBM supplies no reason. LBM controls the retries. |
+| SMTC_MODEM_EVENT_JOINFAIL | JOINFAIL | Each failed attempt has no payload. LBM controls retries. |
 | SMTC_MODEM_EVENT_TXDONE | TXDONE | The USP result maps to SENT, CONFIRMED, or NOT_SENT. |
-| SMTC_MODEM_EVENT_DOWNDATA | DOWNDATA | USP drains available frames. |
-| SMTC_MODEM_EVENT_LINK_CHECK | LINK_CHECK | `link_check` carries the answer data when available. Unreadable answer data is reported as ERROR. |
+| SMTC_MODEM_EVENT_DOWNDATA | DOWNDATA | The dispatcher reads each available frame through the USP backend. |
+| SMTC_MODEM_EVENT_LINK_CHECK | LINK_CHECK | `link_check` carries the answer data when available. RZI logs a read failure and skips the result. |
 | SMTC_MODEM_EVENT_LORAWAN_MAC_TIME | LORAWAN_MAC_TIME | The modem reports the DeviceTime answer status. |
 | SMTC_MODEM_EVENT_CLASS_B_PING_SLOT_INFO | CLASS_B_PING_SLOT_INFO | The modem reports the PingSlotInfo answer status. |
-| SMTC_MODEM_EVENT_CLASS_B_STATUS | CLASS_B_STATUS | USP maps LBM READY to ACTIVE and NOT_READY to IDLE and reports only changes. Selecting Class B does not emit a progress event; the queried state remains IDLE until ready. Switching from ready Class B to A or C, including via `stop_class_b()`, reports IDLE. The intermediate enum values are retained for compatibility but USP does not emit them. |
+| SMTC_MODEM_EVENT_CLASS_B_STATUS | CLASS_B_STATUS | `event->class_b.state` reports changes. USP maps LBM READY to ACTIVE and NOT_READY to IDLE. Selecting Class B does not emit a progress event; the queried state remains IDLE until ready. Switching from ready Class B to A or C, including via `stop_class_b()`, reports IDLE. The intermediate enum values are retained for compatibility but USP does not emit them. |
 | SMTC_MODEM_EVENT_REGIONAL_DUTY_CYCLE / SMTC_MODEM_EVENT_NO_DOWNLINK_THRESHOLD | REGIONAL_DUTY_CYCLE / NO_DOWNLINK_THRESHOLD | USP reports the modem status or threshold reasons. |
-| Event loss or backend failure | ERROR | RZI reports source or queue overflow and backend errors. Unknown USP DeviceTime or TXDONE statuses produce `-RZI_ERR_BAD_MESSAGE`. |
-| RZI dispatcher queue overflow | ERROR (`-RZI_ERR_OVERFLOW`) | `rzi_lorawan_get_dropped_event_mask()` returns and clears the affected public event types as bits. The mask does not reconstruct dropped results. |
 | LBM FUOTA and multicast-session progress | Separate FUOTA callbacks | The FUOTA service consumes these events when configured. See [FUOTA](fuota.md). |
 
 ## 5a. Link control
@@ -443,45 +431,71 @@ the network replaces it until the next join. With USP this needs the
 
 ## 6. Callbacks and concurrency
 
-A backend event callback only copies a complete event into a fixed-size RZI
-message queue and returns immediately. The RZI dispatcher thread dequeues
-events and calls every subscriber serially in registration order:
+The backend queues notifications without waiting for space. For DOWNDATA
+the payload stays in the modem FIFO until the dispatcher requests it.
+The dispatcher delivers events serially to a snapshot of subscribers.
 
 ```text
 USP/LBM callback -> private event queue -> RZI dispatcher -> subscribers
 ```
 
-That guarantees user callbacks:
+**Return promptly from `on_event()`.** One slow subscriber delays the others
+and all later events. Never wait inside a callback for the dispatcher to
+deliver another event. Copy any data you need and defer lengthy work to
+another thread.
 
-- do not run in an ISR;
-- do not run inside the USP/LBM `rac_api_mutex`;
-- do not run concurrently for the same event;
-- may safely call non-blocking RZI LoRaWAN APIs.
+Callbacks run in thread context with both the USP/LBM `rac_api_mutex` and
+the LoRaWAN session mutex released. They may call non-blocking RZI LoRaWAN APIs.
+You can also call `rzi_lorawan_leave()` from a callback or another thread.
+For example, a `JOINFAIL` callback can request cancellation of further
+retries. Check the return value. If it returns `-RZI_ERR_BUSY`, the request
+did not cancel the retries. Do not wait or loop in the callback.
 
-Callbacks must return quickly and must not block for long. One slow
-subscriber delays the others. When the RZI queue is full, it defers
-`RESET` and `JOINED` for later dispatch. Deferred events of the same type can be
-coalesced. A `RESET` queued before a newer accepted join cannot supersede that
-join. Otherwise, a successful reset returns the service to `NOT_JOINED`, or to
-`JOINED` if the modem retained its session. If the reset interrupted an accepted
-uplink, RZI reports `TXDONE` with `NOT_SENT` and `-RZI_ERR_IO` before the reset
-notification.
+If a callback successfully ends the activation, the dispatcher skips the
+remaining subscribers for that activation's current `JOINED` or `JOINFAIL`
+event. Leave does not wait for the dispatcher. A callback already in progress
+may finish, and queued TXDONE and DOWNDATA events can still be delivered.
+Leave keeps both services available.
 
-If runtime reconfiguration fails, the service releases the join credential
-lock and reports the backend error through `ERROR`. The service state is
-`NOT_READY` until a later reset succeeds or the application calls
-`rzi_lorawan_stop()` followed by `rzi_lorawan_init()` from a separate thread.
-A `JOINED` from a session that has ended is discarded before delivery.
-Other notifications can be dropped.
+Each public event type has room for its first pending notification. A burst
+of other events cannot displace TXDONE or JOINED. Only the current activation
+can deliver JOINED. FUOTA builds also reserve space for READY and each FUOTA
+event kind. The dispatcher processes pending notifications
+in arrival order. A DOWNDATA notification can deliver several frames.
 
-RZI reports events lost in its queue or inside LBM as
-`RZI_LORAWAN_EVENT_ERROR` carrying `-RZI_ERR_OVERFLOW`. When LBM coalesces
-`DOWNDATA` notifications, USP checks the number of frames drained from the
-modem FIFO. It does not report overflow if all indicated frames were read;
-a modem read failure is reported separately. Loss in the RZI queue also sets
-bits in the mask read by `rzi_lorawan_get_dropped_event_mask()`.
-Queue depth, subscriber
-limit, dispatcher stack, and priority are Kconfig settings.
+Pending `CLASS_B_STATUS` and `REGIONAL_DUTY_CYCLE` updates of the
+same type merge. The latest value takes the latest position in the order.
+Merging pending states is normal and does not trigger a warning. Each recovered
+downlink has its own metadata and payload.
+
+With `CONFIG_LOG=y`, the `rzi_lorawan` module logs modem losses, invalid
+results and queue overflow. The `rzi_usp` module logs modem event read errors.
+For DOWNDATA, USP compares the indicated frame count with the frame just
+read plus the remaining FIFO count. Only a shortfall triggers a loss warning.
+
+`CONFIG_RZI_LORAWAN_EVENT_QUEUE_SIZE` limits additional results such as
+repeated JOINFAIL, MAC answers and internal notifications. Additional
+TXDONE results from independent callers also consume this capacity. Once
+it is exhausted, RZI drops further results needing it and logs a warning.
+Set an application deadline for results you depend on. A missing TXDONE leaves
+the transmission outcome unknown. Retrying may send a duplicate.
+
+For DOWNDATA, read `event->downlink.rssi_dbm` and `event->downlink.snr_db`
+directly. The callback, `rzi_lorawan_get_last_snr()` and `AT+SNR` all report
+whole dB. The USP backend converts the modem value once per frame and
+truncates toward zero. For example, -2.75 dB becomes -2 dB.
+
+USP keeps unread downlinks in its 512-byte FIFO. Frame headers and metadata
+also use this space. If the next frame does not fit, the modem removes the
+oldest frames until it does. RZI queues one DOWNDATA notification and reads
+one frame at a time in the dispatcher. Each read releases the modem lock
+before the callback. The next read reuses the same buffer after all subscribers
+return. This preserves frame order. Frames arriving during a drain can be
+delivered before another queued event such as TXDONE.
+
+RZI logs a read error and ends the current drain. A subsequent modem
+notification starts another drain. Keep callbacks short so the FIFO can be
+serviced promptly. Leaving the network does not explicitly flush unread frames.
 
 The callback table, including `user_data`, is copied at registration. The
 object `user_data` points to remains owned by the caller. A subscriber is
@@ -500,8 +514,8 @@ uses this subset:
 - `-RZI_ERR_INVALID`: invalid argument, enum, or port;
 - `-RZI_ERR_ISR`: a thread-context API was called from an ISR;
 - `-RZI_ERR_NOT_READY`: the service or backend is not ready;
-- `-RZI_ERR_ALREADY`: repeated `init`, or the same callback subscriber;
-- `-RZI_ERR_INVALID_STATE`: a setting changed after `init`;
+- `-RZI_ERR_ALREADY`: duplicate callback subscriber;
+- `-RZI_ERR_INVALID_STATE` for an invalid operation or dependency state.
 - `-RZI_ERR_BUSY`: a conflicting asynchronous operation is already in
   flight;
 - `-RZI_ERR_NOT_SUPPORTED`: the selected backend does not support the
@@ -512,35 +526,33 @@ uses this subset:
 - `-RZI_ERR_TOO_LARGE`: the payload exceeds the API maximum or the current
   data rate;
 - `-RZI_ERR_TIMEOUT`: the backend reported a timeout;
-- `-RZI_ERR_OVERFLOW`: the dispatcher event queue overflowed or the stack
-  dropped events;
 - `-RZI_ERR_IO`: a backend failure without a more precise error;
 - `-RZI_ERR_NOT_JOINED`: uplink requested without an active session.
 
-`RZI_LORAWAN_EVENT_ERROR` reports asynchronous backend errors and event-queue
-overflow. It does not replace synchronous API argument checks.
+Check synchronous return codes at the call site. For an accepted uplink,
+inspect `event->txdone.status` and `event->txdone.error` in the callback.
 
 ## 8. Backend contract
 
 Private `src/lorawan/backend/lorawan_backend.h` defines the backend vtable
-and the internal event envelope. A backend:
+and the internal event envelope. Every backend follows LoRa Basics Modem
+semantics as described in [LoRaWAN backends](backends.md).
 
-- follows LoRa Basics Modem semantics; other stacks emulate them (see
-  [lorawan-backends.md](backends.md));
-- provides the optional-package capability mask and the mandatory `is_busy`
-  operation;
-- receives region, the join-backoff bypass setting, and an event sink at `init`;
-- deep-copies the join config and send payload;
-- converts vendor return values to negative `RZI_ERR_*`;
-- does not call user callbacks directly;
-- does not leak vendor objects, enums, or thread models into public
-  headers.
+- Provide the optional-package capability mask and the mandatory `is_busy`
+  operation.
+- Accept the region and event sink at startup. Apply region and backoff changes separately.
+- Copy join credentials and outgoing payloads before returning.
+- Implement `base.get_downlink` when signaling DOWNDATA. Each read fills
+  the dispatcher buffer and returns the unread frame count.
+- Convert vendor return values to negative `RZI_ERR_*` codes.
+- Send events through the service dispatcher and keep vendor objects,
+  enums and thread models private.
 
 `src/lorawan/backend/lorawan_backend.h` hangs typed ops tables on the
 backend contract. A NULL table means the backend does not implement that
 group; a NULL member still returns `-RZI_ERR_NOT_SUPPORTED`. The Class B,
 multicast, and FUOTA capability bits stay aligned with their non-NULL
-pointers; `rzi_lorawan_init()` asserts this with `CONFIG_ASSERT`. Core public
+pointers. The core checks these at startup with `CONFIG_ASSERT`. Core public
 APIs are always compiled except FUOTA, which remains Kconfig-gated.
 
 A new backend implements the lifecycle operations and fills in the tables it
@@ -548,10 +560,10 @@ has. Applications should not have to change the public call flow.
 
 ## 9. Compatibility policy
 
-This interface replaces the early v0.1 `rzi_lorawan_init(config)` and
-`rzi_lorawan_get_event()`. RZI has not published a stable 1.0 ABI, so it
-does not keep compatibility wrappers that would create dual event consumers
-or ambiguous semantics. Later breaking public ABI changes must:
+Migrate old applications to one `rzi_init()` call and optional
+`rzi_lorawan_set_region()`. Remove per-service startup and teardown calls.
+Use `rzi_lorawan_leave()` to end a session and unregister callbacks explicitly
+when their owners go away. Later breaking public ABI changes must:
 
 1. Update this document and the public header;
 2. Update every RZI sample, the AT service, and integrated applications;
