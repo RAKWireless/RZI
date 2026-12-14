@@ -10,6 +10,9 @@
 
 ### Fixed
 
+- Retry a transient FUOTA fragment Flash write once when readback confirms
+  that reprogramming is safe.
+
 ### Known issues
 
 ### Upgrade notes

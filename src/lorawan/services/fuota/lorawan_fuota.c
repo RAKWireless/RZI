@@ -431,11 +431,66 @@ static int copy_image_to_slot(void)
 /* First 4 KB of image-scratch stages one NOR sector while a fragment is written. */
 #define SCRATCH_PAGE_SIZE 4096U
 
+static int compare_programmed_data(const struct flash_area *area, uint32_t offset,
+				   const uint8_t *data, size_t size, bool *complete)
+{
+	uint8_t actual[APPLY_CHUNK];
+
+	*complete = true;
+	while (size > 0U) {
+		size_t count = MIN(size, sizeof(actual));
+		int rc = flash_area_read(area, offset, actual, count);
+
+		if (rc != 0) {
+			return rc;
+		}
+		for (size_t i = 0; i < count; i++) {
+			/* A NOR program can only clear bits. */
+			if ((actual[i] & data[i]) != data[i]) {
+				return -EIO;
+			}
+			if (actual[i] != data[i]) {
+				*complete = false;
+			}
+		}
+		offset += count;
+		data += count;
+		size -= count;
+	}
+	return 0;
+}
+
+static int program_flash(const struct flash_area *area, uint32_t offset, const uint8_t *data,
+			 size_t size, bool *retry_available)
+{
+	bool complete;
+	int rc = flash_area_write(area, offset, data, size);
+
+	if ((rc != -EIO && rc != -ETIMEDOUT) || !*retry_available) {
+		return rc;
+	}
+
+	if (compare_programmed_data(area, offset, data, size, &complete) != 0) {
+		return rc;
+	}
+	if (complete) {
+		return 0;
+	}
+	*retry_available = false;
+	LOG_WRN("FUOTA retrying Flash write at offset %u: %d", offset, rc);
+	if (flash_area_write(area, offset, data, size) == 0 &&
+	    compare_programmed_data(area, offset, data, size, &complete) == 0 && complete) {
+		return 0;
+	}
+	return rc;
+}
+
 #if PARTITION_EXISTS(scratch_partition)
 BUILD_ASSERT(PARTITION_SIZE(scratch_partition) >= SCRATCH_PAGE_SIZE);
 
 static int copy_flash_area(const struct flash_area *src, uint32_t src_off,
-			   const struct flash_area *dst, uint32_t dst_off, size_t len)
+			   const struct flash_area *dst, uint32_t dst_off, size_t len,
+			   bool *retry_available)
 {
 	uint8_t chunk[APPLY_CHUNK];
 
@@ -446,7 +501,7 @@ static int copy_flash_area(const struct flash_area *src, uint32_t src_off,
 		if (rc != 0) {
 			return rzi_err_from_errno(rc);
 		}
-		rc = flash_area_write(dst, dst_off, chunk, n);
+		rc = program_flash(dst, dst_off, chunk, n, retry_available);
 		if (rc != 0) {
 			return rzi_err_from_errno(rc);
 		}
@@ -459,7 +514,7 @@ static int copy_flash_area(const struct flash_area *src, uint32_t src_off,
 
 /* Stage one sector in the first 4 KB of image-scratch, then copy it back. */
 static int program_unit_via_scratch(uint32_t unit_off, uint32_t unit, size_t page_index,
-				    const uint8_t *data, size_t count)
+				    const uint8_t *data, size_t count, bool *retry_available)
 {
 	const struct flash_area *scratch = NULL;
 	uint8_t chunk[APPLY_CHUNK];
@@ -495,7 +550,7 @@ static int program_unit_via_scratch(uint32_t unit_off, uint32_t unit, size_t pag
 
 			memcpy(&chunk[from - off], data + (from - page_index), to - from);
 		}
-		rc = flash_area_write(scratch, off, chunk, n);
+		rc = program_flash(scratch, off, chunk, n, retry_available);
 		if (rc != 0) {
 			rc = rzi_err_from_errno(rc);
 			break;
@@ -509,7 +564,7 @@ static int program_unit_via_scratch(uint32_t unit_off, uint32_t unit, size_t pag
 		}
 	}
 	if (rc == 0) {
-		rc = copy_flash_area(scratch, 0, slot, unit_off, unit);
+		rc = copy_flash_area(scratch, 0, slot, unit_off, unit, retry_available);
 	}
 	erase_rc = flash_area_erase(scratch, 0, stage);
 	flash_area_close(scratch);
@@ -520,7 +575,7 @@ static int program_unit_via_scratch(uint32_t unit_off, uint32_t unit, size_t pag
 }
 
 static int program_blank_span(uint32_t offset, const uint8_t *data, size_t count, uint32_t unit_off,
-			      uint32_t unit, uint32_t align)
+			      uint32_t unit, uint32_t align, bool *retry_available)
 {
 	uint8_t chunk[APPLY_CHUNK];
 	uint32_t start = offset & ~(align - 1U);
@@ -549,7 +604,7 @@ static int program_blank_span(uint32_t offset, const uint8_t *data, size_t count
 
 			memcpy(&chunk[from - start], data + (from - offset), to - from);
 		}
-		rc = flash_area_write(slot, start, chunk, n);
+		rc = program_flash(slot, start, chunk, n, retry_available);
 		if (rc != 0) {
 			return rzi_err_from_errno(rc);
 		}
@@ -562,6 +617,7 @@ static int program_blank_span(uint32_t offset, const uint8_t *data, size_t count
 static int slot_program(uint32_t offset, const uint8_t *data, size_t size)
 {
 	const struct device *flash = flash_area_get_device(slot);
+	bool retry_available = true;
 
 	while (size > 0U) {
 		struct flash_pages_info info;
@@ -666,16 +722,19 @@ static int slot_program(uint32_t offset, const uint8_t *data, size_t size)
 		}
 #if PARTITION_EXISTS(scratch_partition)
 		if (rewrite) {
-			rc = program_unit_via_scratch(unit_off, unit, page_index, data, count);
+			rc = program_unit_via_scratch(unit_off, unit, page_index, data, count,
+						      &retry_available);
 		} else {
-			rc = program_blank_span(offset, data, count, unit_off, unit, align);
+			rc = program_blank_span(offset, data, count, unit_off, unit, align,
+						&retry_available);
 		}
 #else
 		memcpy(&page_buf[page_index], data, count);
 		if (rewrite) {
 			rc = flash_area_erase(slot, unit_off, unit);
 			if (rc == 0) {
-				rc = flash_area_write(slot, unit_off, page_buf, unit);
+				rc = program_flash(slot, unit_off, page_buf, unit,
+						   &retry_available);
 			}
 		} else {
 			uint32_t start = offset & ~(align - 1U);
@@ -684,8 +743,8 @@ static int slot_program(uint32_t offset, const uint8_t *data, size_t size)
 			if (end > unit_off + unit) {
 				end = unit_off + unit;
 			}
-			rc = flash_area_write(slot, start, &page_buf[start - unit_off],
-					      end - start);
+			rc = program_flash(slot, start, &page_buf[start - unit_off], end - start,
+					   &retry_available);
 		}
 #endif
 		if (rc != 0) {
