@@ -218,7 +218,6 @@ static void fuota_air_event(enum rzi_fuota_reason reason, int last_error, bool w
 }
 
 static K_MUTEX_DEFINE(result_lock);
-static atomic_t hold_result_uplink;
 static bool ready;
 static bool upgrade_boot;
 static uint32_t submitted;
@@ -469,7 +468,7 @@ static void fuota_result_poll(void)
 						      : failure(deferred.generation, deferred.code,
 								deferred.reason);
 		/* A no-swap reboot must not transmit the result in this boot. */
-		if (!atomic_get(&hold_result_uplink)) {
+		if (!rzi_fuota_plain_reboot_pending()) {
 			k_sem_give(&request_done);
 			kind = REQUEST_NONE;
 		}
@@ -500,7 +499,7 @@ static void fuota_result_poll(void)
 			head = fuota_result_head();
 		}
 	}
-	if (head && !submitted && !atomic_get(&hold_result_uplink)) {
+	if (head && !submitted && !rzi_fuota_plain_reboot_pending()) {
 		const struct uplink_log_event event = {
 			.domain = UPLINK_LOG_EVENT_DOMAIN_FUOTA,
 			.code = head->code,
@@ -534,13 +533,12 @@ static int queue_fuota_result(const struct rzi_fuota_round *round, bool have_rou
 	return rc;
 }
 
-static int persist_rejected_result(void *user_data)
+static int persist_failure_before_reboot(void *user_data)
 {
 	struct rzi_fuota_round round;
 	bool have_round = rzi_fuota_get_round(&round) == 0;
 
 	ARG_UNUSED(user_data);
-	atomic_set(&hold_result_uplink, true);
 	return queue_fuota_result(have_round ? &round : NULL, have_round);
 }
 
@@ -582,9 +580,9 @@ static void on_fuota_complete(int status, void *user_data)
 	bool have_round = rzi_fuota_get_round(&round) == 0;
 
 	LOG_ERR("FUOTA failed: %s", rzi_err_str(status));
-	/* A no-swap reboot reports the persisted failure on the next boot. */
-	atomic_set(&hold_result_uplink, rzi_fuota_plain_reboot_pending());
-	(void)queue_fuota_result(have_round ? &round : NULL, have_round);
+	if (!rzi_fuota_plain_reboot_pending()) {
+		(void)queue_fuota_result(have_round ? &round : NULL, have_round);
+	}
 }
 
 static void on_fuota_process_needed(void *user_data)
@@ -602,7 +600,7 @@ static const struct rzi_fuota_callbacks fuota_callbacks = {
 	.session_started = on_fuota_session_started,
 	.complete = on_fuota_complete,
 	.prepare_test = fuota_result_before_test,
-	.prepare_plain_reboot = persist_rejected_result,
+	.prepare_plain_reboot = persist_failure_before_reboot,
 	.process_needed = on_fuota_process_needed,
 };
 

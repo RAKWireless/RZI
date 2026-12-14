@@ -41,6 +41,9 @@ static __maybe_unused void ignore_result(int result)
 #include <zephyr/dfu/mcuboot.h>
 #endif
 
+/* Hold uplinks while a failure is being persisted for a no-swap reboot. */
+static atomic_t plain_reboot;
+
 #if defined(CONFIG_RZI_LORAWAN_BACKEND_USP)
 #include <smtc_modem_api.h>
 
@@ -62,7 +65,7 @@ uint32_t smtc_modem_fuota_generation(void)
 
 bool smtc_modem_fuota_business_allowed(void)
 {
-	return atomic_get(&business_blocked) == 0;
+	return atomic_get(&business_blocked) == 0 && atomic_get(&plain_reboot) == 0;
 }
 #endif
 
@@ -101,8 +104,6 @@ static size_t image_size;
 static size_t expected_size;
 static int last_error;
 static enum rzi_fuota_reason last_reason;
-/* A rejected business header reboots after the status window, without TEST. */
-static bool plain_reboot;
 static struct rzi_fuota_callbacks callbacks;
 static const struct rzi_lorawan_fuota_ops *ops;
 
@@ -800,20 +801,24 @@ static K_WORK_DELAYABLE_DEFINE(finish_work, finish_work_handler);
 
 static int apply_image(bool claimed);
 
-static void reboot_rejected_locked(void)
+static void reboot_without_swap_locked(bool transfer_failed)
 {
 	int status = last_error;
 	struct rzi_fuota_callbacks table = callbacks;
 	int rc = 0;
 
+	atomic_set(&plain_reboot, 1);
+	if (transfer_failed) {
+		set_state_locked(RZI_FUOTA_STATE_FAILED);
+	}
 	k_mutex_unlock(&lock);
 	if (table.prepare_plain_reboot != NULL) {
 		rc = table.prepare_plain_reboot(table.user_data);
 	}
 	k_mutex_lock(&lock, K_FOREVER);
 	if (rc != 0) {
-		plain_reboot = false;
-		LOG_ERR("FUOTA rejected result was not stored: %d", rc);
+		atomic_clear(&plain_reboot);
+		LOG_ERR("FUOTA failure result was not stored: %d", rc);
 		set_state_locked(RZI_FUOTA_STATE_FAILED);
 		notify_complete(status);
 		schedule_keepalive();
@@ -825,10 +830,9 @@ static void reboot_rejected_locked(void)
 	rc = (ops != NULL && ops->reboot != NULL) ? ops->reboot() : -RZI_ERR_NOT_SUPPORTED;
 	k_mutex_lock(&lock, K_FOREVER);
 	if (rc != 0) {
-		plain_reboot = false;
+		atomic_clear(&plain_reboot);
 		LOG_ERR("FUOTA reboot without swap failed: %d", rc);
 		set_state_locked(RZI_FUOTA_STATE_FAILED);
-		notify_complete(status);
 		schedule_keepalive();
 	}
 }
@@ -1225,11 +1229,6 @@ static void finish_window_locked(void)
 			start = k_uptime_get();
 		}
 	}
-	if (!round.image_committed && original != RZI_LORAWAN_CLASS_A) {
-		fail_window_locked(round.storage_errno ? round.storage_errno : -RZI_ERR_IO,
-				   RZI_FUOTA_REASON_FRAG_INCOMPLETE);
-		return;
-	}
 	if (round.image_committed && !standby) {
 		enum fuota_hdr_result result = verify_stored(slot, session_bytes, target_upgrade);
 
@@ -1279,16 +1278,23 @@ static bool process_exchange_locked(void)
 		atomic_clear(&class_c_exchange_generation);
 		round.full_window = FULL_WINDOW_CLOSING;
 		if (!round.image_committed) {
-			fail_window_locked(round.storage_errno ? round.storage_errno : -RZI_ERR_IO,
-					   RZI_FUOTA_REASON_FRAG_INCOMPLETE);
+			slot_session = false;
+			image_ready = false;
+			last_error = round.storage_errno ? round.storage_errno : -RZI_ERR_IO;
+			last_reason = round.write_failed ? RZI_FUOTA_REASON_FLASH_FAIL
+							 : RZI_FUOTA_REASON_FRAG_INCOMPLETE;
+			reboot_without_swap_locked(true);
+			if (round.delete_done) {
+				round.id_valid = false;
+			}
+			round.full_window = FULL_WINDOW_CLOSED;
 			return false;
 		}
 		slot_session = false;
 		set_state_locked(RZI_FUOTA_STATE_INSTALLING);
 		if (round.rejection_reason != RZI_FUOTA_REASON_NONE) {
 			erase_area(slot);
-			plain_reboot = true;
-			reboot_rejected_locked();
+			reboot_without_swap_locked(false);
 			round.full_window = FULL_WINDOW_CLOSED;
 		} else if (target_upgrade || stage_delta_locked(session_bytes) == 0) {
 			image_ready = true;
@@ -1350,6 +1356,7 @@ static uint8_t fuota_session_setup(uint32_t descriptor, uint16_t frag_nb, uint8_
 	k_mutex_lock(&lock, K_FOREVER);
 	if (round.full_window == FULL_WINDOW_CLOSING || round.full_window == FULL_WINDOW_STANDBY ||
 	    round.full_window == FULL_WINDOW_EXCHANGE || state == RZI_FUOTA_STATE_INSTALLING) {
+		LOG_WRN("FUOTA setup rejected while the previous round is closing");
 		k_mutex_unlock(&lock);
 		return 0x02;
 	}
@@ -1407,7 +1414,7 @@ static uint8_t fuota_session_setup(uint32_t descriptor, uint16_t frag_nb, uint8_
 	round.delete_done = false;
 	round.process_pending = false;
 	last_reason = RZI_FUOTA_REASON_NONE;
-	plain_reboot = false;
+	atomic_clear(&plain_reboot);
 	k_mutex_unlock(&lock);
 	name = upgrade ? "slot1" : "fuota_delta";
 	LOG_INF("FUOTA descriptor 0x%08x -> %s, %u bytes", descriptor, name, bytes);
@@ -1713,7 +1720,7 @@ int rzi_fuota_init(void)
 
 bool rzi_fuota_plain_reboot_pending(void)
 {
-	return plain_reboot;
+	return atomic_get(&plain_reboot) != 0;
 }
 
 int rzi_fuota_get_status(struct rzi_fuota_status *status)
@@ -1789,7 +1796,8 @@ bool rzi_fuota_uplink_allowed(void)
 		return false;
 	}
 	k_mutex_lock(&lock, K_FOREVER);
-	allowed = state != RZI_FUOTA_STATE_RECEIVING && state != RZI_FUOTA_STATE_INSTALLING;
+	allowed = state != RZI_FUOTA_STATE_RECEIVING && state != RZI_FUOTA_STATE_INSTALLING &&
+		  !rzi_fuota_plain_reboot_pending();
 	k_mutex_unlock(&lock);
 	if (!allowed) {
 		return false;
@@ -2029,6 +2037,7 @@ static void fuota_on_stopped(void)
 	image_size = expected_size;
 	last_error = 0;
 	ops = NULL;
+	atomic_clear(&plain_reboot);
 	memset(&round, 0, sizeof(round));
 #if FUOTA_DIRECT_SLOT
 	atomic_clear(&class_c_exchange_generation);

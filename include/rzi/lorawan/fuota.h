@@ -99,8 +99,9 @@ struct rzi_fuota_callbacks {
 	void (*session_started)(void *user_data);
 	/** Zero denotes a successful transfer. A subsequent installation failure is
 	 * reported once as a negative RZI_ERR_* after the transition to FAILED.
-	 * A pending MCUboot TEST is resolved by a subsequent boot. A rejected
-	 * business header is persisted and reported by the next boot as well. */
+	 * A pending MCUboot TEST is resolved by a subsequent boot. A transfer
+	 * failure or header rejection can also be persisted for the next boot.
+	 */
 	void (*complete)(int status, void *user_data);
 	/** Opaque pointer passed to every callback. */
 	void *user_data;
@@ -180,9 +181,9 @@ __must_check int rzi_fuota_init(void);
 __must_check int rzi_fuota_get_status(struct rzi_fuota_status *status);
 
 /**
- * @brief Report whether a rejected package is about to reboot without swapping.
+ * @brief Report whether a FUOTA failure is about to reboot without swapping.
  *
- * The service sends the outcome on the following boot.
+ * The application can report the persisted outcome on the following boot.
  *
  * @return True while the service is persisting the failure and requesting
  *         the reboot, otherwise false.
