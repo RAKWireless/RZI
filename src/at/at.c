@@ -120,11 +120,11 @@ int rzi_at_write_command_help(const struct rzi_at_command *command, bool standal
 	};
 	int rc = 0;
 
-	if (!atomic_get(&active)) {
+	if (!atomic_get(&at_service_active)) {
 		return -RZI_ERR_INVALID;
 	}
 	/* Keep each help entry together if an event is published between writes. */
-	k_mutex_lock(&tx_lock, K_FOREVER);
+	k_mutex_lock(&at_output_lock, K_FOREVER);
 	for (size_t i = 0; i < ARRAY_SIZE(parts); ++i) {
 		rc = active_io.write((const uint8_t *)parts[i], strlen(parts[i]),
 				     active_io.user_data);
@@ -132,7 +132,7 @@ int rzi_at_write_command_help(const struct rzi_at_command *command, bool standal
 			break;
 		}
 	}
-	k_mutex_unlock(&tx_lock);
+	k_mutex_unlock(&at_output_lock);
 	return rc;
 }
 
