@@ -44,6 +44,11 @@
 	status = "okay";
 };
 
+/* Keep RX idle high when no transmitter is connected, including after MCUboot. */
+&usart1_rx_pb7 {
+	bias-pull-up;
+};
+
 &cpu0 {
 	cpu-power-states = <&stop1 &stop2>;
 };
