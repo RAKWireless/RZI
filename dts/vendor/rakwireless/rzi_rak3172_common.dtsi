@@ -1,0 +1,58 @@
+/* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/* RZI board defaults shared by RAK3172 and RAK3172-F. */
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+	chosen {
+		zephyr,console = &lpuart1;
+		zephyr,shell-uart = &lpuart1;
+		zephyr,lorawan-transceiver = &lora;
+		zephyr,system-timer = &systick;
+		zephyr,system-timer-companion = &rtc;
+	};
+
+	/* The application samples PB12 once at startup to identify the RF band. */
+	zephyr,user {
+		rzi-high-band-gpios = <&gpiob 12 GPIO_ACTIVE_HIGH>;
+	};
+
+	aliases {
+		rzi-at-uart = &lpuart1;
+	};
+};
+
+/* USART2 and LPUART1 share the RUI3 UART2 pads on PA2/PA3. */
+&usart2 {
+	status = "disabled";
+};
+
+/* HSI16 supports 115200-baud reception when LPUART1 wakes the MCU from STOP2. */
+&clk_hsi {
+	status = "okay";
+};
+
+&lpuart1 {
+	pinctrl-0 = <&lpuart1_tx_pa2 &lpuart1_rx_pa3>;
+	pinctrl-names = "default";
+	current-speed = <115200>;
+	clocks = <&rcc STM32_CLOCK(APB1_2, 0)>,
+		 <&rcc STM32_SRC_HSI LPUART1_SEL(2)>;
+	wakeup-source;
+	fifo-enable;
+	status = "okay";
+};
+
+&cpu0 {
+	cpu-power-states = <&stop1 &stop2>;
+};
+
+&lptim1 {
+	status = "disabled";
+};
+
+&rtc {
+	status = "okay";
+	wakeup-source;
+};

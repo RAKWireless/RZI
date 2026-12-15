@@ -13,20 +13,13 @@
 
 /dts-v1/;
 #include <rakwireless/rzi_rak3172_f.dtsi>
-#include <rakwireless/rzi_stm32wl_lpuart1.dtsi>
-#include <rakwireless/rzi_stm32wl_low_power.dtsi>
+#include <rakwireless/rzi_rak3172_common.dtsi>
 #include <zephyr/dt-bindings/gpio/gpio.h>
 #include "rak3372_f-partitions.dtsi"
 
 / {
 	model = "RAK3372-F (STM32WLE5JC + MX25L400)";
 	compatible = "rakwireless,rak3372-f-stm32wl";
-
-	chosen {
-		zephyr,console = &lpuart1;
-		zephyr,shell-uart = &lpuart1;
-		zephyr,lorawan-transceiver = &lora;
-	};
 
 	leds {
 		compatible = "gpio-leds";
@@ -47,7 +40,6 @@
 		led0 = &green_led;
 		led1 = &blue_led;
 		lora0 = &lora;
-		rzi-at-uart = &lpuart1;
 		watchdog0 = &iwdg;
 		spi-flash0 = &ext_flash;
 	};
@@ -55,22 +47,6 @@
 
 &usart1 {
 	status = "okay";
-};
-
-&lpuart1 {
-	status = "okay";
-};
-
-&i2c2 {
-	status = "disabled";
-};
-
-&spi1 {
-	status = "disabled";
-};
-
-&aes {
-	status = "disabled";
 };
 
 &rng {

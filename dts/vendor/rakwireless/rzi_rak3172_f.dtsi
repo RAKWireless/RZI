@@ -9,18 +9,11 @@
  * The NOR is not brought out to the pads:
  *   PB9 CS, PB10 SCK, PC1 MOSI, PC2 MISO, PC0 WP#/SIO2, PC3 HOLD#/SIO3.
  * rak3372_f maps image-1 onto this device for swap-using-scratch FUOTA.
- * PB12 selects the RF band and is sampled once at boot.
  */
 
 #include <st/wl/stm32wle5Xc.dtsi>
 #include <st/wl/stm32wle5jcix-pinctrl.dtsi>
 #include <zephyr/dt-bindings/lora/sx126x.h>
-
-/ {
-	zephyr,user {
-		rzi-high-band-gpios = <&gpiob 12 GPIO_ACTIVE_HIGH>;
-	};
-};
 
 /*
  * Run SYSCLK directly from MSI at 48 MHz. HSE32 is the radio reference
@@ -97,13 +90,6 @@
 
 &usart2 {
 	pinctrl-0 = <&usart2_tx_pa2 &usart2_rx_pa3>;
-	pinctrl-names = "default";
-	current-speed = <115200>;
-};
-
-/* RUI3 default serial: LPUART1 on PA2/PA3. Do not enable USART2 with this. */
-&lpuart1 {
-	pinctrl-0 = <&lpuart1_tx_pa2 &lpuart1_rx_pa3>;
 	pinctrl-names = "default";
 	current-speed = <115200>;
 };
