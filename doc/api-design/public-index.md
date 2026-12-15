@@ -275,4 +275,9 @@ rzi_set_network_mode()
 
 </details>
 
+The separate [MCUboot API](../architecture/boot.md#rak3372-f-upgrade-and-confirmation)
+in `<rzi/boot.h>` provides `rzi_boot_get_status()` and `rzi_boot_confirm()`.
+On scratch-swap builds with image management, `rzi_init()` calls
+`rzi_boot_confirm()` after preparing all enabled services.
+
 See also: [API design index](index.md).
