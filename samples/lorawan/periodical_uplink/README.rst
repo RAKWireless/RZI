@@ -163,11 +163,12 @@ before scheduling the downlink. Class C uses class 2.
 RF bench configuration
 ======================
 
-The USP build enables ``CONFIG_SAMPLE_LORAWAN_RF_TEST`` by default. For
-shielded or conducted tests in EU868 or RU864, this disables the regional
-duty-cycle limit before joining. ``prj_rf_test.conf`` sets the same option
-explicitly. To use the regional limit, set
-``CONFIG_SAMPLE_LORAWAN_RF_TEST=n`` in an extra configuration fragment.
+The default and low-power USP builds enable ``CONFIG_SAMPLE_LORAWAN_RF_TEST``.
+In EU868 and RU864, the sample disables regional duty-cycle limiting before
+joining. Use this setting only for shielded or conducted RF tests.
+To keep regional duty-cycle limiting enabled, uncomment
+``CONFIG_SAMPLE_LORAWAN_RF_TEST=n`` in ``prj.conf`` or pass
+``-DCONFIG_SAMPLE_LORAWAN_RF_TEST=n`` after ``--`` in the build command.
 The RF test option is independent of the choice of ADR or fixed uplink rate.
 
 Optional ABP bench configuration
@@ -245,25 +246,22 @@ the modem's own radio schedule. The interval starts when ``TXDONE`` arrives. The
 never masks interrupts or enters a permanent measurement loop. These settings use
 RAM-retaining sleep, not System OFF or STANDBY.
 
-``prj_lowpower.conf`` removes logging, ``printk`` and the UART driver. The
-silent variant retains the same join and uplink behavior and can be used to
-measure current consumption without application log activity:
+For current measurements, open ``prj.conf``, change ``CONFIG_LOG=y`` to
+``CONFIG_LOG=n`` and uncomment the five settings immediately below it.
+This disables application logging, ``printk``, the boot banner, the console
+and the UART driver. The board's power management and the uplink schedule
+stay the same. Rebuild in a clean directory to discard cached overrides.
 
 .. code-block:: console
 
-   west build -p always -b rak4631/nrf52840/rzi --sysbuild rzi/samples/lorawan/periodical_uplink \
-      -- -DEXTRA_CONF_FILE=prj_lowpower.conf
-
-The firmware behaves the same but prints nothing. Check joins and uplinks on
-the network server instead.
-
-For example, build the silent RAK3172-F image with:
-
-.. code-block:: console
+   west build --sysbuild -b rak4631/nrf52840/rzi \
+      -d build/uplink-lowpower-rak4631 rzi/samples/lorawan/periodical_uplink
 
    west build --sysbuild -b rak3372_f/stm32wle5xx \
-      -d build/uplink-lowpower-rak3172-f rzi/samples/lorawan/periodical_uplink \
-      -- -DEXTRA_CONF_FILE=prj_lowpower.conf
+      -d build/uplink-lowpower-rak3172-f rzi/samples/lorawan/periodical_uplink
+
+Check joins and uplinks on the network server. To restore serial output,
+set ``CONFIG_LOG=y`` and comment out those five settings again.
 
 Compare the normal and silent builds on hardware with the debugger
 disconnected. Verify repeated uplinks, RX1/RX2 downlinks and elapsed time
@@ -298,7 +296,7 @@ a downlink, the next uplink is followed by a line such as:
 
    <inf> rzi_periodical_uplink: DOWNDATA: port 2, 3 bytes, RSSI -45 dBm, SNR 9 dB
 
-MCUboot prints its own lines before the Zephyr banner. LoRa Basics Modem
+MCUboot starts silently on RAK3172 and RAK3372-F. LoRa Basics Modem
 traces stay off unless ``CONFIG_USP_LOG_LEVEL_INF=y`` is set.
 
 Class B on hardware
