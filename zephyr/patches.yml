@@ -184,6 +184,19 @@ patches:
       partition. The internal STM32WL page is 2 KiB, which the MX25L400
       rejects because its sector is 4 KiB.
 
+  - path: usp_zephyr/0018-sx126x-sleep-at-init.patch
+    sha256sum: 25dc4efb0e63f906162fc2a3fafdad6bb33cdba612c10f0abbd0d46ac1e7da6d
+    module: usp_zephyr
+    author: rzi
+    email: patches@rzi.local
+    date: 2026-12-04
+    upstreamable: true
+    apply-command: git apply
+    comments: |
+      Put external SX126x radios into warm-start sleep in sx126x_init(),
+      as 0005 does for the STM32WL. Otherwise the radio stays in STDBY_RC
+      (~0.6 mA) from power-on until LBM first puts it to sleep.
+
   - path: zephyr/0009-stm32wl-locked-pm-resume.patch
     sha256sum: 22b3f283240da422119fcb8ccb2cd0f39f62f153073ec22a23086749eee19b92
     module: zephyr

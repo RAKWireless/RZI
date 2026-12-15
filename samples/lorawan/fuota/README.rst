@@ -48,9 +48,26 @@ From the workspace root:
 For RAK3372-F use ``-b rak3372_f/stm32wle5xx``. Console is LPUART1.
 Flash ``build/merged_rak3372_f_stm32wle5xx.hex``.
 
-Credentials are in ``app.overlay``, with the same properties as
-``samples/lorawan/periodical_uplink``; here GenAppKey is required.
-Flash ``build/merged_rak4631_nrf52840_rzi.hex``. See ``doc/architecture/boot.md``.
+The checked-in ``app.overlay`` contains zero placeholders. Copy it outside
+the repository, fill in the OTAA credentials including GenAppKey, and append
+it to the application build. For example, from the workspace root:
+
+.. code-block:: console
+
+   west build -p always --sysbuild -b rak3372_f/stm32wle5xx \
+     -d build/fuota-f rzi/samples/lorawan/fuota -- \
+     "-Dfuota_EXTRA_DTC_OVERLAY_FILE=$HOME/fuota-local.overlay"
+
+The sample uses the board defaults for each target. RAK3372-F uses
+scratch swap and RAK4631 uses overwrite-only upgrades.
+On RAK3372-F, ``rzi_init()`` confirms a running test image
+after service initialization, before the LoRaWAN join. Resetting an
+unconfirmed test image allows rollback. A later join failure does not.
+Install matching MCUboot and application images together when migrating
+from an overwrite-only build. Receiving a test payload does not install it.
+
+For the default RAK4631 build, use the same credentials override and
+flash ``build/merged_rak4631_nrf52840_rzi.hex``. See ``doc/architecture/boot.md``.
 
 FUOTA needs the secondary image slot. This sample builds for
 ``rak4631/nrf52840/rzi`` and ``rak3372_f`` (slot1 on the MX25L400).

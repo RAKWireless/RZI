@@ -7,6 +7,7 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/ztest.h>
 
+#include <rzi/boot.h>
 #include <rzi/err.h>
 #include <rzi/init.h>
 #include <rzi/lora/lora.h>
@@ -44,6 +45,13 @@ static K_SEM_DEFINE(init_started, 0, 1);
 static K_THREAD_STACK_DEFINE(init_stack, 2048);
 static struct k_thread init_thread;
 static int concurrent_result;
+static unsigned int confirm_calls;
+
+int rzi_boot_confirm(void)
+{
+	/* Fail the first write so the waiting caller must retry confirmation. */
+	return ++confirm_calls == 1 ? -RZI_ERR_IO : 0;
+}
 
 static void concurrent_init(void *arg1, void *arg2, void *arg3)
 {
@@ -277,14 +285,18 @@ ZTEST(rzi_usp_platform, test_backend_initialization_failures_can_be_retried)
 	zassert_ok(rzi_lora_get_config(&config));
 	config.frequency_hz = 868300000U;
 	zassert_ok(rzi_lora_set_config(&config));
+	zassert_equal(confirm_calls, 0);
 	/* Race the retry while the first caller is applying the region. */
 	region_result = SMTC_MODEM_RC_OK;
 	k_sem_reset(&init_started);
 	k_thread_create(&init_thread, init_stack, K_THREAD_STACK_SIZEOF(init_stack),
 			concurrent_init, NULL, NULL, NULL, K_PRIO_COOP(0), 0, K_NO_WAIT);
-	zassert_ok(rzi_init());
+	bool scratch = IS_ENABLED(CONFIG_MCUBOOT_BOOTLOADER_MODE_SWAP_SCRATCH);
+
+	zassert_equal(rzi_init(), scratch ? -RZI_ERR_IO : 0);
 	zassert_ok(k_thread_join(&init_thread, K_SECONDS(1)));
 	zassert_ok(concurrent_result);
+	zassert_equal(confirm_calls, scratch ? 2 : 0);
 	zassert_ok(rzi_lorawan_get_protocol_version(&after_init));
 	zassert_equal_ptr(after_init, before_init);
 	zassert_str_equal(after_init, expected);
@@ -298,6 +310,7 @@ ZTEST(rzi_usp_platform, test_backend_initialization_failures_can_be_retried)
 		zassert_ok(rzi_lora_receive(65535));
 	}
 	zassert_ok(rzi_init());
+	zassert_equal(confirm_calls, scratch ? 2 : 0);
 	zassert_equal(modem_calls, 4);
 	zassert_equal(open_count, 2);
 	zassert_equal(region_sets, 2);

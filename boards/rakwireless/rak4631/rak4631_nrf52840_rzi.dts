@@ -47,7 +47,7 @@
 	status = "okay";
 };
 
-/* Retain the validated board's peripheral types and disabled defaults. */
+/* Retain the validated board's peripheral types. */
 &uart0 {
 	compatible = "nordic,nrf-uart";
 };
@@ -56,65 +56,24 @@
 	compatible = "nordic,nrf-twi";
 };
 
+/* Keep the upstream WisBlock maps, ADC channels and pin assignments. */
 &adc {
 	status = "disabled";
-	/delete-node/ channel@2;
-	/delete-node/ channel@3;
-	/delete-node/ channel@4;
-	/delete-node/ channel@7;
 };
 
 &pwm0 {
 	status = "disabled";
-	/delete-property/ pinctrl-0;
-	/delete-property/ pinctrl-1;
-	/delete-property/ pinctrl-names;
 };
 
 &pwm1 {
 	status = "disabled";
-	/delete-property/ pinctrl-0;
-	/delete-property/ pinctrl-1;
-	/delete-property/ pinctrl-names;
 };
 
 &pwm2 {
 	status = "disabled";
-	/delete-property/ pinctrl-0;
-	/delete-property/ pinctrl-1;
-	/delete-property/ pinctrl-names;
 };
 
 &ieee802154 {
-	status = "disabled";
-};
-
-&spi2 {
-	/delete-property/ cs-gpios;
-	/delete-property/ pinctrl-0;
-	/delete-property/ pinctrl-1;
-	/delete-property/ pinctrl-names;
-};
-
-&pdm0 {
-	/delete-property/ pinctrl-0;
-	/delete-property/ pinctrl-names;
-};
-
-&i2s0 {
-	/delete-property/ pinctrl-0;
-	/delete-property/ pinctrl-names;
-};
-
-&wisblock_io {
-	status = "disabled";
-};
-
-&wisblock_adc {
-	status = "disabled";
-};
-
-&wisblock_pwm {
 	status = "disabled";
 };
 
@@ -139,9 +98,6 @@
 	/delete-property/ dio3-tcxo-voltage;
 	/delete-property/ tcxo-power-startup-delay-ms;
 	compatible = "semtech,sx1262-new";
-	reg = <0>;
-	reset-gpios = <&gpio1 6 GPIO_ACTIVE_LOW>;
-	busy-gpios = <&gpio1 14 GPIO_ACTIVE_HIGH>;
 	dio1-gpios = <&gpio1 15 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>;
 	dio2-as-rf-switch;
 	dio3-as-tcxo-control;
@@ -149,38 +105,36 @@
 	tcxo-wakeup-time = <5>;
 	reg-mode = <SX126X_REG_MODE_DCDC>;
 	/* SX1262 PA table, one entry per dBm from -9 to 22. */
-	tx-power-cfg =
-		<(  1) 0x01 0x01>,
-		<(  4) 0x00 0x01>,
-		<(  4) 0x01 0x01>,
-		<(  7) 0x00 0x01>,
-		<(  2) 0x00 0x02>,
-		<(  7) 0x03 0x01>,
-		<(  8) 0x03 0x01>,
-		<(  9) 0x03 0x01>,
-		<( 13) 0x00 0x01>,
-		<( 16) 0x00 0x01>,
-		<( 19) 0x00 0x01>,
-		<( 20) 0x00 0x01>,
-		<( 18) 0x03 0x01>,
-		<( 21) 0x00 0x01>,
-		<( 16) 0x00 0x02>,
-		<( 22) 0x00 0x01>,
-		<( 22) 0x01 0x01>,
-		<( 22) 0x02 0x01>,
-		<( 22) 0x03 0x01>,
-		<( 22) 0x04 0x01>,
-		<( 22) 0x00 0x02>,
-		<( 22) 0x01 0x02>,
-		<( 22) 0x02 0x02>,
-		<( 22) 0x03 0x02>,
-		<( 22) 0x01 0x03>,
-		<( 22) 0x02 0x03>,
-		<( 22) 0x00 0x05>,
-		<( 22) 0x01 0x05>,
-		<( 22) 0x02 0x05>,
-		<( 22) 0x03 0x06>,
-		<( 22) 0x04 0x06>,
-		<( 22) 0x04 0x07>;
-	spi-max-frequency = <1000000>;
+	tx-power-cfg = <(1) 0x01 0x01>,
+		       <(4) 0x00 0x01>,
+		       <(4) 0x01 0x01>,
+		       <(7) 0x00 0x01>,
+		       <(2) 0x00 0x02>,
+		       <(7) 0x03 0x01>,
+		       <(8) 0x03 0x01>,
+		       <(9) 0x03 0x01>,
+		       <(13) 0x00 0x01>,
+		       <(16) 0x00 0x01>,
+		       <(19) 0x00 0x01>,
+		       <(20) 0x00 0x01>,
+		       <(18) 0x03 0x01>,
+		       <(21) 0x00 0x01>,
+		       <(16) 0x00 0x02>,
+		       <(22) 0x00 0x01>,
+		       <(22) 0x01 0x01>,
+		       <(22) 0x02 0x01>,
+		       <(22) 0x03 0x01>,
+		       <(22) 0x04 0x01>,
+		       <(22) 0x00 0x02>,
+		       <(22) 0x01 0x02>,
+		       <(22) 0x02 0x02>,
+		       <(22) 0x03 0x02>,
+		       <(22) 0x01 0x03>,
+		       <(22) 0x02 0x03>,
+		       <(22) 0x00 0x05>,
+		       <(22) 0x01 0x05>,
+		       <(22) 0x02 0x05>,
+		       <(22) 0x03 0x06>,
+		       <(22) 0x04 0x06>,
+		       <(22) 0x04 0x07>;
 };

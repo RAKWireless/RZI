@@ -76,8 +76,9 @@ accepted, not that the radio operation has completed.
 - `AT+BUILDTIME`, `AT+REPOINFO`, `AT+BOOTVER`, `AT+DEBUG`.
 - `AT+BOOT` reboots.
 - `AT+FACTORY` restores persisted AT settings and reboots.
-- `AT+LOCK` / `AT+PWORD` lock the AT port. While locked, only `PWORD` and
-  `LOCK` are accepted.
+- `AT+LOCK` / `AT+PWORD` lock the AT port. While locked, only `AT`, `PWORD`
+  and `LOCK` are accepted; `ATE`, `ATZ`, `ATR` and `AT?` return `AT_ERROR`.
+  The password is `00000000` until one is set.
 - `AT+BAUD` reads or sets the UART baud rate when the UART adapter is enabled.
 - `AT+ATM` is accepted and stays in AT mode.
 - `AT+SLEEP=<ms>` calls `rzi_power_sleep()` when `CONFIG_RZI_POWER=y`.

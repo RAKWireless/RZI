@@ -205,8 +205,15 @@ RZI owns modem bring-up, serialization, callback translation, and event
 queuing. Zephyr owns board hardware. The application owns credentials,
 region, product behavior, and the uplink schedule.
 
-Product images build with sysbuild and flash the merged image. See
-[`doc/architecture/boot.md`](doc/architecture/boot.md).
+For a product image, enable `CONFIG_RZI_MCUBOOT=y` in `prj.conf` and put
+the boot settings in your own application. Copy
+[`sysbuild.conf`](samples/at/sysbuild.conf) and
+[`sysbuild/mcuboot.conf`](samples/at/sysbuild/mcuboot.conf) with their
+relative paths intact. Each board supplies its default upgrade mode.
+You can override it in `sysbuild.conf` if the flash layout supports the chosen mode.
+Build with `west build --sysbuild` and flash the
+merged HEX. See [Boot configuration](doc/architecture/boot.md#application-boot-configuration)
+for the image manager settings and migration steps.
 
 ## Supported boards
 
@@ -257,18 +264,16 @@ connection shown in the table and send `AT` followed by a line ending.
 See [boot and partition details](doc/architecture/boot.md) and the
 [AT sample guide](samples/at/README.rst) for flashing and terminal setup.
 
-### RZI snippet
+### ArduinoCore-zephyr loader
 
-Applications that build for the upstream `rak4631/nrf52840` target for
-the ArduinoCore-zephyr loader, add RZI support with the `rzi` snippet.
-It disables Zephyr's LoRa and LoRaWAN stack, points
-the board's SX1262 at the USP driver, and enables RZI API to LLEXT extensions.
-
-It supports only `rak4631/nrf52840`; see [`snippets/rzi/`](https://github.com/RAKWireless/RZI/tree/main/snippets/rzi).
+The ArduinoCore-zephyr loader builds for the upstream `rak4631/nrf52840`
+target and adds RZI with that repository's `rui-api` snippet.
+See `snippets/rui-api/` and the "Loader snippets" section of `README.rak.md`
+in ArduinoCore-zephyr for the patches it needs.
 
 From the ArduinoCore-zephyr repository:
 
-    ./extra/build.sh rak4631 -S rzi
+    ./extra/build.sh rak4631 -S rui-api
 
 ## Samples
 
@@ -300,7 +305,6 @@ test.
 include/rzi/    Public C API, #include <rzi/...>
 src/            Service implementations and private backends
 boards/         Product boards and partition tables
-snippets/       Zephyr snippets, such as rzi for the  ArduinoCore-zephyr project
 zephyr/         Module metadata, Kconfig, CMake, and west patches
 samples/        Buildable integration examples
 tests/          Zephyr Twister test suites

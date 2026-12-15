@@ -1,11 +1,16 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless
 # SPDX-License-Identifier: Apache-2.0
 
-if(CONFIG_RZI AND CONFIG_RZI_MCUBOOT AND NOT SYSBUILD)
-  message(FATAL_ERROR
-    "CONFIG_RZI_MCUBOOT requires sysbuild so MCUboot is built and merged. "
-    "Use: west build -b <rzi-board> --sysbuild <app>. "
-    "Flash the merged image from the build directory, not zephyr.hex.")
+if(CONFIG_RZI AND CONFIG_RZI_MCUBOOT)
+  if(NOT SYSBUILD)
+    message(FATAL_ERROR
+      "CONFIG_RZI_MCUBOOT requires sysbuild. "
+      "Use west build -b <rzi-board> --sysbuild <app>.")
+  elseif(NOT CONFIG_BOOTLOADER_MCUBOOT)
+    message(FATAL_ERROR
+      "CONFIG_RZI_MCUBOOT requires MCUboot. Set SB_CONFIG_BOOTLOADER_MCUBOOT=y "
+      "in the application's sysbuild.conf.")
+  endif()
 endif()
 
 if(CONFIG_RZI_USP AND (CONFIG_LORA OR CONFIG_LORAWAN))
