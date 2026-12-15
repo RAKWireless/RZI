@@ -1,0 +1,15 @@
+diff --git a/drivers/usp/sx126x/sx126x_board.c b/drivers/usp/sx126x/sx126x_board.c
+index 9b5b0df..f85a882 100644
+--- a/drivers/usp/sx126x/sx126x_board.c
++++ b/drivers/usp/sx126x/sx126x_board.c
+@@ -245,8 +245,9 @@ static int sx126x_init( const struct device* dev )
+         }
+     }
+ 
+-    data->radio_status               = RADIO_AWAKE;
++    data->radio_status               = RADIO_SLEEP;
+     data->tx_power_offset_db_current = config->tx_power_offset_db;
++    ( void ) sx126x_set_sleep( dev, SX126X_SLEEP_CFG_WARM_START );
+ 
+     /* Event pin trigger config */
+ #ifdef CONFIG_LORA_BASICS_MODEM_DRIVERS_EVENT_TRIGGER

@@ -33,7 +33,7 @@ static atomic_t at_rx_overflow_pending;
 /* Command access policy is independent of output serialization. */
 static atomic_t at_commands_locked;
 static atomic_t echo_enabled = ATOMIC_INIT(IS_ENABLED(CONFIG_RZI_AT_ECHO));
-static char password[9];
+static char password[9] = "00000000";
 
 bool rzi_at_is_locked(void)
 {
@@ -76,7 +76,8 @@ int rzi_at_set_password(const char *value)
 		return -RZI_ERR_INVALID;
 	}
 	len = strlen(value);
-	if (len == 0U || len > 8U) {
+	/* The parser refuses '?' in a value, so AT+PWORD could not send it. */
+	if (len == 0U || len > 8U || strchr(value, '?') != NULL) {
 		return -RZI_ERR_INVALID;
 	}
 	memcpy(password, value, len + 1U);
