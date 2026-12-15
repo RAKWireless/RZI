@@ -13,7 +13,7 @@ See also: [fuota.md](../api/fuota.md).
 1. Target an RZI board or variant. For upstream RAK4631 and RAK3172,
    select `rak4631/nrf52840/rzi` or `rak3172/stm32wle5xx/rzi` so the
    RZI radio and partition configuration is included.
-2. Keep the [boot configuration](#application-boot-configuration) in your
+2. Keep the [boot configuration](#boot-settings) in your
    application. The official samples include all three files.
 3. Build with **sysbuild**. When `CONFIG_RZI_MCUBOOT=y`, RZI checks that
    sysbuild is active and that the application is configured for MCUboot.
@@ -105,6 +105,8 @@ Offsets below are relative to the start of each flash device.
 For development, build with sysbuild and flash
 `merged_rak3372_f_stm32wle5xx.hex` so the bootloader and application use
 the same partition layout.
+
+<a id="boot-settings"></a>
 
 ## Application boot configuration
 
