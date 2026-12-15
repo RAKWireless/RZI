@@ -205,8 +205,15 @@ RZI owns modem bring-up, serialization, callback translation, and event
 queuing. Zephyr owns board hardware. The application owns credentials,
 region, product behavior, and the uplink schedule.
 
-Product images build with sysbuild and flash the merged image. See
-[`doc/architecture/boot.md`](doc/architecture/boot.md).
+For a product image, enable `CONFIG_RZI_MCUBOOT=y` in `prj.conf` and put
+the boot settings in your own application. Copy
+[`sysbuild.conf`](samples/at/sysbuild.conf) and
+[`sysbuild/mcuboot.conf`](samples/at/sysbuild/mcuboot.conf) with their
+relative paths intact. Each board supplies its default upgrade mode.
+You can override it in `sysbuild.conf` if the flash layout supports the chosen mode.
+Build with `west build --sysbuild` and flash the
+merged HEX. See [Boot configuration](doc/architecture/boot.md#application-boot-configuration)
+for the image manager settings and migration steps.
 
 ## Supported boards
 

@@ -120,7 +120,15 @@ available where the backend supports it.
 
 Standard RAK3172 is single-slot and cannot select FUOTA with MCUboot.
 RAK3372-F has two 208 KiB image slots, with the secondary slot on the
-MX25L400. Its board default uses scratch swap.
+MX25L400. The FUOTA sample uses the board's scratch-swap default.
+With the MCUboot image manager enabled, `rzi_init()` confirms a running
+test image after all enabled services initialize, before the LoRaWAN join.
+A join failure after confirmation does not trigger rollback. A failed
+confirmation makes `rzi_init()` return an error and the sample stops.
+The next reset rolls back an unconfirmed test image. Single-slot and
+overwrite-only builds return
+`-RZI_ERR_NOT_SUPPORTED` for confirmation. The sample does not automatically
+install a received payload.
 
 The current backend reconstruction area is 4 KiB. The 32 KiB delta
 partition is reserved, and the current apply path still reads from the

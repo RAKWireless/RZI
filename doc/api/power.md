@@ -67,19 +67,11 @@ reference returns `-RZI_ERR_INVALID`; a full owner count returns
 `CONFIG_RZI_POWER=y` enables automatic service ownership;
 Class A join/send does not take a PM lock for the whole radio exchange.
 
-Automatic Class C protection is independent of explicit lock references.
-USP manages radio RX. With system PM, an enabled `rakwireless,class-c-pm`
-board node identifies the MCU states to exclude in `blocked-states`. A board
-without a policy retains the conservative all-state lock. Omit the list
-in an enabled policy node only if all selectable states support Class C.
-When adding CPU sleep states to a board, include them in the blocked list
-until radio IRQ wake and Class C downlink delivery have been verified.
-Leaving Class C removes only the automatic constraint.
-
-| Board | Current Class C policy / evidence |
-| --- | --- |
-| RAK3172 and RAK3372-F | STOP1 and STOP2 are both blocked pending separate over-the-air wake tests. RTC wake alone does not establish radio wake. |
-| RAK4631 and RAK3362 | No board-specific wake evidence recorded; retain the fallback when system PM is enabled. |
+USP manages radio RX. With system PM enabled, RZI holds one all-state PM
+lock during Class C reception on every board. This blocks STOP1 and STOP2
+on RAK3172 and RAK3372-F. Ordinary CPU idle remains available.
+Leaving Class C or leaving the network releases only the automatic lock.
+Explicit lock references remain in effect until their owners release them.
 
 ## Thread sleep
 

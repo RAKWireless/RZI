@@ -23,6 +23,7 @@ EXPORT_SYMBOL(rzi_boot_classify);
 EXPORT_SYMBOL(rzi_boot_state_name);
 EXPORT_SYMBOL(rzi_boot_swap_name);
 EXPORT_SYMBOL(rzi_boot_get_status);
+EXPORT_SYMBOL(rzi_boot_confirm);
 
 #if defined(CONFIG_RZI_LORAWAN)
 #include <rzi/lorawan/certification.h>

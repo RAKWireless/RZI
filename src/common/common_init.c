@@ -9,6 +9,7 @@
 
 #include <zephyr/kernel.h>
 
+#include <rzi/boot.h>
 #include <rzi/err.h>
 
 #if defined(CONFIG_RZI_USP)
@@ -21,14 +22,19 @@
 
 #include "radio_services.h"
 
-#if defined(CONFIG_RZI_LORA) || defined(CONFIG_RZI_LORAWAN)
+#define CONFIRM_ON_INIT                                                                            \
+	(IS_ENABLED(CONFIG_MCUBOOT_IMG_MANAGER) &&                                                 \
+	 IS_ENABLED(CONFIG_MCUBOOT_BOOTLOADER_MODE_SWAP_SCRATCH))
+
+#if defined(CONFIG_RZI_LORA) || defined(CONFIG_RZI_LORAWAN) || CONFIRM_ON_INIT
 /* Serialize startup attempts and publish success for all enabled services together. */
-static K_MUTEX_DEFINE(radio_init_lock);
-static atomic_t radio_services_ready;
+static K_MUTEX_DEFINE(init_lock);
+static atomic_t services_ready;
+static bool confirm_pending;
 
 bool rzi_radio_services_ready(void)
 {
-	return atomic_get(&radio_services_ready) != 0;
+	return atomic_get(&services_ready) != 0;
 }
 #endif
 
@@ -63,21 +69,28 @@ int rzi_init(void)
 		return -RZI_ERR_ISR;
 	}
 
-#if defined(CONFIG_RZI_LORA) || defined(CONFIG_RZI_LORAWAN)
+#if defined(CONFIG_RZI_LORA) || defined(CONFIG_RZI_LORAWAN) || CONFIRM_ON_INIT
 	int rc = 0;
 
 	if (rzi_radio_services_ready()) {
 		return 0;
 	}
 	/* Publish readiness only after every selected service has attached. */
-	k_mutex_lock(&radio_init_lock, K_FOREVER);
+	k_mutex_lock(&init_lock, K_FOREVER);
 	if (!rzi_radio_services_ready()) {
-		rc = prepare_services();
+		/* Retry a failed flash write without attaching the services again. */
+		if (!confirm_pending) {
+			rc = prepare_services();
+		}
+		if (CONFIRM_ON_INIT && rc == 0) {
+			rc = rzi_boot_confirm();
+			confirm_pending = rc != 0;
+		}
 		if (rc == 0) {
-			atomic_set(&radio_services_ready, 1);
+			atomic_set(&services_ready, 1);
 		}
 	}
-	k_mutex_unlock(&radio_init_lock);
+	k_mutex_unlock(&init_lock);
 	return rc;
 #else
 	return prepare_services();

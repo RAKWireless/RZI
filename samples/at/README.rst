@@ -143,8 +143,9 @@ value as ``AT+VER``:
 
    +EVT:BOOT:RZI_0.1.0_rak3362
 
-For RAK3372, use ``-b rak3172/stm32wle5xx/rzi``. The AT port is lpuart1
-(PA2/PA3). This sample turns the console off.
+For RAK3172 use ``-b rak3172/stm32wle5xx/rzi``. For RAK3372-F use
+``-b rak3372_f/stm32wle5xx``. Both use LPUART1 (PA2/PA3) for AT.
+MCUboot starts silently and the application leaves the console off.
 
 Example session
 ***************
