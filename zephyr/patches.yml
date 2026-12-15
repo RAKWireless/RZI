@@ -7,6 +7,30 @@ clean-command: >-
   drivers/usp/sx126x/stm32wl_subghz_board.c
 
 patches:
+  - path: mcuboot/0001-log-scratch-swap-progress.patch
+    sha256sum: 1b140bf76422073e9aaf422c400dafd64f1c640c741b97232b095dd568366c51
+    module: mcuboot
+    author: rzi
+    email: patches@rzi.local
+    date: 2026-12-02
+    upstreamable: true
+    apply-command: git apply
+    comments: |
+      Log completed scratch swap groups and the saved progress when resuming
+      a test upgrade or rollback after reset.
+
+  - path: mcuboot/0002-report-fuota-test-signature-failure.patch
+    sha256sum: 66ed36afe790838802f6b9729e8991fcd0307d230641b42a3186476fe4ac0b60
+    module: mcuboot
+    author: rzi
+    email: patches@rzi.local
+    date: 2026-12-09
+    upstreamable: false
+    apply-command: git apply
+    comments: |
+      Record RZI FUOTA TEST attempts and report a cryptographic signature
+      rejection before MCUboot removes the invalid secondary image.
+
   - path: usp/0001-export-secure-element-session-keys.patch
     sha256sum: e36f6f69a855a12969801a8c19f19e13903c7503683a5d7a2c074a33fe78b27a
     module: usp
@@ -61,6 +85,25 @@ patches:
       firmware SBOM. Semtech sources carry the Clear BSD text without SPDX
       tags; base64 is BSD-3-Clause, and the Gladman AES and Casado/Tsigas CMAC
       files get LicenseRef identifiers for the texts kept in LICENSES.txt.
+
+  - path: usp/0005-fuota-session-hooks.patch
+    sha256sum: f248b7c572ca9248e2eedd850c8b6fbfbeb261be8ed586b3e641db34daa2d7fd
+    module: usp
+    author: rzi
+    email: patches@rzi.local
+    date: 2026-11-20
+    upstreamable: true
+    apply-command: git apply
+    comments: |
+      Let RZI register v1 fragmentation hooks. session_setup runs before the
+      decoder starts, and store/restore replace CONTEXT_FUOTA for the
+      reconstructed bytes. With hooks, the same setup is answered 0200 without
+      erasing, a conflicting active session is rejected, a dropped stored byte
+      fails the session, and a unicast StatusReq is not delayed by BlockAckDelay.
+      StatusAns or DeleteAns is reported after local transmission. Class C
+      acceptance captures the class still in force. Application uplinks are not
+      launched while FUOTA owns the radio or a package answer is queued.
+      Without hooks the package keeps its previous behavior.
 
   - path: usp/0015-optional-certification-and-test-mode.patch
     sha256sum: 4edcbc0786fef38b2e332bfeef13d352e762a59225085ba087f236757f5ac9a4

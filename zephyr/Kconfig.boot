@@ -11,6 +11,14 @@ config RZI_MCUBOOT
 	  or variant defines the partition table. Enable CONFIG_IMG_MANAGER in the
 	  application when FUOTA should install a reconstructed image.
 
+config RZI_MCUBOOT_DEFER_CONFIRM
+	bool "Let the application confirm the trial image"
+	depends on RZI_MCUBOOT
+	help
+	  Skip confirmation in rzi_init() when the application must run
+	  additional checks before confirming a trial image. The application
+	  must confirm it explicitly to prevent rollback on the next boot.
+
 config RZI_MCUBOOT_DUAL_SLOT
 	bool "MCUboot secondary slot (image-1)"
 	depends on RZI_MCUBOOT

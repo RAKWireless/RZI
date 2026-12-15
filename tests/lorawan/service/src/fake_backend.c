@@ -68,6 +68,7 @@ static bool joining;
 static bool session_joined;
 static bool tx_pending;
 static enum rzi_lorawan_message_type held_type;
+static uint32_t held_id;
 
 static void publish_type(enum rzi_lorawan_event_type type)
 {
@@ -180,6 +181,7 @@ void fake_complete_tx(void)
 		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
 		.payload.notification.event.type = RZI_LORAWAN_EVENT_TXDONE,
 		.payload.notification.event.txdone.message_type = held_type,
+		.payload.notification.event.txdone.id = held_id,
 		.payload.notification.event.txdone.status =
 			held_type == RZI_LORAWAN_MSG_CONFIRMED ? RZI_LORAWAN_EVENT_TXDONE_CONFIRMED
 							       : RZI_LORAWAN_EVENT_TXDONE_SENT,
@@ -189,13 +191,14 @@ void fake_complete_tx(void)
 	fake_sink(&event);
 }
 
-static int start_tx(enum rzi_lorawan_message_type type)
+static int start_tx(enum rzi_lorawan_message_type type, uint32_t id)
 {
 	if (tx_pending) {
 		return -RZI_ERR_BUSY;
 	}
 	tx_pending = true;
 	held_type = type;
+	held_id = id;
 	if (!fake_tx_hold) {
 		fake_complete_tx();
 	}
@@ -230,19 +233,25 @@ static int fake_get_downlink(struct rzi_lorawan_downlink *frame, uint8_t *data, 
 	return 0;
 }
 
-static int fake_send(uint8_t port, const uint8_t *data, size_t size,
-		     enum rzi_lorawan_message_type type)
+static int fake_send_tracked(uint8_t port, const uint8_t *data, size_t size,
+			     enum rzi_lorawan_message_type type, uint32_t id)
 {
 	zassert_equal(port, 10);
 	zassert_equal(size, 2);
 	zassert_equal(data[0], 0x12);
-	return start_tx(type);
+	return start_tx(type, id);
+}
+
+static int fake_send(uint8_t port, const uint8_t *data, size_t size,
+		     enum rzi_lorawan_message_type type)
+{
+	return fake_send_tracked(port, data, size, type, 0U);
 }
 
 static int fake_send_empty(bool with_port, uint8_t port, enum rzi_lorawan_message_type type)
 {
 	zassert_true(!with_port || port == 20);
-	return start_tx(type);
+	return start_tx(type, 0U);
 }
 
 void fake_set_class_b_state(enum rzi_lorawan_class_b_state state)
@@ -808,6 +817,7 @@ const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 	.base.join = fake_join,
 	.base.leave = fake_leave,
 	.base.send = fake_send,
+	.base.send_tracked = fake_send_tracked,
 	.base.get_downlink = fake_get_downlink,
 	.base.set_class = fake_set_class,
 	.base.get_class = fake_get_class,

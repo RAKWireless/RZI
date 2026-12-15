@@ -19,10 +19,13 @@ See also: [fuota.md](../api/fuota.md).
    sysbuild is active and that the application is configured for MCUboot.
 4. First flash and recovery: flash the **merged image**
    (`merged_<board>.hex`) from the build directory, not `zephyr.hex`.
-5. Later upgrades on dual-slot boards: write a signed MCUBoot image into
-   **slot1** (`image-1`), then use `rzi_fuota_apply()` (LoRaWAN FUOTA).
-   RZI uses partition names, not a board-specific absolute address.
-   Single-slot boards (3372) have no `image-1`, so they do not support
+5. With USP FUOTA on dual-slot boards, descriptor 0 writes the signed
+   MCUboot image into **slot1** (`image-1`). After the multicast window and
+   the local StatusAns wait, RZI requests a test upgrade and reboots.
+   Descriptor `0x304B4152` (ASCII `RAK0`) writes to `fuota_delta` when that
+   partition is present. With delta support enabled the installer restores
+   the signed image to slot1 before requesting TEST. See the [device-side FUOTA flow](../api/fuota.md#device-side-flow).
+   Single-slot boards such as RAK3172 have no `image-1`, so they do not support
    FUOTA. Reflash the merged image.
 
 When adding a board, define its flash partitions in the board DTSI and
@@ -100,7 +103,7 @@ Offsets below are relative to the start of each flash device.
 | `image-0` | Internal flash | `0x0c000` | 208 KiB | Primary image |
 | `image-1` | MX25L400 | `0x00000` | 208 KiB | Secondary image |
 | `image-scratch` | MX25L400 | `0x34000` | 8 KiB | Swap scratch, two 4 KiB erase sectors |
-| `fuota_delta` | MX25L400 | `0x36000` | 32 KiB | Reserved for delta reassembly |
+| `fuota_delta` | MX25L400 | `0x36000` | 32 KiB | Reassembly for descriptor `RAK0` |
 | `storage` | MX25L400 | `0x3e000` | 8 KiB | Zephyr settings / NVS |
 | `lora_context` | MX25L400 | `0x40000` | 8 KiB | LoRa Basics Modem context |
 
@@ -184,6 +187,19 @@ west build -p always --sysbuild -b rak3372_f/stm32wle5xx \
 
 ### RAK3372-F upgrade and confirmation
 
+The [board defaults](../../boards/rakwireless/rak3372_f/Kconfig.sysbuild)
+enable MCUboot serial recovery and reserve the first 32 bytes of SRAM for
+the boot mode and FUOTA trial result across all samples. Press RESET twice
+within 500 ms to enter [serial recovery](../../samples/lorawan/fuota/README.rst#mcuboot-smp-serial-recovery-on-rak3372-f).
+Setting `SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=n` disables serial recovery while
+keeping the same SRAM layout.
+
+After installing the shared bootloader, use the target application's
+`zephyr.signed.bin` to switch samples over serial. Keep the same partition
+layout, swap mode and trusted signing key. An application update cannot
+add serial recovery to a bootloader that lacks it. To receive another
+update over LoRaWAN, the running application must itself support FUOTA.
+
 When switching a RAK3372-F device from an earlier overwrite-only FUOTA build
 to scratch swap, update MCUboot and the application together with the matching
 merged HEX. An application update alone leaves the installed bootloader and
@@ -192,7 +208,9 @@ external NOR. Do not switch modes during a pending upgrade.
 
 With scratch swap and the MCUboot image manager enabled, `rzi_init()` calls
 `rzi_boot_confirm()` after all enabled services initialize and before it
-reports success. This applies to AT, periodic uplink and FUOTA alike.
+reports success by default. The FUOTA sample sets
+`CONFIG_RZI_MCUBOOT_DEFER_CONFIRM=y` and confirms the image itself after
+checking the update journal and joining LoRaWAN.
 If initialization or confirmation fails, the caller can retry `rzi_init()`.
 Resetting with an unconfirmed test image allows MCUboot to restore the
 previous image. Once confirmed, later failures such as a LoRaWAN join timeout
