@@ -110,6 +110,22 @@ the external 32 MHz TCXO independently of the CPU clock.
 
 RAK4631's semtech,sx1262-new binding comes from usp_zephyr.
 
+#### Serial recovery overlays
+
+When `SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=y`, [sysbuild](../../zephyr/sysbuild/CMakeLists.txt)
+applies the board's `dfu.overlay` to both the application and MCUboot.
+Both images must agree on the retained boot-mode record defined in
+[`rzi_dfu_boot_mode.dtsi`](../../dts/vendor/rakwireless/rzi_dfu_boot_mode.dtsi).
+The optional `mcuboot-dfu.overlay` applies only to MCUboot and configures
+the recovery LED and, on RAK4631, USB transmit behavior.
+
+RAK3372 and RAK4631 reserve the last KiB of SRAM for retained data.
+RAK3372-F shares the first 32 bytes with the FUOTA handoff and reset
+snapshot. Its board hook keeps this reservation when FUOTA boot results
+are enabled independently of serial recovery. Both STM32WL boards map
+the trigger to PA3. RAK4631 uses USB CDC line coding.
+See [serial recovery](boot.md#serial-recovery-from-a-running-application).
+
 <a id="boards"></a>
 
 ## 3. Implementations and differences

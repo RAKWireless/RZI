@@ -235,10 +235,29 @@ the same retained request. Use `ATZ` for a normal reboot.
 
 RAK4631 enters recovery when the host changes its native USB CDC port from
 another baud rate to 1200. This requires no payload or DTR change.
+The recovery inactivity timer includes USB enumeration and the wait for
+the host to open the port. Each SMP command restarts the 30-second timer.
+Without a bootable application MCUboot stays available for recovery.
+
 RAK3372 and RAK3372-F use LPUART1 and require the seven ASCII bytes
-`RZI-DFU` at 1200 baud. The physical UART detector
-observes the RX pin without reconfiguring the application baud rate and
-holds a power-management lock for accurate edge timing. See the
+`RZI-DFU` at 1200 baud. The detector observes RX without changing the
+application baud rate.
+
+On RAK3372 and RAK3372-F the detector permits STOP1 and STOP2 between
+requests with the default board power settings. The AT sample selects
+STOP1 at startup. A falling edge after idle prevents sleep until the frame
+completes, fails validation or times out after 100 ms. Only when the RX
+interrupt is pending on return from STOP does the decoder relax the lower
+limit for the first low pulse. The allowance is 450 microseconds on RAK3372
+and 250 microseconds on RAK3372-F. All later edges use the normal limits.
+
+When the AT adapter owns LPUART1 it keeps HSI16 available in STOP to
+receive the first byte at 115200 baud. This can increase idle current.
+The 1200-baud detector alone does not force HSI16 on.
+
+RAK3372-F uses runtime power management for the external NOR and system
+power management for its SPI bus. Without those settings the detector
+keeps the sleep lock to preserve timing. See the
 [AT sample instructions](../../samples/at/README.rst#mcuboot-serial-dfu)
 for the wire format, ports, and single-slot upload behavior.
 

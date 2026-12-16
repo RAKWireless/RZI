@@ -14,6 +14,13 @@
 /* One 1200 8N1 write following an idle-high interval. */
 #define DFU_IDLE_US      12000U
 #define DFU_STOP_HALF_US 417U
+/* RAK3372 restores the PLL on wake. RAK3372-F runs directly from MSI. */
+#if defined(CONFIG_BOARD_RAK3172_STM32WLE5XX_RZI)
+#define DFU_RESUME_US 450U
+#else
+#define DFU_RESUME_US 250U
+#endif
+
 static const uint8_t dfu_request[] = {'R', 'Z', 'I', '-', 'D', 'F', 'U'};
 
 struct dfu_frame {
@@ -21,6 +28,7 @@ struct dfu_frame {
 	uint8_t byte;
 	uint8_t bit;
 	bool active;
+	bool wake_start;
 	bool high;
 };
 
@@ -40,7 +48,7 @@ static inline bool dfu_bit_level(uint8_t byte, unsigned int bit)
 	return bit == 9 || (bit > 0 && (byte & (1U << (bit - 1U))) != 0);
 }
 
-static inline void dfu_frame_edge(struct dfu_frame *f, uint64_t now, bool high)
+static inline void dfu_frame_edge(struct dfu_frame *f, uint64_t now, bool high, bool wake)
 {
 	uint64_t elapsed = now - f->last_edge_us;
 	bool previous = f->high;
@@ -49,6 +57,7 @@ static inline void dfu_frame_edge(struct dfu_frame *f, uint64_t now, bool high)
 	f->high = high;
 	if (!high && previous && elapsed >= DFU_IDLE_US) {
 		f->active = true;
+		f->wake_start = wake;
 		f->byte = 0;
 		f->bit = 0;
 		return;
@@ -67,7 +76,11 @@ static inline void dfu_frame_edge(struct dfu_frame *f, uint64_t now, bool high)
 	unsigned int duration_us = ((next - f->bit) * 2500U + 1U) / 3U;
 	unsigned int tolerance_us = 65U + duration_us / 40U;
 
-	if (elapsed < duration_us - tolerance_us || elapsed > duration_us + tolerance_us) {
+	/* STOP exit can delay only the initial falling-edge timestamp of 'R'. */
+	unsigned int resume_us = f->wake_start && f->byte == 0 && f->bit == 0 ? DFU_RESUME_US : 0U;
+
+	if (elapsed < duration_us - tolerance_us - resume_us ||
+	    elapsed > duration_us + tolerance_us) {
 		f->active = false;
 		return;
 	}

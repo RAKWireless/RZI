@@ -17,7 +17,8 @@ rzi/
     └── patches/
         ├── mcuboot/
         │   ├── 0001-log-scratch-swap-progress.patch
-        │   └── 0002-report-fuota-test-signature-failure.patch
+        │   ├── 0002-report-fuota-test-signature-failure.patch
+        │   └── 0003-count-usb-enumeration-in-recovery-timeout.patch
         ├── usp/
         │   ├── 0001-export-secure-element-session-keys.patch
         │   ├── 0002-ral-sx126x-frequency-limits.patch
@@ -42,6 +43,13 @@ rzi/
             ├── 0012-stm32wl-lpuart-wakeup-drain.patch
             └── 0013-stm32-lpuart-keep-clock-in-stop.patch
 ```
+
+`mcuboot/0003` starts timed USB CDC recovery without waiting for a host
+control-line event. On RAK4631 this lets the 30-second inactivity timer
+expire even if the host never opens the port. SMP commands restart the
+timer. Recovery without a bootable image remains available indefinitely.
+The separate `CONFIG_BOOT_SERIAL_WAIT_FOR_DFU` policy is unchanged.
+Rebuild and flash MCUboot to pick up the patch.
 
 Pins are USP v1.2.1 and Zephyr 4.5.0. v1.2.1 already contains the former
 Zephyr 4.4 warning fixes, the LR-FHSS source path, removal of the duplicate

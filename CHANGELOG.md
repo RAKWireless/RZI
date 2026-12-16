@@ -18,6 +18,11 @@ Initial release of RZI, a C SDK for RAKWireless devices running Zephyr.
 
 ### Fixed
 
+- The 1200-baud detector permits STOP1 and STOP2 between requests on
+  RAK3372 and RAK3372-F with the default power settings.
+- On RAK4631 with a bootable image, MCUboot exits recovery after 30 seconds
+  of inactivity even if the host never opens the USB port. Update MCUboot
+  to get this fix.
 - Retry a transient FUOTA fragment Flash write once when readback confirms
   that reprogramming is safe.
 - Reboot without swapping after an incomplete FUOTA transfer finishes its

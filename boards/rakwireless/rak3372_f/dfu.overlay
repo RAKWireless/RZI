@@ -1,6 +1,11 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
 /* SPDX-License-Identifier: Apache-2.0 */
 
+/* Avoid waking the NOR before the first UART edge can be timestamped. */
+&ext_flash {
+	zephyr,pm-device-runtime-auto;
+};
+
 dfu_memory: &sram0 {};
 
 #include <rakwireless/rzi_dfu_boot_mode.dtsi>

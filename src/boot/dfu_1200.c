@@ -25,11 +25,61 @@ static void request_recovery(struct k_work *work)
 #ifndef CONFIG_RZI_DFU_1200_CDC
 #include "dfu_1200_frame.h"
 
+#ifdef CONFIG_RZI_DFU_1200_STOP
+#include <zephyr/pm/pm.h>
+#include <stm32_ll_exti.h>
+#endif
+
 static K_WORK_DEFINE(recovery_work, request_recovery);
 
 static const struct gpio_dt_spec rx = GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), rzi_dfu_rx_gpios);
 static struct gpio_callback callback;
 static struct dfu_frame frame;
+
+#ifdef CONFIG_RZI_DFU_1200_STOP
+static volatile bool rx_woke_cpu;
+
+static void on_pm_exit(enum pm_state state, uint8_t substate)
+{
+	rx_woke_cpu = state == PM_STATE_SUSPEND_TO_IDLE &&
+		      (substate == DT_PROP(DT_NODELABEL(stop1), substate_id) ||
+		       substate == DT_PROP(DT_NODELABEL(stop2), substate_id)) &&
+		      LL_EXTI_IsActiveFlag_0_31(BIT(rx.pin)) != 0;
+}
+
+static struct pm_notifier observer = {
+	.report_substate = true,
+	.substate_exit = on_pm_exit,
+};
+
+/* The active frame owns one PM lock. All transitions run with IRQs locked. */
+static void frame_timeout(struct k_timer *timer)
+{
+	unsigned int key = irq_lock();
+
+	/* An RX interrupt may already have started another frame. */
+	if (frame.active && k_timer_remaining_ticks(timer) == 0) {
+		frame.active = false;
+		pm_policy_state_all_lock_put();
+	}
+	irq_unlock(key);
+}
+static K_TIMER_DEFINE(frame_timer, frame_timeout, NULL);
+
+static void update_frame_lock(bool was_active)
+{
+	if (frame.active && frame.byte == 0 && frame.bit == 0) {
+		if (!was_active) {
+			pm_policy_state_all_lock_get();
+		}
+		/* Seven 8N1 characters take 58.3 ms. Bound truncated frames too. */
+		k_timer_start(&frame_timer, K_MSEC(100), K_NO_WAIT);
+	} else if (was_active && !frame.active) {
+		k_timer_stop(&frame_timer);
+		pm_policy_state_all_lock_put();
+	}
+}
+#endif
 
 static uint64_t now_us(void)
 {
@@ -64,6 +114,9 @@ static void sample_stop(struct k_timer *timer)
 
 	if (dfu_frame_complete(&frame, now_us()) && gpio_pin_get_raw(rx.port, rx.pin) == 1) {
 		frame.active = false;
+#ifdef CONFIG_RZI_DFU_1200_STOP
+		update_frame_lock(true);
+#endif
 		k_work_submit(&recovery_work);
 	}
 	irq_unlock(key);
@@ -77,11 +130,22 @@ static void rx_edge(const struct device *dev, struct gpio_callback *cb, gpio_por
 	unsigned int key = irq_lock();
 	uint64_t now = now_us();
 	bool high = gpio_pin_get_raw(dev, rx.pin) == 1;
+	bool wake = false;
+#ifdef CONFIG_RZI_DFU_1200_STOP
+	bool was_active = frame.active;
+
+	wake = rx_woke_cpu;
+	rx_woke_cpu = false;
+#endif
+
 	/* Another character may start before the stop timer is serviced. */
 	if (!high && dfu_frame_complete(&frame, now)) {
 		k_work_submit(&recovery_work);
 	}
-	dfu_frame_edge(&frame, now, high);
+	dfu_frame_edge(&frame, now, high, wake);
+#ifdef CONFIG_RZI_DFU_1200_STOP
+	update_frame_lock(was_active);
+#endif
 	if (dfu_stop_pending(&frame)) {
 		k_timer_start(&stop_timer, K_USEC(DFU_STOP_HALF_US), K_NO_WAIT);
 	}
@@ -116,14 +180,18 @@ static int dfu_1200_init(void)
 	if (rc != 0) {
 		return rc;
 	}
-	/* STOP resume can mask several edges. Keep timing deterministic in bench mode. */
-	pm_policy_state_all_lock_get();
 	rc = gpio_pin_interrupt_configure_dt(&rx, GPIO_INT_EDGE_BOTH);
 	if (rc != 0) {
-		pm_policy_state_all_lock_put();
 		gpio_remove_callback(rx.port, &callback);
+		return rc;
 	}
-	return rc;
+#ifdef CONFIG_RZI_DFU_1200_STOP
+	pm_notifier_register(&observer);
+#else
+	/* Keep the original timing guarantee on other physical UARTs. */
+	pm_policy_state_all_lock_get();
+#endif
+	return 0;
 }
 
 SYS_INIT(dfu_1200_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);

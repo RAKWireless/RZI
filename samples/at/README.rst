@@ -168,7 +168,9 @@ together on first use. Older bootloaders may discard the request.
 On RAK4631, change the native USB CDC port from another baud rate (for
 example, 115200) to 1200. The host line-coding change triggers recovery
 without sending any bytes. The blue LED stays on during recovery. Reopen
-the MCUboot port after USB re-enumeration.
+the MCUboot port after USB re-enumeration. With a bootable application,
+recovery times out after 30 seconds without an SMP command, even if the
+host never opens the port.
 
 On this port, AT and MCUboot wait up to 250 ms for space in a full USB
 transmit buffer. If the host stops reading for longer, the device drops
@@ -181,8 +183,14 @@ send the seven ASCII bytes ``RZI-DFU`` in one write, with line endings off.
 The bytes in hex are ``52 5A 49 2D 44 46 55``.
 
 Both boards use LPUART1 on PA2/PA3. On RAK3372-F, LED2 stays on in
-recovery. The physical UART monitors require the processor to stay out of
-deep sleep. Switch the bridge to 115200 baud for SMP.
+recovery. Switch the bridge to 115200 baud for SMP.
+
+On both boards the AT sample starts in STOP1 mode. Use ``AT+LPMLVL=2``
+to select STOP2. With the default board configuration the detector allows
+sleep between requests in either mode. A partial request holds the power
+lock for up to 100 ms. The AT adapter keeps HSI16 available in STOP for
+the first byte at 115200 baud. Allow for the additional clock current
+when comparing against samples without the AT adapter.
 
 On the single-slot RAK3372, upload the signed binary to the primary slot
 with ``mcumgr ... image upload <signed.bin>`` and then reset. This replaces

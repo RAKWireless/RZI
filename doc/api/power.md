@@ -73,6 +73,22 @@ on RAK3172 and RAK3372-F. Ordinary CPU idle remains available.
 Leaving Class C or leaving the network releases only the automatic lock.
 Explicit lock references remain in effect until their owners release them.
 
+## Serial DFU on STM32WL
+
+With the default power settings on RAK3372 and RAK3372-F, the 1200-baud
+detector takes a native all-state lock on a falling RX edge after idle.
+It releases the lock when the frame completes, fails validation or times
+out after 100 ms. This lock is independent of the named service locks
+reported by `rzi_power_get_lock_mask()`. On RAK3372-F, disabling runtime
+PM for the external NOR or system-managed device PM makes the detector
+hold the lock throughout monitoring.
+
+The AT sample starts at `AT+LPMLVL=1` (STOP1). Use `AT+LPMLVL=2` for
+STOP2. With `CONFIG_RZI_DFU_1200_STOP=y`, the AT adapter keeps HSI16
+available in STOP for the first LPUART1 byte at 115200 baud. This can
+raise idle current compared with applications that only enable the
+[DFU detector](../architecture/boot.md#serial-recovery-from-a-running-application).
+
 ## Thread sleep
 
 `rzi_power_sleep(int64_t timeout_ms)` waits for its relative timeout through

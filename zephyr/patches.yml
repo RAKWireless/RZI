@@ -31,6 +31,18 @@ patches:
       Record RZI FUOTA TEST attempts and report a cryptographic signature
       rejection before MCUboot removes the invalid secondary image.
 
+  - path: mcuboot/0003-count-usb-enumeration-in-recovery-timeout.patch
+    sha256sum: 52842fc86b3165de1c370170d286211698bf77c87a7b2f72104b11439afbcc96
+    module: mcuboot
+    author: rzi
+    email: patches@rzi.local
+    date: 2026-12-16
+    upstreamable: true
+    apply-command: git apply
+    comments: |
+      Start the recovery inactivity timer before a USB host opens CDC so a
+      missing control-line event cannot strand a bootable device.
+
   - path: usp/0001-export-secure-element-session-keys.patch
     sha256sum: e36f6f69a855a12969801a8c19f19e13903c7503683a5d7a2c074a33fe78b27a
     module: usp
