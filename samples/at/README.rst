@@ -151,18 +151,13 @@ RAK3372-F enables MCUboot serial DFU by default. To build without serial
 recovery, append ``-- -DSB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=n`` to the build
 command.
 
-Close the AT terminal and press RESET twice within 500 ms. When LED2 stays
-on, connect an SMP client to the board's USB-to-UART port at 115200 baud.
-The AT application starts after MCUboot leaves recovery.
-
 MCUboot serial DFU
 ==================
 
 Sysbuild enables serial recovery by default on RAK3372, RAK3372-F and RAK4631
 when MCUboot is selected. Flash the matching merged HEX over SWD for the
 first installation. The running application recognizes the request in AT and
-non-AT builds. The RAK3372-F double-reset entry also works before the
-application starts.
+non-AT builds. Hardware RESET follows the normal boot path.
 
 On RAK3372-F, send ``AT+BOOT`` on the unlocked AT port at its current baud
 rate with CR or LF. Wait for ``OK``, close the terminal and open an SMP

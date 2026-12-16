@@ -13,6 +13,8 @@ Initial release of RZI, a C SDK for RAKWireless devices running Zephyr.
 
 - Use `ATZ` for a normal reboot. With serial recovery enabled on RAK3372-F,
   `AT+BOOT` enters recovery. Other builds return `AT_ERROR` for `AT+BOOT`.
+- RAK3372-F no longer enters recovery on a double reset. Send `RZI-DFU`
+  at 1200 baud to the running application or use `AT+BOOT` on its AT port.
 
 ### Fixed
 

@@ -190,8 +190,8 @@ west build -p always --sysbuild -b rak3372_f/stm32wle5xx \
 The [board defaults](../../boards/rakwireless/rak3372_f/Kconfig.sysbuild)
 enable MCUboot serial recovery and reserve the first 32 bytes of SRAM for
 the boot mode (bytes 0–7), FUOTA trial result (8–15) and reset cause
-(16–31) across all samples. Press RESET twice
-within 500 ms to enter [serial recovery](../../samples/lorawan/fuota/README.rst#mcuboot-smp-serial-recovery-on-rak3372-f).
+(16–31) across all samples. The running application requests
+[serial recovery](../../samples/lorawan/fuota/README.rst#mcuboot-smp-serial-recovery-on-rak3372-f).
 Setting `SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=n` disables serial recovery while
 keeping the same SRAM layout.
 
@@ -294,8 +294,8 @@ to upload a signed image to the external secondary slot over LPUART1.
 With serial DFU enabled, MCUboot saves the Zephyr hwinfo reset flags in SRAM
 before clearing the hardware flags. Applications can read the saved bitmask
 with `rzi_boot_get_reset_cause()` from `<rzi/boot.h>`.
-A single RESET starts the application after the 500 ms double-reset window.
-The 1200-baud request enters recovery directly from a running application.
+Hardware RESET follows the normal MCUboot startup path. For serial recovery,
+send the 1200-baud request to the running application.
 
 ```bash
 west build -p always --sysbuild \

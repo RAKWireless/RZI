@@ -80,9 +80,9 @@ MCUboot SMP serial recovery on RAK3372-F
 ****************************************
 
 RAK3372-F enables MCUboot serial recovery by default across all samples.
-Set ``SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=n`` to omit serial SMP, double-reset
-entry and the LED2 indicator. MCUboot still records trial results in retained
-SRAM, and LoRaWAN FUOTA remains available in this sample.
+Set ``SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=n`` to disable the 1200-baud request,
+serial SMP and the LED2 recovery indicator. MCUboot still records trial results
+in retained SRAM, and LoRaWAN FUOTA remains available in this sample.
 
 With serial recovery enabled, send ``AT+BOOT`` on the unlocked AT port at
 the current baud rate. Wait for ``OK``, close the terminal and connect an
@@ -96,14 +96,12 @@ sample. An explicit ``SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU`` value takes precedence.
 
    west build -p always -b rak3372_f/stm32wle5xx --sysbuild rzi/samples/lorawan/fuota -- -DSB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=n
 
-With recovery enabled, LPUART1 is exposed by the board's USB-to-UART bridge at
-115200 baud. Press and release the physical RESET button twice within 500 ms
-to enter recovery, then open the port with an
-SMP client. LED2 (PA1) lights during the double-reset window. After a single
-RESET press, it turns off and MCUboot starts the FUOTA application when the
-window expires. LED2 stays on in recovery. Close the AT terminal before
-opening the SMP connection. After 30 idle seconds in recovery, MCUboot resets.
-With no bootable image it stays in recovery.
+With the application running, close the AT terminal and open the USB-to-UART
+bridge (LPUART1) at 1200 baud, 8N1. Leave the line idle for at least 12 ms.
+Send the seven ASCII bytes ``RZI-DFU`` in a single write without a line ending.
+Close the port and wait for LED2 (PA1) to stay on. Open the same port at
+115200 baud with an SMP client. After 30 idle seconds in recovery, MCUboot
+resets. With no bootable image it stays in recovery.
 
 Upload and verify on Windows
 ============================
@@ -120,9 +118,9 @@ MCUboot. The merged HEX file contains both images and is for a debugger such as
 J-Link.
 
 Set the port and image path before entering recovery. The example uses
-``COM17`` and the default ``build`` directory. Close the AT terminal, double-tap
-RESET and wait for LED2 to stay on. Run the first ``image list`` to check the
-current slot contents before uploading.
+``COM17`` and the default ``build`` directory. Use either recovery method
+described above. When LED2 stays on, run the first ``image list`` to check
+the current slot contents before uploading.
 
 .. code-block:: powershell
 
@@ -136,8 +134,8 @@ Use ``-n 2`` to write slot1 and preserve the running application in slot0. The
 default upload target is slot0. An upload to slot1 replaces its existing data,
 so finish any pending LoRaWAN FUOTA update before using the shared slot. Check
 that the upload reaches 100% and that the final ``image list`` shows the expected
-version and hash for ``slot=1``. If LED2 goes out between commands, double-tap
-RESET again to re-enter recovery.
+version and hash for ``slot=1``. If recovery times out, wait for the application
+to start and use either recovery method again.
 
 Trial boot a new image
 ======================
