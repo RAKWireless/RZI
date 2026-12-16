@@ -12,15 +12,15 @@ Distinguish rejection, known failure, and unknown outcomes. These are applicatio
 
 | Symptom | Check | Action |
 | --- | --- | --- |
-| init error | Return/state, repeated init. | Correct/retry; configuration/resources may have changed. |
-| init accepted, no READY | ERROR, callback registration. | Bound the wait; check stop/deinit from an application worker before reinit. |
-| Join failed | Return/final JOIN_FAILED, keys, region, mask. | Correct and retry with limits/backoff; no immediate loops. |
+| init error | Return code, radio availability, supported region, repeated init. | Check the failing configuration or resource and retry. USP does not wait for a later RESET to complete startup. |
+| Join rejected | Negative return from `rzi_lorawan_join()`. | Address the return code before submitting another request. |
+| JOINFAIL repeats | Effective keys, region, channel mask, and gateway coverage. | The backend schedules further attempts. Cancel the pending sequence before restarting with corrected settings. |
+| Leave returns BUSY | Check for an active JOIN attempt or pending uplink. | Retry after the attempt or uplink. A busy response leaves the request active. |
 | send BUSY | Prior outstanding send. | Wait for its result; use unknown-outcome handling if missing. |
 | Other send error | NOT_JOINED/NOT_READY/arguments. | Restore activation or correct input. This request was rejected. |
-| TXDONE | Status and error. | SENT means transmitted; CONFIRMED means ACK. Retry per policy. ACK does not prove application-server processing. |
-| Accepted send, no TXDONE | RESET/OVERFLOW, blocked callbacks. | Record unknown outcome after deadline. Timeout does not cancel; busy=false does not prove no transmission. Deduplicate before retry. |
-| RESET/OVERFLOW | State/session, known outcomes. | Reconcile state and restore session if needed. OVERFLOW does not identify the lost event. |
-| stop/deinit error | Traffic, prohibited callback context. | Retain references, retry from allowed thread. Stop may already have succeeded. |
+| TXDONE | Status and error. | SENT means transmitted with no ACK reported. CONFIRMED means ACK received. Retry per policy. ACK does not prove application-server processing. |
+| Accepted send, no TXDONE | Queue warnings, blocked callbacks. | Record unknown outcome after deadline. Timeout does not cancel; busy=false does not prove no transmission. Deduplicate before retry. |
+| Event loss | Check modem and dispatcher logs. | Look for the dropped event type or missing frame count. Treat a missing result as unknown. |
 
 <a id="exception-matrix"></a>
 
@@ -39,9 +39,9 @@ Bound retries by count/time. Select deadlines using region, data rate, and stack
 ## 3. Diagnostic evidence
 
 - Calls: timestamp, API, argument summary, return; send message ID, port, length, type.
-- Events: time/type; TXDONE status/error; ERROR code.
+- Events: time/type; TXDONE status/error and any internal warnings.
 - State: successful state/joined/busy queries and query failures.
-- Environment: firmware, region, data rate, RESET/OVERFLOW. Never log keys.
+- Environment: firmware, region, data rate, queue overflow warnings. Never log keys.
 
 Service contracts:
 [LoRaWAN](../api/lorawan.md) · [Raw LoRa / FSK](../api/raw-lora.md) ·

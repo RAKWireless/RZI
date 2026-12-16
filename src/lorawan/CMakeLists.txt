@@ -1,8 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless
 # SPDX-License-Identifier: Apache-2.0
 
+zephyr_linker_sources(SECTIONS lorawan_services.ld)
+zephyr_iterable_section(NAME rzi_lorawan_service KVMA RAM_REGION GROUP RODATA_REGION)
+
 zephyr_library_sources(
   lorawan.c
+  lorawan_callbacks.c
   lorawan_settings.c
   api/lorawan_config.c
   api/lorawan_network.c
@@ -18,8 +22,9 @@ zephyr_library_sources(
 zephyr_library_sources_ifdef(
   CONFIG_RZI_LORAWAN_BACKEND_USP
   backend/usp/lorawan_backend_usp.c
+  backend/usp/lorawan_backend_usp_event.c
   backend/usp/lorawan_backend_usp_network.c
-  backend/usp/lorawan_backend_usp_class_b.c
+  backend/usp/lorawan_backend_usp_class.c
   backend/usp/lorawan_backend_usp_mac.c
   backend/usp/lorawan_backend_usp_multicast.c
   backend/usp/lorawan_backend_usp_session.c
@@ -29,14 +34,12 @@ if(CONFIG_RZI_LORAWAN_BACKEND_USP)
     CONFIG_LORA_BASICS_MODEM_CERTIFICATION
     backend/usp/lorawan_backend_usp_certification.c
   )
+  zephyr_library_sources_ifdef(
+    CONFIG_RZI_LORAWAN_FUOTA
+    backend/usp/lorawan_backend_usp_fuota.c
+  )
   include(${CMAKE_CURRENT_LIST_DIR}/backend/usp/lbm_checks.cmake)
 endif()
-zephyr_library_sources_ifdef(
-  CONFIG_RZI_LORAWAN_BACKEND_ZEPHYR
-  backend/zephyr/lorawan_backend_zephyr.c
-  backend/zephyr/lorawan_backend_zephyr_features.c
-)
-
 zephyr_library_sources_ifdef(CONFIG_RZI_LORAWAN_FUOTA
   services/fuota/lorawan_fuota.c
   services/fuota/fuota_header.c
@@ -56,12 +59,5 @@ if(CONFIG_RZI_LORAWAN_FUOTA_DIFF)
   )
   set_source_files_properties(${RZI_TUZ_DEC_C} PROPERTIES
     COMPILE_DEFINITIONS "_IS_USED_SHARE_hpatch_lite_types=1"
-  )
-endif()
-
-if(CONFIG_RZI_LORAWAN_BACKEND_ZEPHYR)
-  set(RZI_ZEPHYR_MIB_C "${CMAKE_CURRENT_LIST_DIR}/backend/zephyr/lorawan_zephyr_mib.c")
-  cmake_language(EVAL CODE
-    "cmake_language(DEFER DIRECTORY \"${CMAKE_SOURCE_DIR}\" CALL target_sources loramac-node PRIVATE \"${RZI_ZEPHYR_MIB_C}\")"
   )
 endif()

@@ -8,6 +8,9 @@
 #include <zephyr/sys/atomic.h>
 #include <zephyr/ztest.h>
 
+#include <rzi/init.h>
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/dfu/mcuboot.h>
 #include <rzi/lorawan/fuota.h>
 #include <rzi/lorawan/lorawan.h>
 
@@ -16,7 +19,6 @@
 #include "smtc_modem_api.h"
 
 K_SEM_DEFINE(fuota_sem, 0, 8);
-K_SEM_DEFINE(ready_sem, 0, 1);
 
 struct fuota_stats {
 	atomic_t state;
@@ -27,25 +29,19 @@ static rzi_lorawan_event_sink_t fake_sink;
 static bool session_joined;
 static uint8_t fake_image[] = {0x11, 0x22, 0x33, 0x44};
 
-static int fake_init(enum rzi_lorawan_region region, bool join_backoff_bypass,
-		     rzi_lorawan_event_sink_t event_sink)
+static int fake_init(enum rzi_lorawan_region region, rzi_lorawan_event_sink_t event_sink)
 {
-	const struct rzi_lorawan_backend_event event = {
-		.type = RZI_LORAWAN_BACKEND_READY,
-	};
-
 	ARG_UNUSED(region);
-	ARG_UNUSED(join_backoff_bypass);
 	session_joined = false;
 	fake_sink = event_sink;
-	fake_sink(&event);
 	return 0;
 }
 
 static int fake_join(const struct rzi_lorawan_join_config *config)
 {
 	const struct rzi_lorawan_backend_event event = {
-		.type = RZI_LORAWAN_BACKEND_JOINED,
+		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
+		.payload.notification.event.type = RZI_LORAWAN_EVENT_JOINED,
 	};
 
 	ARG_UNUSED(config);
@@ -57,18 +53,6 @@ static int fake_join(const struct rzi_lorawan_join_config *config)
 static int fake_leave(void)
 {
 	session_joined = false;
-	return 0;
-}
-
-static int fake_stop(void)
-{
-	session_joined = false;
-	return 0;
-}
-
-static int fake_deinit(void)
-{
-	fake_sink = NULL;
 	return 0;
 }
 
@@ -155,8 +139,6 @@ static int fake_is_busy(bool *busy)
 const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 	.capabilities = RZI_LORAWAN_CAP_CLASS_C | RZI_LORAWAN_CAP_FUOTA,
 	.base.init = fake_init,
-	.base.stop = fake_stop,
-	.base.deinit = fake_deinit,
 	.base.join = fake_join,
 	.base.leave = fake_leave,
 	.base.send = fake_send,
@@ -169,7 +151,7 @@ const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 static bool hold_complete_callback;
 K_SEM_DEFINE(release_complete_callback, 0, 1);
 K_SEM_DEFINE(complete_callback_entered, 0, 1);
-static unsigned complete_count;
+static unsigned int complete_count;
 static void on_state_changed(enum rzi_fuota_state next, void *user_data)
 {
 	struct fuota_stats *stats = user_data;
@@ -177,7 +159,7 @@ static void on_state_changed(enum rzi_fuota_state next, void *user_data)
 	printk("API_CALLBACK state=%d thread=%p user=%p\n", next, k_current_get(), user_data);
 	atomic_set(&stats->state, next);
 	k_sem_give(&fuota_sem);
-	if (hold_complete_callback && next == RZI_FUOTA_STATE_COMPLETE) {
+	if (hold_complete_callback && next == RZI_FUOTA_STATE_INSTALLING) {
 		k_sem_give(&complete_callback_entered);
 		(void)k_sem_take(&release_complete_callback, K_SECONDS(1));
 	}
@@ -193,14 +175,6 @@ static void on_complete(int status, void *user_data)
 	k_sem_give(&fuota_sem);
 }
 
-static void on_lorawan_event(const struct rzi_lorawan_event *event, void *user_data)
-{
-	ARG_UNUSED(user_data);
-	if (event->type == RZI_LORAWAN_EVENT_READY) {
-		k_sem_give(&ready_sem);
-	}
-}
-
 static void wait_for(unsigned int count)
 {
 	for (unsigned int i = 0; i < count; ++i) {
@@ -210,7 +184,7 @@ static void wait_for(unsigned int count)
 
 static const struct smtc_modem_fuota_hooks *hook;
 static int erase_error, write_error;
-static unsigned erase_calls;
+static unsigned int erase_calls;
 static bool answer_pending;
 void smtc_modem_fuota_set_hooks(const struct smtc_modem_fuota_hooks *value)
 {
@@ -239,14 +213,15 @@ static struct fuota_stats stats;
 static void emit(enum rzi_lorawan_backend_fuota_kind kind, bool good, uint32_t generation,
 		 uint8_t control)
 {
-	struct rzi_lorawan_backend_event event = {.type = RZI_LORAWAN_BACKEND_FUOTA};
-	event.fuota.kind = kind;
-	event.fuota.successful = good;
-	event.fuota.generation = generation;
-	event.fuota.control = control;
-	event.fuota.original_class = RZI_LORAWAN_CLASS_C;
-	event.fuota.multicast_group = 0;
-	event.fuota.mc_group_bit_mask = 1;
+	struct rzi_lorawan_backend_event event = {.kind = RZI_LORAWAN_BACKEND_FUOTA};
+
+	event.payload.fuota.kind = kind;
+	event.payload.fuota.successful = good;
+	event.payload.fuota.generation = generation;
+	event.payload.fuota.control = control;
+	event.payload.fuota.original_class = RZI_LORAWAN_CLASS_C;
+	event.payload.fuota.multicast_group = 0;
+	event.payload.fuota.mc_group_bit_mask = 1;
 	fake_sink(&event);
 }
 static uint32_t setup_round(uint32_t descriptor)
@@ -254,6 +229,7 @@ static uint32_t setup_round(uint32_t descriptor)
 	zassert_not_null(hook);
 	zassert_equal(hook->session_setup(descriptor, 128, 32, 0), 0);
 	struct rzi_fuota_round r;
+
 	zassert_ok(rzi_fuota_get_round(&r));
 	emit(RZI_LORAWAN_BACKEND_FUOTA_SETUP_ACCEPTED, true, r.generation, 0);
 	emit(RZI_LORAWAN_BACKEND_FUOTA_CLASS_CAPTURED, true, r.generation, 0);
@@ -271,7 +247,6 @@ static void before(void *fixture)
 	reset_observations();
 #endif
 	k_sem_reset(&fuota_sem);
-	k_sem_reset(&ready_sem);
 	erase_error = write_error = restore_error = multicast_stop_error = 0;
 	answer_pending = false;
 	complete_count = 0;
@@ -281,43 +256,41 @@ static void before(void *fixture)
 	k_sem_reset(&complete_callback_entered);
 	const struct rzi_fuota_callbacks cb = {
 		.state_changed = on_state_changed, .complete = on_complete, .user_data = &stats};
-	const struct rzi_lorawan_callbacks lcb = {.on_event = on_lorawan_event};
 	zassert_ok(rzi_fuota_register_callbacks(&cb));
-	zassert_ok(rzi_lorawan_register_callbacks(&lcb));
-	zassert_ok(rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868));
-	zassert_ok(k_sem_take(&ready_sem, K_SECONDS(1)));
-	zassert_ok(rzi_lorawan_join(1, 0, RZI_LORAWAN_JOIN_INTERVAL_DEFAULT, 0));
+	zassert_ok(rzi_init());
+	zassert_ok(rzi_lorawan_join());
 	wait_for(1);
 }
+
 static void after(void *fixture)
 {
 	ARG_UNUSED(fixture);
 	answer_pending = false;
 	erase_error = write_error = restore_error = 0;
-	struct rzi_fuota_status s;
-	int rc = rzi_fuota_get_status(&s);
-	if (!rc && s.state == RZI_FUOTA_STATE_TRANSFERRING) {
-		emit(RZI_LORAWAN_BACKEND_FUOTA_SESSION_ENDED, true, 0, 0);
-		k_sleep(K_MSEC(20));
+	zassert_ok(rzi_lorawan_leave());
+	for (unsigned int i = 0; i < 1000; ++i) {
+		struct rzi_fuota_status status;
+
+		zassert_ok(rzi_fuota_get_status(&status));
+		if (status.state == RZI_FUOTA_STATE_IDLE) {
+			return;
+		}
+		k_sleep(K_MSEC(1));
 	}
-	rc = rzi_lorawan_stop();
-	if (rc == -RZI_ERR_BUSY) {
-		k_sleep(K_SECONDS(31));
-		rc = rzi_lorawan_stop();
+	zassert_unreachable("FUOTA did not reset on leave");
+}
+
+/* Minimal MCUboot framing for the length check. The boot double owns TEST. */
+static void fill_candidate(uint8_t *data, size_t size)
+{
+	for (size_t i = 0; i < size; ++i) {
+		data[i] = (uint8_t)(37 * i + 11);
 	}
-	if (rc == -RZI_ERR_BUSY) {
-		/* Independent test cleanup after a reproduced stuck finish_wait; no product change.
-		 */
-		struct rzi_lorawan_backend_event event = {.type = RZI_LORAWAN_BACKEND_JOIN_FAILED};
-		fake_sink(&event);
-		k_sleep(K_MSEC(20));
-		rc = rzi_lorawan_stop();
-	}
-	printk("SLOT_CLEANUP stop=%d\n", rc);
-	zassert_ok(rc);
-	rc = rzi_lorawan_deinit();
-	printk("SLOT_CLEANUP deinit=%d\n", rc);
-	zassert_ok(rc);
+	sys_put_le32(0x96f3b83dU, data);
+	sys_put_le16(32, &data[8]);
+	sys_put_le32(size - 36, &data[12]);
+	sys_put_le16(0x6907, &data[size - 4]);
+	sys_put_le16(4, &data[size - 2]);
 }
 
 ZTEST(slot, test_delta_lifetime_and_readback)
@@ -325,24 +298,26 @@ ZTEST(slot, test_delta_lifetime_and_readback)
 	setup_round(0x304b4152);
 	start_round();
 	uint8_t input[32], output[32];
-	for (unsigned i = 0; i < 32; i++) {
+
+	for (unsigned int i = 0; i < 32; i++) {
 		input[i] = i;
 	}
-	for (unsigned off = 0; off < 4096; off += 32) {
+	for (unsigned int off = 0; off < 4096; off += 32) {
 		zassert_ok(hook->store(off, input, sizeof(input)));
 	}
 	emit(RZI_LORAWAN_BACKEND_FUOTA_TRANSFER_DONE, true, 0, 0);
 	k_sleep(K_MSEC(20));
 	struct rzi_fuota_status s;
+
 	zassert_ok(rzi_fuota_get_status(&s));
 	zassert_false(s.image_ready);
 	zassert_equal(s.state, RZI_FUOTA_STATE_TRANSFERRING);
 	emit(RZI_LORAWAN_BACKEND_FUOTA_SESSION_ENDED, true, 0, 0);
-	wait_for(2);
+	wait_for(1);
 	zassert_equal(observed_class, RZI_LORAWAN_CLASS_C);
-	zassert_equal(complete_count, 1);
-	for (unsigned off = 0; off < 4096; off += 32) {
-		zassert_ok(rzi_fuota_read_image(off, output, 32));
+	zassert_equal(complete_count, 0);
+	for (unsigned int off = 0; off < 4096; off += 32) {
+		zassert_ok(hook->restore(off, output, 32));
 		zassert_mem_equal(input, output, 32);
 	}
 }
@@ -350,10 +325,13 @@ ZTEST(slot, test_delta_lifetime_and_readback)
 ZTEST(slot, test_delete_and_stale_control)
 {
 	uint32_t old = setup_round(0x304b4152);
+
 	hook->session_delete(old);
 	struct rzi_fuota_round r;
+
 	zassert_equal(rzi_fuota_get_round(&r), -RZI_ERR_NOT_FOUND);
 	uint32_t next = setup_round(0x304b4152);
+
 	zassert_equal(next, old + 1);
 	emit(RZI_LORAWAN_BACKEND_FUOTA_CONTROL_DONE, true, old, 2);
 	k_sleep(K_MSEC(20));
@@ -363,6 +341,10 @@ ZTEST(slot, test_delete_and_stale_control)
 static uint32_t full_complete(void)
 {
 	uint32_t g = setup_round(0);
+	static uint8_t data[4096];
+
+	fill_candidate(data, sizeof(data));
+	zassert_ok(hook->store(0, data, sizeof(data)));
 	start_round();
 	emit(RZI_LORAWAN_BACKEND_FUOTA_TRANSFER_DONE, true, 0, 0);
 	emit(RZI_LORAWAN_BACKEND_FUOTA_SESSION_ENDED, true, 0, 0);
@@ -374,53 +356,60 @@ static uint32_t full_complete(void)
 ZTEST(slot, test_full_candidate_protection)
 {
 	uint32_t g = full_complete();
+
 	hook->session_delete(g);
 	struct rzi_fuota_round r;
+
 	zassert_ok(rzi_fuota_get_round(&r));
 	zassert_equal(hook->session_setup(0, 128, 32, 0), 2);
-	zassert_equal(rzi_lorawan_stop(), -RZI_ERR_BUSY);
+	zassert_equal(rzi_fuota_register_callbacks(
+			      &(struct rzi_fuota_callbacks){.complete = on_complete}),
+		      -RZI_ERR_BUSY);
 }
 
 ZTEST(slot, test_pending_answer_holds_finish)
 {
 	full_complete();
 	answer_pending = true;
-	k_sleep(K_SECONDS(31));
+	k_sleep(K_SECONDS(36));
 	zassert_equal(complete_count, 0);
 	answer_pending = false;
 	k_sleep(K_SECONDS(2));
-	zassert_equal(complete_count, 1);
+	zassert_equal(complete_count, 2); /* Transfer succeeded, then the TEST double failed. */
 }
 
 ZTEST(slot, test_setup_during_complete_callback)
 {
 	static uint8_t candidate[4096], actual[4096];
-	for (unsigned i = 0; i < sizeof(candidate); i++) {
-		candidate[i] = (uint8_t)(37 * i + 11);
-	}
+
+	fill_candidate(candidate, sizeof(candidate));
 	hold_complete_callback = true;
 	uint32_t generation = setup_round(0);
+
 	zassert_ok(hook->store(0, candidate, sizeof(candidate)));
 	start_round();
 	emit(RZI_LORAWAN_BACKEND_FUOTA_TRANSFER_DONE, true, 0, 0);
 	emit(RZI_LORAWAN_BACKEND_FUOTA_SESSION_ENDED, true, 0, 0);
 	wait_for(1);
-	/* The dispatcher is held in COMPLETE while the protocol-side caller tries Setup. */
+	emit(RZI_LORAWAN_BACKEND_FUOTA_CONTROL_DONE, true, generation, 1);
+	/* The dispatcher is held in INSTALLING while the protocol tries a new setup. */
 	zassert_ok(k_sem_take(&complete_callback_entered, K_SECONDS(1)));
-	unsigned erases_before = erase_calls;
+	unsigned int erases_before = erase_calls;
 	int rc = hook->session_setup(0, 128, 32, 0);
-	unsigned erases_after = erase_calls;
+	unsigned int erases_after = erase_calls;
 	struct rzi_fuota_round round_after;
 	int round_rc = rzi_fuota_get_round(&round_after);
 	const struct flash_area *area;
 	int open_rc = flash_area_open(PARTITION_ID(slot1_partition), &area);
 	int read_rc = open_rc ? open_rc : flash_area_read(area, 0, actual, sizeof(actual));
+
 	if (!open_rc) {
 		flash_area_close(area);
 	}
-	unsigned mismatches = 0;
+	unsigned int mismatches = 0;
+
 	if (!read_rc) {
-		for (unsigned i = 0; i < sizeof(actual); i++) {
+		for (unsigned int i = 0; i < sizeof(actual); i++) {
 			mismatches += actual[i] != candidate[i];
 		}
 	}
@@ -430,8 +419,8 @@ ZTEST(slot, test_setup_during_complete_callback)
 	printk("CANDIDATE_RACE status=%d generation_before=%u generation_after=%u erases_before=%u "
 	       "erases_after=%u compared=%u mismatches=%u\n",
 	       rc, generation, round_rc ? 0 : round_after.generation, erases_before, erases_after,
-	       (unsigned)sizeof(actual), mismatches);
-	zassert_equal(rc, 2, "Setup must reject during COMPLETE notification");
+	       (unsigned int)sizeof(actual), mismatches);
+	zassert_equal(rc, 2, "Setup must reject during INSTALLING notification");
 	zassert_ok(round_rc);
 	zassert_equal(round_after.generation, generation);
 	zassert_equal(erases_after, erases_before, "Rejected Setup must not erase the candidate");
@@ -444,8 +433,10 @@ ZTEST(slot, test_decode_failure_not_flash_error)
 	start_round();
 	emit(RZI_LORAWAN_BACKEND_FUOTA_TRANSFER_DONE, false, 0, 0);
 	emit(RZI_LORAWAN_BACKEND_FUOTA_SESSION_ENDED, true, 0, 0);
-	wait_for(2);
+	wait_for(1);
+	k_sleep(K_SECONDS(36));
 	struct rzi_fuota_round r;
+
 	zassert_ok(rzi_fuota_get_round(&r));
 	printk("SLOT_DECODE_FAILURE write_failed=%d storage_errno=%d\n", r.write_failed,
 	       r.storage_errno);
@@ -454,6 +445,7 @@ ZTEST(slot, test_decode_failure_not_flash_error)
 	zassert_equal(r.storage_errno, 0);
 	zassert_equal(complete_count, 1);
 	struct rzi_fuota_status status;
+
 	zassert_ok(rzi_fuota_get_status(&status));
 	zassert_false(status.image_ready);
 	zassert_equal(status.state, RZI_FUOTA_STATE_FAILED);
@@ -462,11 +454,14 @@ ZTEST(slot, test_first_storage_error_sticky)
 {
 	setup_round(0x304b4152);
 	uint8_t data[32] = {0};
+
 	write_error = -EIO;
 	zassert_equal(hook->store(0, data, 32), -1);
 	struct rzi_fuota_round r;
+
 	zassert_ok(rzi_fuota_get_round(&r));
 	int first = r.storage_errno;
+
 	zassert_true(r.write_failed);
 	zassert_not_equal(first, 0);
 	write_error = -ENOSPC;
@@ -478,8 +473,10 @@ ZTEST(slot, test_bounds_no_fabricated_errno)
 {
 	setup_round(0x304b4152);
 	uint8_t data[32] = {0};
+
 	zassert_equal(hook->store(4090, data, 32), -1);
 	struct rzi_fuota_round r;
+
 	zassert_ok(rzi_fuota_get_round(&r));
 	zassert_true(r.write_failed);
 	zassert_equal(r.storage_errno, 0);
@@ -490,18 +487,22 @@ ZTEST(slot, test_decode_failure_preserves_storage_error)
 	setup_round(0x304b4152);
 	start_round();
 	uint8_t data[32] = {0};
+
 	write_error = -EIO;
 	zassert_equal(hook->store(0, data, sizeof(data)), -1);
 	write_error = -ENOSPC;
 	zassert_equal(hook->store(32, data, sizeof(data)), -1);
 	emit(RZI_LORAWAN_BACKEND_FUOTA_TRANSFER_DONE, false, 0, 0);
 	emit(RZI_LORAWAN_BACKEND_FUOTA_SESSION_ENDED, true, 0, 0);
-	wait_for(2);
+	wait_for(1);
+	k_sleep(K_SECONDS(36));
 	struct rzi_fuota_round r;
+
 	zassert_ok(rzi_fuota_get_round(&r));
 	zassert_true(r.write_failed);
 	zassert_equal(r.storage_errno, -RZI_ERR_IO);
 	struct rzi_fuota_status status;
+
 	zassert_ok(rzi_fuota_get_status(&status));
 	zassert_false(status.image_ready);
 	zassert_equal(complete_count, 1);
@@ -512,8 +513,10 @@ ZTEST(slot, test_missing_timeout_not_flash_error)
 	setup_round(0x304b4152);
 	start_round();
 	emit(RZI_LORAWAN_BACKEND_FUOTA_SESSION_ENDED, true, 0, 0);
-	wait_for(2);
+	wait_for(1);
+	k_sleep(K_SECONDS(36));
 	struct rzi_fuota_round r;
+
 	zassert_ok(rzi_fuota_get_round(&r));
 	zassert_false(r.write_failed);
 	zassert_equal(r.storage_errno, 0);
@@ -528,9 +531,15 @@ static bool hold_first_boot;
 K_SEM_DEFINE(boot_entered, 0, 1);
 K_SEM_DEFINE(boot_release, 0, 1);
 
+int mcuboot_swap_type(void)
+{
+	return BOOT_SWAP_TYPE_NONE;
+}
+
 int boot_request_upgrade(int permanent)
 {
-	unsigned call = atomic_inc(&boot_calls) + 1;
+	unsigned int call = atomic_inc(&boot_calls) + 1;
+
 	zassert_equal(permanent, 0, "The existing call must request TEST");
 	printk("BOOT_DOUBLE call=%u answer_pending=%d thread=%p\n", call, answer_pending,
 	       k_current_get());
@@ -571,8 +580,9 @@ static void reset_observations(void)
 
 static void wait_state(enum rzi_fuota_state wanted)
 {
-	for (unsigned i = 0; i < 1000; ++i) {
+	for (unsigned int i = 0; i < 1000; ++i) {
 		struct rzi_fuota_status s;
+
 		zassert_ok(rzi_fuota_get_status(&s));
 		if (s.state == wanted) {
 			return;
@@ -586,14 +596,13 @@ static uint8_t candidate[4096], readback[4096];
 static uint32_t complete_candidate(void)
 {
 	uint32_t generation = setup_round(0);
-	for (unsigned i = 0; i < sizeof(candidate); ++i) {
-		candidate[i] = (uint8_t)(37 * i + 11);
-	}
+
+	fill_candidate(candidate, sizeof(candidate));
 	zassert_ok(hook->store(0, candidate, sizeof(candidate)));
 	start_round();
 	emit(RZI_LORAWAN_BACKEND_FUOTA_TRANSFER_DONE, true, 0, 0);
 	emit(RZI_LORAWAN_BACKEND_FUOTA_SESSION_ENDED, true, 0, 0);
-	wait_state(RZI_FUOTA_STATE_COMPLETE);
+	wait_state(RZI_FUOTA_STATE_VERIFYING);
 	/* Let dispatcher finish its normal return, without calling apply in a callback. */
 	k_sleep(K_MSEC(20));
 	return generation;
@@ -606,9 +615,11 @@ ZTEST(slot, test_incomplete_and_early_reconstruction)
 	start_round();
 	wait_state(RZI_FUOTA_STATE_TRANSFERRING);
 	int incomplete = rzi_fuota_apply();
+
 	emit(RZI_LORAWAN_BACKEND_FUOTA_TRANSFER_DONE, true, 0, 0);
 	k_sleep(K_MSEC(20));
 	int early = rzi_fuota_apply();
+
 	zassert_equal(incomplete, -RZI_ERR_NOT_FOUND);
 	zassert_equal(early, -RZI_ERR_NOT_FOUND);
 	zassert_equal(atomic_get(&boot_calls), 0);
@@ -621,10 +632,12 @@ ZTEST(slot, test_auto_wait_guards_and_failed_test_retention)
 	reset_observations();
 	answer_pending = true;
 	uint32_t generation = complete_candidate();
-	unsigned erases_before = erase_calls;
+	unsigned int erases_before = erase_calls;
+
 	hook->session_delete(generation);
 	int setup_rc = hook->session_setup(0, 128, 32, 0);
 	struct rzi_fuota_round r;
+
 	zassert_ok(rzi_fuota_get_round(&r));
 	zassert_equal(setup_rc, 2);
 	zassert_equal(r.generation, generation);
@@ -633,18 +646,19 @@ ZTEST(slot, test_auto_wait_guards_and_failed_test_retention)
 	k_sleep(K_MSEC(20));
 	zassert_equal(atomic_get(&boot_calls), 0);
 	emit(RZI_LORAWAN_BACKEND_FUOTA_CONTROL_DONE, true, generation, 1);
-	/* Reach the real 30-second finish deadline while the answer remains pending. */
-	k_sleep(K_SECONDS(31));
+	/* Reach the real 35-second finish deadline while the answer remains pending. */
+	k_sleep(K_SECONDS(36));
 	zassert_equal(atomic_get(&boot_calls), 0, "Pending answer must hold automatic TEST");
 	answer_pending = false;
-	for (unsigned i = 0; i < 2000 && atomic_get(&boot_calls) == 0; ++i) {
+	for (unsigned int i = 0; i < 2000 && atomic_get(&boot_calls) == 0; ++i) {
 		k_sleep(K_MSEC(1));
 	}
 	zassert_equal(atomic_get(&boot_calls), 1);
-	wait_state(RZI_FUOTA_STATE_COMPLETE);
+	wait_state(RZI_FUOTA_STATE_FAILED);
 	zassert_ok(rzi_fuota_read_image(0, readback, sizeof(readback)));
 	zassert_mem_equal(candidate, readback, sizeof(candidate));
 	int retry_rc = rzi_fuota_apply();
+
 	zassert_equal(retry_rc, -RZI_ERR_IO);
 	zassert_equal(atomic_get(&boot_calls), 2);
 	zassert_equal(erase_calls, erases_before);
@@ -679,14 +693,16 @@ ZTEST(slot, test_concurrent_application_apply)
 	complete_candidate();
 	hold_first_boot = true;
 	/* The unmodified automatic path owns the first TEST after its normal deadline. */
-	zassert_ok(k_sem_take(&boot_entered, K_SECONDS(35)));
+	zassert_ok(k_sem_take(&boot_entered, K_SECONDS(37)));
 	struct rzi_fuota_status s;
+
 	zassert_ok(rzi_fuota_get_status(&s));
 	zassert_equal(s.state, RZI_FUOTA_STATE_APPLYING);
 	int second = rzi_fuota_apply();
+
 	k_sem_give(&boot_release);
 	k_sleep(K_MSEC(20));
-	wait_state(RZI_FUOTA_STATE_COMPLETE);
+	wait_state(RZI_FUOTA_STATE_FAILED);
 	zassert_equal(atomic_get(&boot_calls), 1);
 	zassert_equal(second, -RZI_ERR_BUSY);
 	printk("APPLY_GATE concurrent=1 boot_calls=1 second_rc=%d "

@@ -13,8 +13,8 @@ power through ``rzi_lora_test_cw()``, then stops it with
 check output power, frequency accuracy and the matching network, for example
 during RF certification.
 
-The USP raw LoRa backend runs on the LoRa Basics Modem test API. The sample
-therefore starts the LoRaWAN service to bring up the modem, but never joins.
+The raw LoRa service initializes USP. The carrier test uses LoRa Basics
+Modem test mode.
 
 Requirements
 ************
@@ -86,10 +86,6 @@ The instrument shows a single tone at the configured frequency while
 
 Troubleshooting
 ***************
-
-``LoRaWAN ready timed out``
-   The radio did not answer. Check that the board target matches the
-   hardware.
 
 ``LoRa init failed`` or ``Carrier start failed``
    The line names the code from ``include/rzi/err.h``. ``RZI_ERR_INVALID``

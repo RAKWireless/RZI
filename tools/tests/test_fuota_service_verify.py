@@ -1,7 +1,11 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless
+# SPDX-License-Identifier: Apache-2.0
 """Host regression of the Service verifier with fake flash and current version.
 Run: python tools/tests/test_fuota_service_verify.py
 """
+
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -74,24 +78,50 @@ int main(void) {
 }
 '''
 
+
 def test_service_verifier():
-    # Pin the destructive-operation gate and freeze before dropping the lock.
-    finish = service[service.index('static void finish_window('):service.index('static uint8_t fuota_area_for_descriptor(')]
-    assert finish.index('verify_stored(slot, bytes, install)') < finish.index('if (!install)') < finish.index('install_delta_pkg(bytes)')
-    rejected = finish[finish.index('FUOTA header rejected'):finish.index('else if (!install)')]
-    assert 'plain_reboot = true' in rejected
-    assert 'notify_complete' not in rejected
-    event = service[service.index('case RZI_LORAWAN_BACKEND_FUOTA_SESSION_ENDED:'):]
-    freeze = event[:event.index('finish_window();')]
-    assert 'if (target_upgrade)' not in freeze
-    assert freeze.index('FULL_WINDOW_CLOSING') < freeze.index('k_mutex_unlock')
-    compiler = ROOT.parent / 'build/host-toolchain/w64devkit/bin/gcc.exe'
+    # Check the closeout gate before testing the verification function below.
+    finish = service[
+        service.index('static void finish_window_locked(') : service.index(
+            'static uint8_t fuota_area_for_descriptor('
+        )
+    ]
+    assert finish.index('FULL_WINDOW_CLOSING') < finish.index('k_mutex_unlock')
+    assert finish.index('verify_stored(slot, session_bytes, target_upgrade)') < finish.index(
+        'round.full_window = FULL_WINDOW_EXCHANGE'
+    )
+    exchange = finish[finish.index('static bool process_exchange_locked(') :]
+    assert exchange.index('if (!round.image_committed)') < exchange.index(
+        'reboot_without_swap_locked(true)'
+    )
+    assert (
+        exchange.index('if (round.rejection_reason != RZI_FUOTA_REASON_NONE)')
+        < exchange.index('reboot_without_swap_locked(false)')
+        < exchange.index('stage_delta_locked(session_bytes)')
+    )
+    compiler = shutil.which('gcc') or ROOT.parent / 'build/host-toolchain/w64devkit/bin/gcc.exe'
     with tempfile.TemporaryDirectory() as tmp:
         c = Path(tmp) / 'service_verify.c'
         exe = Path(tmp) / 'service_verify.exe'
         c.write_text(HARNESS + verifier + CASES)
-        subprocess.run([str(compiler), '-std=c11', '-Wall', '-Wextra', '-Werror', '-I', str(SOURCE), str(c), str(SOURCE / 'fuota_header.c'), '-o', str(exe)], check=True)
+        subprocess.run(
+            [
+                str(compiler),
+                '-std=c11',
+                '-Wall',
+                '-Wextra',
+                '-Werror',
+                '-I',
+                str(SOURCE),
+                str(c),
+                str(SOURCE / 'fuota_header.c'),
+                '-o',
+                str(exe),
+            ],
+            check=True,
+        )
         subprocess.run([str(exe)], check=True)
+
 
 if __name__ == '__main__':
     test_service_verifier()

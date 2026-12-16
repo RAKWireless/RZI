@@ -9,7 +9,6 @@
 #include <stdlib.h>
 
 #include <zephyr/kernel.h>
-#include <zephyr/sys/reboot.h>
 #include <zephyr/sys/util.h>
 
 #include "../at_priv.h"
@@ -17,14 +16,11 @@
 
 #define RZI_ATCMD_NWM "NWM"
 
-#define LISTENER_MAX 2U
 #define DEFAULT_NETWORK_MODE                                                                       \
 	(IS_ENABLED(CONFIG_RZI_AT_COMMAND_LORAWAN) ? RZI_NETWORK_MODE_LORAWAN                      \
 						   : RZI_NETWORK_MODE_P2P_LORA)
 
 static enum rzi_network_mode network_mode = DEFAULT_NETWORK_MODE;
-static rzi_at_network_mode_changed_t listeners[LISTENER_MAX];
-static size_t listener_count;
 
 static int parse_long(const char *argument, long *value)
 {
@@ -40,18 +36,14 @@ static int parse_long(const char *argument, long *value)
 	return 0;
 }
 
-static int notify_listeners(enum rzi_network_mode mode)
+static int apply_mode(enum rzi_network_mode mode)
 {
-	int rc = 0;
-
-	for (size_t i = 0; i < listener_count; ++i) {
-		int one = listeners[i](mode);
-
-		if (one != 0 && rc == 0) {
-			rc = one;
-		}
-	}
-	return rc;
+#if defined(CONFIG_RZI_AT_COMMAND_LORA)
+	return rzi_at_lora_on_network_mode(mode);
+#else
+	ARG_UNUSED(mode);
+	return 0;
+#endif
 }
 
 #if defined(CONFIG_RZI_AT_NVM)
@@ -92,18 +84,6 @@ enum rzi_network_mode rzi_at_get_network_mode(void)
 	return network_mode;
 }
 
-int rzi_at_add_network_mode_listener(rzi_at_network_mode_changed_t listener)
-{
-	if (listener == NULL) {
-		return -RZI_ERR_INVALID;
-	}
-	if (listener_count >= ARRAY_SIZE(listeners)) {
-		return -RZI_ERR_NO_RESOURCE;
-	}
-	listeners[listener_count++] = listener;
-	return 0;
-}
-
 static int handle_nwm(const struct rzi_at_request *request, void *user_data)
 {
 	long parsed;
@@ -124,34 +104,25 @@ static int handle_nwm(const struct rzi_at_request *request, void *user_data)
 	if ((enum rzi_network_mode)parsed == network_mode) {
 		return rzi_at_respond_status(RZI_AT_STATUS_OK);
 	}
-	/*
-	 * Start or stop the radio before persisting. A fault during USP init
-	 * must not leave P2P mode in flash, or every later boot faults too.
-	 */
-	{
-		enum rzi_network_mode previous = network_mode;
+	enum rzi_network_mode next = (enum rzi_network_mode)parsed;
 
-		network_mode = (enum rzi_network_mode)parsed;
-		rc = notify_listeners(network_mode);
-		if (rc == 0) {
-			rc = save_mode(network_mode);
-		}
-		if (rc != 0) {
-			network_mode = previous;
-			(void)notify_listeners(network_mode);
-			return rc;
-		}
+	rc = apply_mode(next);
+	if (rc != 0) {
+		return rc;
 	}
-	rc = rzi_at_respond_status(RZI_AT_STATUS_OK);
-	if (IS_ENABLED(CONFIG_RZI_AT_COMMAND_LORAWAN) && !IS_ENABLED(CONFIG_ZTEST)) {
-		sys_reboot(SYS_REBOOT_COLD);
+	rc = save_mode(next);
+	if (rc != 0) {
+		int restore = apply_mode(network_mode);
+
+		return restore != 0 ? restore : rc;
 	}
-	return rc;
+	network_mode = next;
+	return rzi_at_respond_status(RZI_AT_STATUS_OK);
 }
 
 static const struct rzi_at_command nwm_command = {
 	.name = RZI_ATCMD_NWM,
-	.help = "get or set the network working mode (0 = P2P_LORA, 1 = LoRaWAN, 2 = P2P_FSK)",
+	.help = "get or set radio preference (0 = P2P LoRa, 1 = LoRaWAN default, 2 = P2P FSK)",
 	.allowed_operations = RZI_AT_ALLOW_READ | RZI_AT_ALLOW_WRITE,
 	.handler = handle_nwm,
 };
@@ -161,11 +132,19 @@ static int extension_factory_reset(void)
 {
 	return save_mode(DEFAULT_NETWORK_MODE);
 }
-
-static const struct rzi_at_extension extension = {
-	.factory_reset = extension_factory_reset,
-};
 #endif
+
+const struct rzi_at_command_group rzi_at_network_mode_group = {
+	.commands = &nwm_command,
+	.count = 1,
+};
+
+const struct rzi_at_extension rzi_at_network_mode_extension = {
+	.init = load_mode,
+#if defined(CONFIG_RZI_AT_NVM)
+	.factory_reset = extension_factory_reset,
+#endif
+};
 
 int rzi_at_restore_default_network_mode(void)
 {
@@ -174,21 +153,5 @@ int rzi_at_restore_default_network_mode(void)
 	if (rc == 0) {
 		network_mode = DEFAULT_NETWORK_MODE;
 	}
-	return rc;
-}
-
-int rzi_at_network_mode_register(void)
-{
-	int rc = load_mode();
-
-	if (rc != 0) {
-		return rc;
-	}
-	rc = rzi_at_register(&nwm_command, 1);
-#if defined(CONFIG_RZI_AT_NVM)
-	if (rc == 0) {
-		rc = rzi_at_registry_add_extension(&extension);
-	}
-#endif
 	return rc;
 }

@@ -12,5 +12,5 @@ struct smtc_modem_fuota_hooks {
 	bool (*class_c_status_exchange)(uint32_t generation);
 };
 
-void smtc_modem_fuota_set_hooks(const struct smtc_modem_fuota_hooks *);
+void smtc_modem_fuota_set_hooks(const struct smtc_modem_fuota_hooks *hooks);
 uint32_t smtc_modem_fuota_generation(void);

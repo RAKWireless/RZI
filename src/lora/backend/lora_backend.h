@@ -13,10 +13,8 @@
 struct rzi_lora_backend_api {
 	/** Initialize LoRa or FSK operation. */
 	int (*init)(enum rzi_lora_modulation modulation);
-	/** Leave the radio. NULL means an active service cannot stop. */
-	int (*stop)(void);
-	/** Release resources retained for restart. NULL needs no extra cleanup. */
-	int (*deinit)(void);
+	/** Change modulation under the radio lock after any old RX has ended. */
+	int (*set_modulation)(enum rzi_lora_modulation modulation);
 	/** Push the stored configuration to the radio. */
 	int (*apply_config)(const struct rzi_lora_config *config);
 	/** Transmit one payload. */
@@ -41,10 +39,15 @@ struct rzi_lora_backend_api {
 	bool (*receive_active)(void);
 	/** Poll for deferred receive results. */
 	void (*poll)(void);
+	/** Count packets lost to the backend RX queue limit. */
+	uint32_t (*rx_drops)(void);
 };
 
 /** Selected backend, supplied by one backend translation unit. */
 extern const struct rzi_lora_backend_api rzi_lora_backend;
+
+/** Force an RX boundary when changing AT preference without changing modulation. */
+int rzi_lora_switch_modulation(enum rzi_lora_modulation value, bool force);
 
 /** Register an internal wake callback invoked when poll() has deferred work. */
 void rzi_lora_set_poll_wakeup(void (*wakeup)(void));
@@ -56,6 +59,6 @@ void rzi_lora_notify_poll(void);
 void rzi_lora_publish_tx_done(int error);
 
 /** Publish a received P2P payload to registered callbacks. */
-void rzi_lora_publish_rx(const uint8_t *data, size_t size, int16_t rssi_dbm, int8_t snr_quarter_db);
+void rzi_lora_publish_rx(const uint8_t *data, size_t size, int16_t rssi_dbm, int8_t snr_db);
 
 #endif /* RZI_LORA_BACKEND_H */

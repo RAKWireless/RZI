@@ -7,8 +7,12 @@
 #include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
 
+#include <rzi/init.h>
 #include <rzi/at/at.h>
 #include "../../../../src/at/at_priv.h"
+#if defined(CONFIG_RZI_AT_NVM)
+#include <rzi/storage/storage.h>
+#endif
 #if defined(CONFIG_RZI_POWER)
 #include <rzi/power/power.h>
 #ifdef CONFIG_PM
@@ -21,7 +25,7 @@
 K_SEM_DEFINE(response_ready, 0, 16);
 K_MUTEX_DEFINE(output_lock);
 
-static char output[2048];
+static char output[8192];
 static size_t output_size;
 static char last_argument[32];
 
@@ -59,11 +63,20 @@ static int custom_handler(const struct rzi_at_request *request, void *user_data)
 	return rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_CUSTOM, "value"));
 }
 
-static const struct rzi_at_command custom_command = {
-	.name = RZI_ATCMD_CUSTOM,
-	.help = "test command",
-	.allowed_operations = RZI_AT_ALLOW_READ | RZI_AT_ALLOW_WRITE,
-	.handler = custom_handler,
+static int handle_deferred(const struct rzi_at_request *request, void *user_data);
+
+static const struct rzi_at_command custom_commands[] = {
+	{
+		.name = RZI_ATCMD_CUSTOM,
+		.help = "test command",
+		.allowed_operations = RZI_AT_ALLOW_READ | RZI_AT_ALLOW_WRITE,
+		.handler = custom_handler,
+	},
+	{
+		.name = "DEFERRED",
+		.allowed_operations = RZI_AT_ALLOW_RUN,
+		.handler = handle_deferred,
+	},
 };
 
 static void reset_output(void)
@@ -105,24 +118,28 @@ static void send_command_until(const char *command, const char *expected)
 
 static K_SEM_DEFINE(startup_processed, 0, 1);
 
-static void process_startup(void)
-{
-	k_sem_give(&startup_processed);
-}
-
 static void *setup(void)
 {
 	static const struct rzi_at_io io = {
 		.write = io_write,
 	};
 
-	static const struct rzi_at_extension startup = {
-		.process = process_startup,
-	};
+	struct rzi_at_command invalid[] = {custom_commands[0], custom_commands[0]};
 
-	zassert_ok(rzi_at_registry_add_extension(&startup));
-	zassert_ok(rzi_at_register(&custom_command, 1));
-	zassert_ok(rzi_at_init(&io));
+	zassert_ok(rzi_init());
+	/* Failed validation must leave the service available for another attempt. */
+	zassert_equal(rzi_at_init(&io, NULL, 1), -RZI_ERR_INVALID);
+	zassert_equal(rzi_at_init(&io, invalid, ARRAY_SIZE(invalid)), -RZI_ERR_ALREADY);
+	invalid[1].name = "VER";
+	zassert_equal(rzi_at_init(&io, invalid, ARRAY_SIZE(invalid)), -RZI_ERR_ALREADY);
+	invalid[1].name = "lowercase";
+	zassert_equal(rzi_at_init(&io, invalid, ARRAY_SIZE(invalid)), -RZI_ERR_INVALID);
+	invalid[1].name = "NO_HANDLER";
+	invalid[1].handler = NULL;
+	zassert_equal(rzi_at_init(&io, invalid, ARRAY_SIZE(invalid)), -RZI_ERR_INVALID);
+
+	zassert_ok(rzi_at_init(&io, custom_commands, ARRAY_SIZE(custom_commands)));
+	zassert_equal(rzi_at_init(&io, NULL, 0), -RZI_ERR_ALREADY);
 	zassert_ok(k_sem_take(&startup_processed, K_SECONDS(1)),
 		   "Extensions must run before the first serial input");
 #if defined(CONFIG_RZI_POWER)
@@ -150,6 +167,25 @@ ZTEST(rzi_at_framework, test_command_name_is_case_insensitive)
 {
 	send_command("at+ver=?\r");
 	zassert_not_null(strstr(output, "AT+VER=RZI_0.1.0_"));
+}
+
+ZTEST(rzi_at_framework, test_application_commands_and_help)
+{
+	send_command_until("AT+CUSTOM=?\r", "AT+CUSTOM=value\r\nOK\r\n");
+	send_command_until("AT+CUSTOM?\r", "AT+CUSTOM: test command\r\nOK\r\n");
+	send_command_until("AT?\r", "\r\nOK\r\n");
+	const char *custom = strstr(output, "AT+CUSTOM: test command\r\n");
+	const char *builtin = strstr(output, "AT+VER: ");
+
+	zassert_not_null(custom);
+	zassert_not_null(builtin);
+	zassert_true(custom < builtin);
+	zassert_is_null(strstr(custom + 1, "AT+CUSTOM: "));
+	zassert_is_null(strstr(output, "AT+DEFERRED: "));
+#if defined(CONFIG_RZI_AT_COMMAND_LORA)
+	zassert_not_null(strstr(output, "AT+NWM: "));
+	zassert_not_null(strstr(output, "AT+P2P: "));
+#endif
 }
 
 ZTEST(rzi_at_framework, test_argument_case_is_preserved)
@@ -243,6 +279,76 @@ ZTEST(rzi_at_framework, test_system_lock_and_sleep)
 	send_command_until("AT+BLEMAC=?\r", "AT_ERROR");
 }
 
+ZTEST(rzi_at_framework, test_api_lock_hides_password)
+{
+	bool leaked;
+
+	zassert_ok(rzi_at_set_password("hidden"));
+	rzi_at_set_locked(true);
+	zassert_true(rzi_at_is_locked());
+	send_command_until("AT+VER=?\r", "AT_ERROR");
+	send_command_until("AT+PWORD=?\r", "AT_ERROR");
+	k_mutex_lock(&output_lock, K_FOREVER);
+	leaked = strstr(output, "hidden") != NULL;
+	k_mutex_unlock(&output_lock);
+	zassert_false(leaked);
+	send_command_until("AT+PWORD=hidden\r", "\r\nOK\r\n");
+	zassert_false(rzi_at_is_locked());
+	send_command_until("AT+PWORD=?\r", "AT+PWORD=hidden");
+}
+
+/* AT+PWORD cannot send a '?', so a password that has one could never unlock the port. */
+ZTEST(rzi_at_framework, test_password_refuses_question_mark)
+{
+	static const char *const passwords[] = {"ab?cd", "?abc", "abc?", "?"};
+
+	zassert_ok(rzi_at_set_password("abcd"));
+	for (size_t i = 0; i < ARRAY_SIZE(passwords); ++i) {
+		zassert_equal(rzi_at_set_password(passwords[i]), -RZI_ERR_INVALID, "%s",
+			      passwords[i]);
+	}
+	send_command_until("AT+PWORD=ab?cd\r", "AT_ERROR");
+	send_command_until("AT+PWORD=?\r", "AT+PWORD=abcd\r\n");
+	rzi_at_set_locked(true);
+	send_command_until("AT+PWORD=ab?cd\r", "AT_ERROR");
+	zassert_true(rzi_at_is_locked());
+	send_command_until("AT+PWORD=abcd\r", "\r\nOK\r\n");
+	zassert_false(rzi_at_is_locked());
+}
+
+/*
+ * ATZ and ATR themselves are not sent: if this regressed they would reboot or
+ * factory-reset the test. Their help forms take the same path through the parser.
+ */
+ZTEST(rzi_at_framework, test_lock_refuses_bare_commands)
+{
+	rzi_at_set_locked(true);
+	send_command_until("AT\r", "\r\nOK\r\n");
+	send_command_until("ATE\r", "AT_ERROR");
+	send_command_until("AT?\r", "AT_ERROR");
+	send_command_until("ATZ?\r", "AT_ERROR");
+	send_command_until("ATR?\r", "AT_ERROR");
+	zassert_true(rzi_at_is_locked());
+}
+
+#if defined(CONFIG_RZI_AT_NVM)
+/* The AT-owned keys belong to the system commands, not to the LoRaWAN package. */
+ZTEST(rzi_at_framework, test_factory_reset_deletes_system_keys)
+{
+	static const char *const keys[] = {"alias", "sn", "pword", "lpm"};
+	char value[17] = "x";
+
+	for (size_t i = 0; i < ARRAY_SIZE(keys); ++i) {
+		zassert_ok(rzi_storage_write("rzi", keys[i], value, sizeof(value)));
+	}
+	zassert_ok(rzi_at_registry_factory_reset());
+	for (size_t i = 0; i < ARRAY_SIZE(keys); ++i) {
+		zassert_equal(rzi_storage_read("rzi", keys[i], value, sizeof(value)),
+			      -RZI_ERR_NOT_FOUND, "%s survived the factory reset", keys[i]);
+	}
+}
+#endif
+
 #if defined(CONFIG_RZI_AT_COMMAND_LORA)
 ZTEST(rzi_at_framework, test_p2p_and_radio_test_commands)
 {
@@ -270,8 +376,13 @@ static void deferred_timer_expiry(struct k_timer *timer)
 
 static K_TIMER_DEFINE(deferred_timer, deferred_timer_expiry, NULL);
 
-static void deferred_process(void)
+/* Observe the real worker without registering a test extension at runtime. */
+void __real_rzi_at_registry_process_extensions(void);
+
+void __wrap_rzi_at_registry_process_extensions(void)
 {
+	__real_rzi_at_registry_process_extensions();
+	k_sem_give(&startup_processed);
 	if (atomic_cas(&deferred_ready, 1, 0)) {
 		k_sem_give(&deferred_done);
 	}
@@ -287,19 +398,15 @@ static int handle_deferred(const struct rzi_at_request *request, void *user_data
 
 ZTEST(rzi_at_framework, test_deferred_processing_without_next_uart_byte)
 {
-	static const struct rzi_at_extension ext = {
-		.process = deferred_process,
-	};
-	static const struct rzi_at_command command = {
-		.name = "DEFERRED",
-		.allowed_operations = RZI_AT_ALLOW_RUN,
-		.handler = handle_deferred,
-	};
-
-	zassert_ok(rzi_at_registry_add_extension(&ext));
-	zassert_ok(rzi_at_register(&command, 1));
 	send_command_until("AT+DEFERRED\r", "\r\nOK\r\n");
 	zassert_ok(k_sem_take(&deferred_done, K_SECONDS(1)));
 }
 
-ZTEST_SUITE(rzi_at_framework, NULL, setup, NULL, NULL, NULL);
+/* Unlock after every test, so that one failing while locked does not fail the rest. */
+static void after(void *fixture)
+{
+	ARG_UNUSED(fixture);
+	rzi_at_set_locked(false);
+}
+
+ZTEST_SUITE(rzi_at_framework, NULL, setup, NULL, after, NULL);

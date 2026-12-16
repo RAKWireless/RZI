@@ -30,3 +30,13 @@ tests:
       - native_sim
     extra_configs:
       - CONFIG_RZI_POWER=y
+  rzi.lorawan.service.immediate_backend:
+    tags:
+      - rzi
+      - lorawan
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_TEST_LORAWAN_PREJOIN=n

@@ -102,7 +102,7 @@ def build_firmware(
     package_kind: int = PACKAGE_FULL,
     diff_algo: int = ALGO_NONE,
 ) -> bytes:
-    """Return header + payload. ``base`` defaults to 0.0.0.0 for a full package."""
+    """Return payload + header. ``base`` defaults to 0.0.0.0 for a full package."""
     if not payload:
         raise PackageError("image is empty")
     device_code = parse_device_code(device_code)
@@ -165,7 +165,7 @@ def header_errors(blob: bytes, *, full_only: bool = True) -> list[str]:
         errors.append("flags is not 0")
     payload = blob[:-HEADER_SIZE]
     if info["image_length"] != len(payload):
-        errors.append("image_length does not match the bytes after the header")
+        errors.append("image_length does not match the bytes before the header")
     if info["image_length"] <= 0:
         errors.append("image_length must be greater than 0")
     expect = crc32(payload[: info["image_length"]])

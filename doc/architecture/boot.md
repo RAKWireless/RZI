@@ -13,23 +13,24 @@ See also: [fuota.md](../api/fuota.md).
 1. Target an RZI board or variant. For upstream RAK4631 and RAK3172,
    select `rak4631/nrf52840/rzi` or `rak3172/stm32wle5xx/rzi` so the
    RZI radio and partition configuration is included.
-2. Enable `CONFIG_RZI_MCUBOOT=y`. Official samples and the product app
-   already do.
-3. Build with **sysbuild**. Configuration fails without it, so an
-   application-only image is not flashed with no bootloader at 0x0.
+2. Keep the [boot configuration](#boot-settings) in your
+   application. The official samples include all three files.
+3. Build with **sysbuild**. When `CONFIG_RZI_MCUBOOT=y`, RZI checks that
+   sysbuild is active and that the application is configured for MCUboot.
 4. First flash and recovery: flash the **merged image**
    (`merged_<board>.hex`) from the build directory, not `zephyr.hex`.
 5. With USP FUOTA on dual-slot boards, descriptor 0 writes the signed
    MCUboot image into **slot1** (`image-1`). After the multicast window and
    the local StatusAns wait, RZI requests a test upgrade and reboots.
    Descriptor `0x304B4152` (ASCII `RAK0`) writes to `fuota_delta` when that
-   partition is present. The file stays in the partition and the device
-   does not reboot. See the [device-side FUOTA flow](../api/fuota.md#device-side-flow).
-   Single-slot boards (3372) have no `image-1`, so they do not support
+   partition is present. With delta support enabled the installer restores
+   the signed image to slot1 before requesting TEST. See the [device-side FUOTA flow](../api/fuota.md#device-side-flow).
+   Single-slot boards such as RAK3172 have no `image-1`, so they do not support
    FUOTA. Reflash the merged image.
 
-Partition tables live on the product board, not in RZI module Kconfig.
-Adding a board only adds that board's DTS and flash notes.
+When adding a board, define its flash partitions in the board DTSI and
+its default upgrade mode in the board's `Kconfig.sysbuild`. All samples
+that support the board inherit that default.
 
 | Board | Full name | west target | Status |
 |---|---|---|---|
@@ -52,7 +53,9 @@ LoRa Basics Modem context:
 | `storage` | `0xf8000` | 24 KB | Zephyr settings / NVS |
 | `lora_context` | `0xfe000` | 8 KB | LoRa Basics Modem context |
 
-The `rzi` snippet installs this map on `rak4631/nrf52840`. Changing
+The Arduino loader uses the same map on `rak4631/nrf52840`;
+ArduinoCore-zephyr's `rui-api` snippet carves `lora_context` out of the
+loader's storage partition. Changing
 mode only replaces the signed image in slot0. MCUBoot, the sketch,
 settings, and the modem context stay in place. Native applications
 ignore the `user` partition. An image or sketch built for the previous
@@ -108,9 +111,110 @@ For development, build with sysbuild and flash
 `merged_rak3372_f_stm32wle5xx.hex` so the bootloader and application use
 the same partition layout.
 
-The RAK3372-F board defaults to `MCUBOOT_MODE_SWAP_SCRATCH`. RAK4631 and
-RAK3362 default to overwrite-only, and RAK3372 defaults to
-`MCUBOOT_MODE_SINGLE_APP`.
+<a id="boot-settings"></a>
+
+## Application boot configuration
+
+An application that imports RZI through west uses the same files as the
+official samples. The board defines the flash partitions and default
+upgrade mode. The application selects the bootloader and output files.
+
+**`app/prj.conf`** enables RZI boot support. For STM32WL applications that
+manage images, including RAK3372-F applications that confirm a test image
+in `rzi_init()`, enable the flash and image manager options too.
+
+```ini
+CONFIG_RZI=y
+CONFIG_RZI_MCUBOOT=y
+
+CONFIG_SPI=y
+CONFIG_FLASH=y
+CONFIG_FLASH_MAP=y
+CONFIG_STREAM_FLASH=y
+CONFIG_IMG_MANAGER=y
+```
+
+**`app/sysbuild.conf`** selects both build outputs. The `--sysbuild` flag
+starts sysbuild. It does not select a bootloader by itself.
+
+```ini
+SB_CONFIG_BOOTLOADER_MCUBOOT=y
+SB_CONFIG_MERGED_HEX_FILES=y
+```
+
+These two settings work across the supported boards. Leave the mode
+unset in a multi-board application to use the selected board's default.
+
+| Target | Board default | Required flash layout |
+| --- | --- | --- |
+| RAK3172 RZI | `SINGLE_APP` | One internal application slot |
+| RAK3372-F | `SWAP_SCRATCH` | Internal primary slot, external secondary slot and scratch |
+| RAK4631 RZI and RAK3362 | `OVERWRITE_ONLY` | Primary and secondary slots |
+
+To override the board default, set one compatible mode directly in
+`sysbuild.conf`. For example, a RAK3372-F product that intentionally
+forgoes rollback can set `SB_CONFIG_MCUBOOT_MODE_OVERWRITE_ONLY=y`.
+This changes the upgrade behavior without repartitioning flash. Update
+MCUboot and the application together when changing modes. Keep signing
+and encryption settings in the application.
+
+**`app/sysbuild/mcuboot.conf`** configures MCUboot independently of the
+application console. All official samples use the same quiet defaults.
+
+```ini
+CONFIG_MCUBOOT_LOG_LEVEL_OFF=y
+CONFIG_BOOT_BANNER=n
+CONFIG_CONSOLE=n
+CONFIG_UART_CONSOLE=n
+CONFIG_SIZE_OPTIMIZATIONS=y
+```
+
+If you copied a sample's `Kconfig.sysbuild` just to select the upgrade
+mode, remove that file. Preserve any custom settings in your own project.
+Rebuild in a clean directory to clear cached `mcuboot_EXTRA_CONF_FILE`
+overrides. Before flashing, check `SB_CONFIG_MCUBOOT_MODE_*` in
+`zephyr/.config` at the top of the build directory.
+
+For boot diagnostics on RAK3372-F, use a separate build directory and override
+only the MCUboot settings from the workspace root.
+
+```bash
+west build -p always --sysbuild -b rak3372_f/stm32wle5xx \
+  -d build/boot-debug rzi/samples/lorawan/periodical_uplink -- \
+  -Dmcuboot_CONFIG_MCUBOOT_LOG_LEVEL_OFF=n -Dmcuboot_CONFIG_MCUBOOT_LOG_LEVEL_INF=y \
+  -Dmcuboot_CONFIG_CONSOLE=y -Dmcuboot_CONFIG_UART_CONSOLE=y -Dmcuboot_CONFIG_BOOT_BANNER=y
+```
+
+### RAK3372-F upgrade and confirmation
+
+The [board defaults](../../boards/rakwireless/rak3372_f/Kconfig.sysbuild)
+enable MCUboot serial recovery and reserve the first 32 bytes of SRAM for
+the boot mode and FUOTA trial result across all samples. Press RESET twice
+within 500 ms to enter [serial recovery](../../samples/lorawan/fuota/README.rst#mcuboot-smp-serial-recovery-on-rak3372-f).
+Setting `SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=n` disables serial recovery while
+keeping the same SRAM layout.
+
+After installing the shared bootloader, use the target application's
+`zephyr.signed.bin` to switch samples over serial. Keep the same partition
+layout, swap mode and trusted signing key. An application update cannot
+add serial recovery to a bootloader that lacks it. To receive another
+update over LoRaWAN, the running application must itself support FUOTA.
+
+When switching a RAK3372-F device from an earlier overwrite-only FUOTA build
+to scratch swap, update MCUboot and the application together with the matching
+merged HEX. An application update alone leaves the installed bootloader and
+its trailer format unchanged. Preserve settings and modem context on the
+external NOR. Do not switch modes during a pending upgrade.
+
+With scratch swap and the MCUboot image manager enabled, `rzi_init()` calls
+`rzi_boot_confirm()` after all enabled services initialize and before it
+reports success by default. The FUOTA sample sets
+`CONFIG_RZI_MCUBOOT_DEFER_CONFIRM=y` and confirms the image itself after
+checking the update journal and joining LoRaWAN.
+If initialization or confirmation fails, the caller can retry `rzi_init()`.
+Resetting with an unconfirmed test image allows MCUboot to restore the
+previous image. Once confirmed, later failures such as a LoRaWAN join timeout
+do not trigger rollback. See [FUOTA](../api/fuota.md).
 
 On RAK3372-F, the STM32WLE5 on-chip SUBGHZ radio
 (`st,stm32wl-subghz-radio`) uses the USP driver patch

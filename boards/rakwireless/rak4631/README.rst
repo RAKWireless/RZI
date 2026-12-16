@@ -13,11 +13,15 @@ then resets to apply the setting. Both MCUboot and the application include
 this initialization, before GPIO and radio drivers run. Existing nondefault
 REGOUT0 values are preserved. The upstream early hook remains available.
 
-Sysbuild defaults to overwrite-only upgrades. RZI applications with
+The RZI variant defaults to overwrite-only upgrades in its board ``Kconfig.sysbuild``.
+RZI applications with
 ``CONFIG_RZI_MCUBOOT=y`` enable the secondary slot by default.
 
-The variant keeps ADC, PWM, 802.15.4, and WisBlock connector devices disabled
-by default. UART0 uses the non-DMA UART peripheral and I2C1 uses TWI.
+The variant inherits the upstream WisBlock connector maps, ADC channels
+and pin assignments. ADC, PWM, SPI2, PDM, I2S and 802.15.4 remain disabled
+by default.
+
+UART0 uses the non-DMA UART peripheral and I2C1 uses TWI.
 Automatic USB serial setup from the upstream board is disabled; applications
 that need USB CDC, including the AT and FUOTA samples, enable it explicitly.
 

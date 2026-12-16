@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
- * Replace these placeholder credentials. Hardware is on rak4631/nrf52840/rzi.
+ * Replace these placeholder credentials. Hardware is defined by the selected board.
  */
 
 / {

@@ -25,10 +25,11 @@ The sample enables both command packages:
    ``AT+PRECV`` and the ``AT+P*`` parameters) and radio tests (``AT+TTX``,
    ``AT+TRX``, ``AT+TRSSI``, ``AT+CW`` and others).
 
-``AT+NWM`` switches between them: ``0`` is P2P LoRa, ``1`` is LoRaWAN (the
-default) and ``2`` is P2P FSK. The mode is stored in flash and the board
-reboots into it. P2P and radio-test commands return ``AT_BUSY_ERROR`` in
-LoRaWAN mode.
+Both services share the radio. The default NWM preference (1) permits ordinary
+LoRa P2P alongside LoRaWAN. Select 0 for P2P LoRa or 2 for P2P FSK. A write
+takes effect on the current connection and preserves the LoRaWAN session.
+Hosts that previously waited for a boot event should wait for the command
+response. The configured preference survives reboot when AT NVM is enabled.
 
 Remove either package from ``prj.conf`` for a LoRaWAN-only or P2P-only
 modem; ``main.c`` does not change.
@@ -44,8 +45,8 @@ Persistence
 With ``CONFIG_RZI_AT_NVM`` (enabled in this sample), AT-owned settings such as
 network mode, alias and password survive reboots. This also enables
 ``CONFIG_RZI_STORAGE``: the public LoRaWAN API owns persistent credentials,
-band, confirm mode, retry policy, configured NetID, channel mask and auto-join
-settings. AT and C API calls use the same values through Zephyr settings (NVS). ``ATR`` erases them and reboots, restoring the devicetree defaults.
+band, confirm mode, uplink retry settings, configured NetID, and channel mask.
+AT and C API calls use the same values through Zephyr settings (NVS). ``ATR`` erases them and reboots, restoring the devicetree defaults.
 
 RZI does not hardcode any flash address. The storage area is board-defined
 through devicetree, following the standard Zephyr convention:
@@ -56,12 +57,36 @@ through devicetree, following the standard Zephyr convention:
   including one on external SPI flash.
 
 Boards without either definition fail at build time instead of writing to a
-wrong address at runtime. ``AT+JOIN`` supports the RUI3 start, auto-join,
-retry-interval and retry-count parameters. OTAA and ABP are supported;
+wrong address at runtime. The sample calls ``rzi_init()`` before starting
+the AT worker. In LoRaWAN mode it initializes the stored
+region on the main thread before publishing the boot event. Wait for that
+event before sending ``AT+JOIN``. An early join returns ``AT_ERROR``.
+With both command packages enabled, set ``AT+BAND`` in P2P mode before
+switching back to LoRaWAN. A running LoRaWAN service rejects band writes.
+
+``AT+JOIN`` accepts the RUI3 format. Only ``start``
+affects the operation. The backend controls retries. OTAA and ABP are supported;
 select ABP with ``AT+NJM=0`` and provision DevAddr, NwkSKey and AppSKey.
 
 See ``doc/compatibility/at-commands.md`` for the complete command reference and
 the precise compatibility limits compared with RUI3.
+
+Application command example
+***************************
+
+The sample passes the static ``user_commands`` array in ``src/main.c`` to
+``rzi_at_uart_init()``. This adds ``AT+LED`` to the sample and to its ``AT?``
+listing. Other applications keep their own command sets.
+
+* ``AT+LED=1`` turns on the board's ``led0`` and returns ``OK``.
+* ``AT+LED=0`` turns it off and returns ``OK``.
+* ``AT+LED?`` shows the command help. The command has no read operation.
+* ``AT+LED=2`` returns ``AT_PARAM_ERROR`` and leaves the LED unchanged.
+
+The handler uses the GPIO polarity from devicetree and only configures the
+pin on a valid write. On boards without a ``led0`` GPIO, including the
+current RAK3362 target, LED writes return ``AT_ERROR``. Other commands remain
+available.
 
 Requirements
 ************
@@ -118,14 +143,13 @@ value as ``AT+VER``:
 
    +EVT:BOOT:RZI_0.1.0_rak3362
 
-For RAK3372, use ``-b rak3172/stm32wle5xx/rzi``. The AT port is lpuart1
-(PA2/PA3). This sample turns the console off.
+For RAK3172 use ``-b rak3172/stm32wle5xx/rzi``. For RAK3372-F use
+``-b rak3372_f/stm32wle5xx``. Both use LPUART1 (PA2/PA3) for AT.
+MCUboot starts silently and the application leaves the console off.
 
-For RAK3372-F, enable MCUboot serial DFU with:
-
-.. code-block:: console
-
-   west build -p always -b rak3372_f/stm32wle5xx --sysbuild rzi/samples/at -- -DSB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=y
+RAK3372-F enables MCUboot serial DFU by default. To build without serial
+recovery, append ``-- -DSB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=n`` to the build
+command.
 
 Close the AT terminal and press RESET twice within 500 ms. When LED2 stays
 on, connect an SMP client to the board's USB-to-UART port at 115200 baud.
@@ -152,6 +176,7 @@ type:
    OK
    AT+APPKEY=01020AFBA1CD4D20010230405A6B7F88
    OK
+   AT+BAND=?
    AT+BAND=4
    OK
    AT+JOIN
@@ -161,16 +186,19 @@ type:
    OK
    +EVT:TX_DONE
 
-To switch to P2P LoRa, set the mode and reconnect after the reboot.
-``AT+PSEND`` then transmits with the current ``AT+P2P`` settings:
+On the same connection, send an ordinary LoRa P2P packet with the default
+preference. Check its payload at the peer, then continue on the joined session:
 
 .. code-block:: text
 
-   AT+NWM=0
-   OK
    AT+PSEND=112233
    OK
    +EVT:TXP2P DONE
+   AT+NJS=?
+   AT+NJS=1
+   OK
+   AT+SEND=2:44
+   OK
 
 Troubleshooting
 ***************
@@ -184,5 +212,12 @@ No response to ``AT``
    console are disabled in this sample, so the port carries AT traffic only.
 
 ``+EVT:JOIN_FAILED_RX_TIMEOUT``
-   The network server did not answer. Check the keys, ``AT+BAND`` and gateway
-   coverage; see the troubleshooting section of ``samples/lorawan/periodical_uplink``.
+   A join attempt failed, or backend startup or join submission failed.
+   For failed attempts on USP, LBM schedules retries.
+   Check the keys, ``AT+BAND`` and gateway coverage. See the troubleshooting
+   section in ``samples/lorawan/periodical_uplink``.
+
+``+EVT:CLASS_SET_FAILED``
+   The device joined, but could not apply the class selected before joining.
+   Use ``AT+CLASS=?`` to read the current class. No new join is needed to
+   retry the class change.

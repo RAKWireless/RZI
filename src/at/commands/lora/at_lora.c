@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /**
  * @file
- * @brief Raw LoRa AT package lifecycle and command registration.
+ * @brief Raw LoRa AT package lifecycle and shared state.
  */
 
 #include <errno.h>
@@ -12,7 +12,6 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
 
-#include "../../at_priv.h"
 #include "../at_network_mode.h"
 #include "at_lora_priv.h"
 #include "../../../lora/backend/lora_backend.h"
@@ -21,8 +20,6 @@ static __maybe_unused void ignore_result(int result)
 {
 	ARG_UNUSED(result);
 }
-
-static const struct rzi_lora_callbacks callbacks;
 
 static int hex_nibble(char value)
 {
@@ -95,48 +92,28 @@ int rzi_at_lora_parse_bool(const char *argument, bool *value)
 	return -RZI_ERR_INVALID;
 }
 
-static int on_network_mode(enum rzi_network_mode mode)
+static enum rzi_lora_modulation mode_modulation(enum rzi_network_mode mode)
 {
-	int rc;
+	return mode == RZI_NETWORK_MODE_P2P_FSK ? RZI_LORA_MOD_FSK : RZI_LORA_MOD_LORA;
+}
 
-	if (mode == RZI_NETWORK_MODE_LORAWAN) {
-		return rzi_lora_deinit();
-	}
-	if (rzi_lora_is_active()) {
-		rc = rzi_lora_stop();
-		if (rc != 0) {
-			return rc;
-		}
-	}
-	rc = rzi_lora_register_callbacks(&callbacks);
-	if (rc != 0) {
-		return rc;
-	}
-	return rzi_lora_init(mode == RZI_NETWORK_MODE_P2P_FSK ? RZI_LORA_MOD_FSK
-							      : RZI_LORA_MOD_LORA);
+int rzi_at_lora_on_network_mode(enum rzi_network_mode mode)
+{
+	/* A preference change ends the old RX even when both modes use LoRa. */
+	return rzi_lora_switch_modulation(mode_modulation(mode), true);
 }
 
 int rzi_at_lora_ensure_active(void)
 {
 	enum rzi_network_mode mode = rzi_at_get_network_mode();
-	int rc;
 
-	if (mode == RZI_NETWORK_MODE_LORAWAN) {
+	if (mode == RZI_NETWORK_MODE_LORAWAN && !IS_ENABLED(CONFIG_RZI_AT_COMMAND_LORAWAN)) {
 		return -RZI_ERR_BUSY;
 	}
-	if (rzi_lora_is_active()) {
-		return 0;
-	}
-	rc = rzi_lora_register_callbacks(&callbacks);
-
-	if (rc != 0) {
-		return rc;
-	}
-	return rzi_lora_init(mode == RZI_NETWORK_MODE_P2P_FSK ? RZI_LORA_MOD_FSK
-							      : RZI_LORA_MOD_LORA);
+	return rzi_lora_set_modulation(mode_modulation(mode));
 }
 
-static void on_tx_done(int error, void *user_data)
+static void at_lora_on_tx_done(int error, void *user_data)
 {
 	ARG_UNUSED(user_data);
 	if (error == 0) {
@@ -146,73 +123,38 @@ static void on_tx_done(int error, void *user_data)
 	}
 }
 
-static void on_rx_done(const uint8_t *data, size_t size, int16_t rssi_dbm, int8_t snr_quarter_db,
-		       void *user_data)
+static void at_lora_on_rx_done(const uint8_t *data, size_t size, int16_t rssi_dbm, int8_t snr_db,
+			       void *user_data)
 {
 	char hex[RZI_LORA_MAX_PAYLOAD * 2U + 1U];
 
 	ARG_UNUSED(user_data);
 	rzi_at_lora_bin_to_hex(data, size, hex);
-	ignore_result(rzi_at_publish_event("RXP2P:%d:%d:%s", rssi_dbm, snr_quarter_db / 4, hex));
+	ignore_result(rzi_at_publish_event("RXP2P:%d:%d:%s", rssi_dbm, snr_db, hex));
 }
 
-static const struct rzi_lora_callbacks callbacks = {
-	.tx_done = on_tx_done,
-	.rx_done = on_rx_done,
+static const struct rzi_lora_callbacks at_lora_callbacks = {
+	.tx_done = at_lora_on_tx_done,
+	.rx_done = at_lora_on_rx_done,
 };
-
-/*
- * USP init is deeper than the main stack. Arm it here and run it on the
- * AT thread, which is sized for smtc_modem_init.
- */
-static bool p2p_start_pending;
 
 static int extension_init(void)
 {
-	int rc = rzi_lora_register_callbacks(&callbacks);
+	int rc = rzi_lora_register_callbacks(&at_lora_callbacks);
 
 	if (rc != 0) {
 		return rc;
 	}
 	rzi_lora_set_poll_wakeup(rzi_at_wake);
-	p2p_start_pending = rzi_at_get_network_mode() != RZI_NETWORK_MODE_LORAWAN;
-	return 0;
+	return rzi_lora_set_modulation(mode_modulation(rzi_at_get_network_mode()));
 }
 
 static void extension_process(void)
 {
-	if (p2p_start_pending) {
-		p2p_start_pending = false;
-		if (rzi_at_get_network_mode() != RZI_NETWORK_MODE_LORAWAN &&
-		    rzi_at_lora_ensure_active() != 0) {
-			(void)rzi_at_restore_default_network_mode();
-		}
-	}
 	rzi_lora_poll();
 }
 
-static const struct rzi_at_extension extension = {
+const struct rzi_at_extension rzi_at_lora_extension = {
 	.init = extension_init,
 	.process = extension_process,
 };
-
-int rzi_at_lora_register(void)
-{
-	static const struct rzi_at_lora_command_group *const groups[] = {
-		&rzi_at_lora_p2p_group,
-		&rzi_at_lora_test_group,
-	};
-
-	int rc = rzi_at_add_network_mode_listener(on_network_mode);
-
-	if (rc != 0) {
-		return rc;
-	}
-	for (size_t i = 0; i < ARRAY_SIZE(groups); ++i) {
-		rc = rzi_at_register(groups[i]->commands, groups[i]->count);
-		if (rc != 0) {
-			return rc;
-		}
-	}
-	return rzi_at_registry_add_extension(&extension);
-}

@@ -2,10 +2,11 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /**
  * @file
- * @brief MCUboot image status query.
+ * @brief MCUboot image status and test boot confirmation.
  */
 
 #include <stddef.h>
+#include <zephyr/kernel.h>
 
 #include <rzi/boot.h>
 
@@ -88,6 +89,22 @@ int rzi_boot_get_status(struct rzi_boot_status *status)
 	status->next_swap = next_swap;
 	status->state = rzi_boot_classify(next_swap, status->confirmed);
 	return 0;
+#else
+	return -RZI_ERR_NOT_SUPPORTED;
+#endif
+}
+
+int rzi_boot_confirm(void)
+{
+	if (k_is_in_isr()) {
+		return -RZI_ERR_ISR;
+	}
+
+#if defined(CONFIG_MCUBOOT_IMG_MANAGER) && defined(CONFIG_MCUBOOT_BOOTLOADER_MODE_SWAP_SCRATCH)
+	if (boot_is_img_confirmed()) {
+		return 0;
+	}
+	return rzi_err_from_errno(boot_write_img_confirmed());
 #else
 	return -RZI_ERR_NOT_SUPPORTED;
 #endif

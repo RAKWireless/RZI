@@ -49,20 +49,20 @@ value returned by an API.
 | `RZI_ERR_DENIED` | 1016 | Caller is not allowed to perform this operation |
 | `RZI_ERR_INVALID_STATE` | 1017 | Service lifecycle does not allow this operation |
 
-`RZI_ERR_ALREADY` means the requested state or object is already present:
-a second `init`, or a duplicate AT command name. A setting
-changed after `rzi_lorawan_init` returns `RZI_ERR_INVALID_STATE`. `RZI_ERR_NO_DEVICE` means the hardware
+`RZI_ERR_ALREADY` can indicate a duplicate command or callback registration.
+A region change during activation or an active session returns `RZI_ERR_BUSY`.
+`RZI_ERR_NO_DEVICE` means the hardware
 device is missing. An adapter or service that is not active returns
 `RZI_ERR_NOT_READY`.
 
-Each public function documents the subset it actually returns. Asynchronous
-events use the same catalog: `JOIN_FAILED`, `ERROR`, and `LORAWAN_MAC_TIME` carry
-`0` or a negative `RZI_ERR_*` in `rzi_lorawan_event.error`; `TXDONE` stores
-that value in `rzi_lorawan_tx_result.error`.
+Each public function documents the subset it returns. LoRaWAN reports an
+accepted uplink's result in `event->txdone.status` and any associated error
+in `event->txdone.error`. JOINFAIL has no payload. LORAWAN_MAC_TIME uses the
+MAC answer status. RZI logs internal event processing failures.
 
 ## Backend mapping
 
-USP, Zephyr LoRaWAN, flash, settings, and UART return values are converted
+USP, flash, settings, and UART return values are converted
 at the service or backend boundary. Public functions must not forward a
 vendor errno. Unknown vendor codes become `-RZI_ERR_IO`.
 
@@ -77,10 +77,8 @@ that helper maps both to `-RZI_ERR_NOT_READY`. ISR rejection stays
 becomes `-RZI_ERR_NO_RESOURCE`, and `ENETDOWN` becomes
 `-RZI_ERR_NOT_READY`.
 
-The generic mapper does not produce `-RZI_ERR_NOT_JOINED`. A LoRaWAN
-backend that knows the stack uses `ENETDOWN` for "no session" converts that
-value itself. The Zephyr LoRaWAN backend does this before calling
-`rzi_err_from_errno()`.
+The LoRaWAN service returns `-RZI_ERR_NOT_JOINED` when an operation
+requires an active network session.
 
 ## AT mapping
 

@@ -10,16 +10,21 @@ if(CONFIG_RZI_MCUBOOT_FUOTA_RESULT)
   zephyr_sources(${ZEPHYR_CURRENT_MODULE_DIR}/src/boot/fuota_handoff.c)
 endif()
 
-if(CONFIG_RZI AND CONFIG_RZI_MCUBOOT AND NOT SYSBUILD)
-  message(FATAL_ERROR
-    "CONFIG_RZI_MCUBOOT requires sysbuild so MCUboot is built and merged. "
-    "Use: west build -b <rzi-board> --sysbuild <app>. "
-    "Flash the merged image from the build directory, not zephyr.hex.")
+if(CONFIG_RZI AND CONFIG_RZI_MCUBOOT)
+  if(NOT SYSBUILD)
+    message(FATAL_ERROR
+      "CONFIG_RZI_MCUBOOT requires sysbuild. "
+      "Use west build -b <rzi-board> --sysbuild <app>.")
+  elseif(NOT CONFIG_BOOTLOADER_MCUBOOT)
+    message(FATAL_ERROR
+      "CONFIG_RZI_MCUBOOT requires MCUboot. Set SB_CONFIG_BOOTLOADER_MCUBOOT=y "
+      "in the application's sysbuild.conf.")
+  endif()
 endif()
 
-if(CONFIG_RZI_LORAWAN_BACKEND_USP AND (CONFIG_LORA OR CONFIG_LORAWAN))
+if(CONFIG_RZI_USP AND (CONFIG_LORA OR CONFIG_LORAWAN))
   message(FATAL_ERROR
-    "CONFIG_RZI_LORAWAN_BACKEND_USP cannot share the radio with "
+    "CONFIG_RZI_USP cannot share the radio with "
     "CONFIG_LORA or CONFIG_LORAWAN. Keep both off in prj.conf.")
 endif()
 

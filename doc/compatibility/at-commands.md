@@ -76,8 +76,9 @@ accepted, not that the radio operation has completed.
 - `AT+BUILDTIME`, `AT+REPOINFO`, `AT+BOOTVER`, `AT+DEBUG`.
 - `AT+BOOT` reboots.
 - `AT+FACTORY` restores persisted AT settings and reboots.
-- `AT+LOCK` / `AT+PWORD` lock the AT port. While locked, only `PWORD` and
-  `LOCK` are accepted.
+- `AT+LOCK` / `AT+PWORD` lock the AT port. While locked, only `AT`, `PWORD`
+  and `LOCK` are accepted; `ATE`, `ATZ`, `ATR` and `AT?` return `AT_ERROR`.
+  The password is `00000000` until one is set.
 - `AT+BAUD` reads or sets the UART baud rate when the UART adapter is enabled.
 - `AT+ATM` is accepted and stays in AT mode.
 - `AT+SLEEP=<ms>` calls `rzi_power_sleep()` when `CONFIG_RZI_POWER=y`.
@@ -110,9 +111,10 @@ Values are hexadecimal, MSB first.
 - `AT+DEVEUI`: read or write the 8-byte DevEUI.
 - `AT+APPEUI`: read or write the 8-byte JoinEUI. The `APPEUI` name is retained
   for RUI3 compatibility.
-- `AT+APPKEY`: read or write the 16-byte AppKey. Join copies that value into
-  both `network_key` (1.0.x AppKey) and `application_key` (also AppKey, so
-  there is no separate GenAppKey on the AT path).
+- `AT+APPKEY` and `AT+NWKKEY`: read or write the same 16-byte root key
+  (1.0.x AppKey / 1.1 NwkKey), not the ABP network session key.
+- `AT+GENAPPKEY`: provision the separate root key for multicast derivation.
+  If never set, the next OTAA join uses APPKEY for both slots.
 
 Example:
 
@@ -124,10 +126,13 @@ AT+APPKEY=00112233445566778899AABBCCDDEEFF
 
 ### Network mode and region
 
-- `AT+NWM` is compatible with limits. `0` = P2P LoRa, `1` = LoRaWAN, `2` =
-  P2P FSK. P2P values require `CONFIG_RZI_AT_COMMAND_LORA=y`; otherwise the
-  write returns `AT_ERROR`. Changing the mode persists and reboots on
-  production images.
+- On dual-service firmware, `AT+NWM=0` selects LoRa for ordinary P2P,
+  `2` selects FSK, and the default `1` permits LoRa P2P on demand.
+  LoRaWAN remains available with each preference. Changing modulation or returning
+  to 1 ends the previous receive window. Existing scripts should wait for the command
+  response and continue on the same connection. The board stays running.
+  With AT NVM enabled, the preference survives reboot. A LoRaWAN-only image
+  rejects a P2P selection with `AT_ERROR`.
 - `AT+BAND` is compatible with limits. RZI accepts RUI3 band numbers 1 through
   11: CN470, RU864, IN865, EU868, US915, AU915, KR920, and AS923 groups 1
   through 4. EU433 (`0`) and LA915 (`12`) are not exposed by the current RZI
@@ -138,50 +143,57 @@ AT+APPKEY=00112233445566778899AABBCCDDEEFF
 ### Activation and class
 
 - `AT+NJM` is compatible with limits. OTAA (`1`) and ABP (`0`) are accepted
-  by the USP and Zephyr backends as baseline operations. `AT+NJM` saves
+  by the USP backend. `AT+NJM` saves
   activation mode; it does not initiate activation or probe an ABP flag.
 - `AT+NJS=?` is compatible and returns `AT+NJS=0` or `AT+NJS=1`.
 - `AT+CLASS` is compatible with limits. `A` is accepted. `B` and `C` are
   accepted when the selected backend advertises `RZI_LORAWAN_CAP_CLASS_B` or
   `RZI_LORAWAN_CAP_CLASS_C`; otherwise the write returns `AT_ERROR`
-  (`-RZI_ERR_NOT_SUPPORTED`).
+  (`-RZI_ERR_NOT_SUPPORTED`). Before or during activation, the write saves
+  the selection in RAM and returns `OK`. `AT+CLASS=?` reports that selection
+  until activation succeeds. On join, RZI applies the last selection before
+  emitting `+EVT:JOINED`. While joined, writes apply immediately and reads
+  report the modem's current class. Selecting Class B does not mean that
+  beacon acquisition is complete.
 
 ### Join
 
-`AT+JOIN`, `AT+JOIN=?`, and
-`AT+JOIN=<start>:<auto_join>:<interval>:<attempts>` follow the RUI3 asynchronous
-model.
+Call `rzi_init()` before starting AT. The service is then ready for
+`AT+JOIN`. The RUI3 form
+`AT+JOIN=<start>:<auto_join>:<interval>:<attempts>` also accepts optional
+trailing fields. Only `start` affects the operation. On USP, a value of
+`0` calls `rzi_lorawan_leave()` to stop pending activation or leave an active
+session. Cancellation is allowed before the first attempt and during a retry
+interval. During TX or the wait for RX1/RX2 it returns `AT_BUSY_ERROR`.
+A busy cancellation is never deferred. An idle service returns `OK`.
+While joining or joined, `AT+BAND` changes return `AT_BUSY_ERROR`. Wait for
+a successful `AT+JOIN=0` before changing the region.
 
-- `start`: `1` starts joining; `0` stops joining, cancels scheduled retries,
-  and aborts an attempt still waiting for Join-Accept.
-- `auto_join`: `1` starts joining after the next boot; `0` disables it.
-- `interval`: 7 through 255 seconds between retries; default is 8.
-- `attempts`: 0 through 255 retries after the first attempt; default `0` means
-  one attempt in total.
+`auto_join` (0 or 1), `interval` (7 through 255), and `attempts` (0 through
+255) are validated for RUI3 syntax compatibility. These values are ignored
+and are not stored. `AT+JOIN=?` returns the fixed compatibility response
+`AT+JOIN=1:0:8:0`. Use `AT+NJS=?` to check whether activation has
+completed. It returns 0 while the AT join callback is still applying the
+selected class.
 
-Trailing parameters are optional. Omitted parameters retain their current
-values. `AT+JOIN=?` reports the effective settings. A second start while a join
-sequence is active returns `AT_BUSY_ERROR`.
-
-The command returns `OK` when the sequence starts. Completion is reported with:
-
-```text
-+EVT:JOINED
-+EVT:JOIN_FAILED_RX_TIMEOUT
-```
-
-The failure event is emitted after all configured retries have failed. On the
-USP backend the stack spaces retries with the LoRaWAN regional join duty cycle
-and `interval` is stored but not used.
-Auto-join settings survive reboot when `CONFIG_RZI_STORAGE=y` and a settings backend
-is configured; `CONFIG_RZI_AT_NVM` also enables the storage service.
+A successful command returns `OK`. `+EVT:JOINED` signals successful
+activation or an already joined session. `+EVT:JOIN_FAILED_RX_TIMEOUT`
+reports an individual failed attempt using the RUI3 event name. It can
+repeat before `+EVT:JOINED`. On USP, LBM schedules further attempts using
+its regional backoff. If applying the selected class
+fails after a successful join, RZI emits `+EVT:JOINED` followed by the
+RZI-specific `+EVT:CLASS_SET_FAILED`. The session remains joined.
+A second start while a join is in progress returns `AT_BUSY_ERROR`.
 
 ### Uplink, confirmation, and downlink
 
 Confirmation and receive behavior are compatible with RUI3 for Class A:
 
 - `AT+CFM=0|1` selects unconfirmed or confirmed uplinks.
-- `AT+CFS=?` reports the result of the last confirmed uplink.
+- `AT+CFS=?` reports the last completed confirmed uplink. An ACK sets it to
+  1 and emits `+EVT:SEND_CONFIRMED_OK`. A missing ACK or NOT_SENT sets it to
+  0 and emits `+EVT:SEND_CONFIRMED_FAILED`. Rejected requests and unconfirmed
+  sends leave the previous result unchanged.
 - `AT+RECV=?` consumes and returns the last received application payload as
   `AT+RECV=<port>:<hex_payload>`. A second read returns an empty value unless a
   newer downlink has arrived.
@@ -228,8 +240,7 @@ region (LoRa Basics Modem: `smtc_modem_get_enabled_datarates()`).
 `AT+DCS` enables or disables the regional duty-cycle limit. On USP, disabling
 calls `smtc_modem_debug_set_duty_cycle_state(false)`. Enabling returns
 `AT_ERROR` until the regional bands exist. A query reports the limit as off
-while the modem has fully disabled it or suspended it internally. Zephyr
-returns `AT_ERROR`.
+while the modem has fully disabled it or suspended it internally.
 
 The following commands stay registered for RUI3 command-set compatibility but
 always return `AT_ERROR` (`-RZI_ERR_NOT_SUPPORTED`) on every current backend.
@@ -239,8 +250,8 @@ MAC commands and has no application override:
 - `AT+TXP`
 - `AT+RX1DL`, `AT+RX2DL`, `AT+RX2DR`, `AT+RX2FQ`, `AT+JN1DL`, `AT+JN2DL`
 
-`AT+MASK`, `AT+CHE` and `AT+CHS` follow RUI3 for US915 and AU915 on both
-backends. They return `AT_ERROR` for every other band, including CN470. LBM's
+`AT+MASK`, `AT+CHE` and `AT+CHS` follow RUI3 for US915 and AU915.
+They return `AT_ERROR` for every other band, including CN470. LBM's
 CN470 is the RP002 plan, which switches between four sub-plans of 48 or 64
 channels, so RUI3's 96-channel numbering does not apply. The commands work
 before `AT+JOIN`, are stored, and take effect at the next join. A channel mask
@@ -263,7 +274,7 @@ does not enable `CONFIG_LORA_BASICS_MODEM_CLASS_B`, `_CLASS_C`, or
 ## Implemented P2P and radio-test commands
 
 These commands require `CONFIG_RZI_AT_COMMAND_LORA=y` and call `rzi_lora_*`.
-They return `AT_BUSY_ERROR` while `AT+NWM=1`.
+On dual-service firmware, ordinary P2P commands work before and after LoRaWAN join.
 
 ### Compatible with limits
 
@@ -274,11 +285,19 @@ They return `AT_BUSY_ERROR` while `AT+NWM=1`.
 - `AT+TRSSI`, `AT+TTONE`, `AT+TTX`, `AT+TRX`, `AT+TCONF`, `AT+TTH`, `AT+TRTH`,
   `AT+TOFF`, `AT+CW`
 
-P2P events are `+EVT:TXP2P DONE` and `+EVT:RXP2P:<rssi>:<snr>:<hex>`.
-Encryption XORs the payload with the stored key and IV. `AT+TCONF` uses the
-same six-field form as `AT+P2P`, not the longer RUI3 test-config list.
-`AT+TTH` / `AT+TRTH` accept `start:stop:hop:count` and transmit or receive
-`count` packets without changing frequency.
+After an accepted transmit request, wait for `+EVT:TXP2P DONE` or
+`+EVT:TXP2P ERROR`. Receive payloads arrive as `+EVT:RXP2P:<rssi>:<snr>:<hex>`.
+LoRaWAN has radio priority. A finite receive keeps its original deadline.
+Encryption XORs the payload with the stored key and IV.
+
+`TCONF` reads or writes the six P2P configuration fields. `TRX` and `TRTH`
+start shared continuous receive. `TRTH` accepts the legacy hop parameters
+and listens on the configured frequency. `TRSSI`, `TTONE`, `CW`, `TTX`
+and `TTH` use exclusive test mode when supported. An active join or joined
+session returns `AT_BUSY_ERROR`. To run one of these tests, explicitly leave
+with `AT+JOIN=0` first. During the test, JOIN and ordinary P2P requests
+return busy. `AT+TOFF` stops a test receiver or exits exclusive mode. On OK,
+a provisioned device can issue `AT+JOIN` immediately and wait for `+EVT:JOINED`.
 
 ## RUI3 commands not implemented
 
@@ -310,12 +329,12 @@ the selected backend does not support return `AT_ERROR`.
 
 With `CONFIG_RZI_STORAGE=y`, the public LoRaWAN service stores credentials,
 activation, band, confirmed uplink mode, retry policy, configured NetID,
-channel masks and auto-join settings through Zephyr settings. AT and C APIs
+and channel masks through Zephyr settings. AT and C APIs
 share this storage and restore path. `CONFIG_RZI_AT_NVM` additionally persists
 AT-owned system settings and enables RZI_STORAGE. The application must select
 and configure a settings backend, normally NVS. `ATR` deletes these values
-and restores devicetree defaults after reboot. Legacy AT radio keys migrate
-on first read; see [lorawan-api.md](../api/lorawan.md).
+and restores devicetree defaults after reboot. The service reads radio settings
+only from the [LoRaWAN namespace](../api/storage.md#shared-lorawan-configuration).
 
 Credential read commands intentionally match RUI3 and expose keys in plaintext.
 Products that require secret readout protection must enforce it in their

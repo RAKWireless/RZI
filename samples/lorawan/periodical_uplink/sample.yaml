@@ -25,8 +25,13 @@ tests:
   sample.rzi.lorawan.periodical_uplink.lowpower:
     sysbuild: true
     build_only: true
-    extra_args:
-      - EXTRA_CONF_FILE=prj_lowpower.conf
+    extra_configs:
+      - CONFIG_LOG=n
+      - CONFIG_PRINTK=n
+      - CONFIG_BOOT_BANNER=n
+      - CONFIG_CONSOLE=n
+      - CONFIG_UART_CONSOLE=n
+      - CONFIG_SERIAL=n
     tags:
       - rzi
       - lorawan

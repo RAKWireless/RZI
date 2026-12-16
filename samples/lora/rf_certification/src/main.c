@@ -7,12 +7,11 @@
 #include <zephyr/random/random.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
+#include <rzi/init.h>
 #include <rzi/lora/lora.h>
-#include <rzi/lorawan/lorawan.h>
 
 LOG_MODULE_REGISTER(rzi_rf_certification, LOG_LEVEL_INF);
 
-#define READY_TIMEOUT    K_SECONDS(10)
 #define TX_TIMEOUT_MS    20000
 #define POLL_INTERVAL_MS 5
 #define PROGRESS_LOG_MS  10000
@@ -119,26 +118,11 @@ static const struct cert_step steps[] = {
 BUILD_ASSERT(CONFIG_APP_RF_CERT_ONLY_STEP <= ARRAY_SIZE(steps),
 	     "CONFIG_APP_RF_CERT_ONLY_STEP is past the last step of this region");
 
-static K_SEM_DEFINE(stack_ready, 0, 1);
 static K_SEM_DEFINE(tx_done, 0, 1);
 
 static int tx_error;
 static uint8_t payload[FULL_PAYLOAD];
 static uint8_t hop_order[FCC_FHSS_CHANNELS];
-
-static void on_event(const struct rzi_lorawan_event *event, void *user_data)
-{
-	ARG_UNUSED(user_data);
-	if (event->type == RZI_LORAWAN_EVENT_READY ||
-	    (event->type == RZI_LORAWAN_EVENT_STATE_CHANGED &&
-	     event->state == RZI_LORAWAN_STATE_READY)) {
-		k_sem_give(&stack_ready);
-	}
-}
-
-static const struct rzi_lorawan_callbacks lorawan_callbacks = {
-	.on_event = on_event,
-};
 
 static void on_tx_done(int error, void *user_data)
 {
@@ -165,33 +149,6 @@ static bool wait_for(struct k_sem *sem, uint32_t timeout_ms)
 	return false;
 }
 
-/* The USP raw LoRa backend runs on the LoRa Basics Modem test API, so the
- * modem must be initialized, but not joined, before rzi_lora_init().
- */
-static int start_radio(void)
-{
-	int rc = rzi_lorawan_register_callbacks(&lorawan_callbacks);
-
-	if (rc != 0) {
-		LOG_ERR("Callback registration failed: %s", rzi_err_str(rc));
-		return rc;
-	}
-	rc = rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868);
-	if (rc != 0) {
-		LOG_ERR("LoRaWAN init failed: %s", rzi_err_str(rc));
-		return rc;
-	}
-	if (k_sem_take(&stack_ready, READY_TIMEOUT) != 0) {
-		LOG_ERR("LoRaWAN ready timed out");
-		return -RZI_ERR_TIMEOUT;
-	}
-	rc = rzi_lora_register_callbacks(&lora_callbacks);
-	if (rc != 0) {
-		LOG_ERR("LoRa callback registration failed: %s", rzi_err_str(rc));
-	}
-	return rc;
-}
-
 static void log_step(size_t index)
 {
 	static const uint16_t bw_khz[] = {125, 250, 500};
@@ -199,8 +156,8 @@ static void log_step(size_t index)
 	uint32_t f = step->frequency_hz;
 
 	if (step->modulation == RZI_LORA_MOD_FSK) {
-		LOG_INF("%2zu  FSK   %3u.%03u MHz  50 kbps     %2d dBm  %3u B", index + 1U,
-			f / 1000000U, (f / 1000U) % 1000U, step->power_dbm, step->payload_size);
+		LOG_INF("%2zu  FSK   %3u.%03u MHz  %2d dBm  %3u B", index + 1U, f / 1000000U,
+			(f / 1000U) % 1000U, step->power_dbm, step->payload_size);
 	} else if (step->hop_channels != 0U) {
 		LOG_INF("%2zu  LoRa  hop %2u ch from %3u.%03u MHz  SF%-2u BW%u  %2d dBm  %3u B",
 			index + 1U, step->hop_channels, f / 1000000U, (f / 1000U) % 1000U,
@@ -277,7 +234,6 @@ static int run_step(size_t index, uint32_t duration_ms, uint32_t *counter)
 	int64_t next_log = start + PROGRESS_LOG_MS;
 	uint32_t sent = 0;
 	uint8_t hop = 0;
-	int stop_rc;
 	int rc;
 
 	LOG_INF("Step %zu of %zu:", index + 1U, ARRAY_SIZE(steps));
@@ -287,9 +243,9 @@ static int run_step(size_t index, uint32_t duration_ms, uint32_t *counter)
 		LOG_ERR("Step %zu setup failed: %s", index + 1U, rzi_err_str(rc));
 		return rc;
 	}
-	rc = rzi_lora_init(step->modulation);
+	rc = rzi_lora_set_modulation(step->modulation);
 	if (rc != 0) {
-		LOG_ERR("Step %zu init failed: %s", index + 1U, rzi_err_str(rc));
+		LOG_ERR("Step %zu modulation failed: %s", index + 1U, rzi_err_str(rc));
 		return rc;
 	}
 	if (step->hop_channels != 0U) {
@@ -299,7 +255,7 @@ static int run_step(size_t index, uint32_t duration_ms, uint32_t *counter)
 		if (step->hop_channels != 0U) {
 			rc = configure(step, step->frequency_hz + hop_order[hop] * FCC_HOP_STEP_HZ);
 			if (rc != 0) {
-				goto stop_radio;
+				return rc;
 			}
 			if (++hop == step->hop_channels) {
 				hop = 0U;
@@ -308,7 +264,7 @@ static int run_step(size_t index, uint32_t duration_ms, uint32_t *counter)
 		}
 		rc = send_packet((*counter)++, step->payload_size);
 		if (rc != 0) {
-			goto stop_radio;
+			return rc;
 		}
 		++sent;
 		if (k_uptime_get() >= next_log) {
@@ -318,15 +274,19 @@ static int run_step(size_t index, uint32_t duration_ms, uint32_t *counter)
 	}
 	LOG_INF("Step %zu done: %u packets", index + 1U, sent);
 
-stop_radio:
-	stop_rc = rzi_lora_stop();
-	return rc != 0 ? rc : stop_rc;
+	return 0;
 }
 
 int main(void)
 {
 	uint32_t counter = 0;
 	int rc;
+
+	rc = rzi_init();
+	if (rc != 0) {
+		LOG_ERR("rzi_init failed: %s", rzi_err_str(rc));
+		return rc;
+	}
 
 	memcpy(payload, HEADER, HEADER_SIZE);
 	for (size_t i = HEADER_SIZE; i < sizeof(payload); ++i) {
@@ -336,8 +296,9 @@ int main(void)
 	for (size_t i = 0; i < ARRAY_SIZE(steps); ++i) {
 		log_step(i);
 	}
-	rc = start_radio();
+	rc = rzi_lora_register_callbacks(&lora_callbacks);
 	if (rc != 0) {
+		LOG_ERR("LoRa callback registration failed: %s", rzi_err_str(rc));
 		return rc;
 	}
 	if (CONFIG_APP_RF_CERT_ONLY_STEP != 0) {

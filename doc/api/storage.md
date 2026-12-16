@@ -79,8 +79,7 @@ testing remain separate acceptance checks.
 ## LoRaWAN credentials
 
 The LoRaWAN service uses namespace `lorawan` when `CONFIG_RZI_STORAGE=y`.
-The first time a key is missing there, the service copies it from the older
-AT namespace `rzi/<key>`.
+A missing credential stays unset until provisioned.
 
 | Key | Content |
 |---|---|
@@ -92,7 +91,6 @@ AT namespace `rzi/<key>`.
 | `nwkskey` | 16-byte ABP network session key |
 | `appskey` | 16-byte ABP application session key |
 | `njm` | `0` ABP, `1` OTAA |
-| `join_policy` | Versioned record of auto-join, interval and attempts |
 
 `devaddr`, `nwkskey`, and `appskey` are the ABP values used by the next
 ABP join. After an OTAA join, the matching getters read the stack instead
@@ -102,24 +100,21 @@ of these stored bytes.
 
 LoRaWAN API and AT commands share namespace `lorawan`. The central schema in
 `src/lorawan/lorawan_settings.c` owns expected lengths, defaults, validation,
-legacy migration, cache state, and the factory-reset manifest.
+cache state, and the factory-reset manifest.
 
 | Key | Content |
 |---|---|
-| `region` | One-byte public region enum; migrates old `rzi/band` RUI3 numbering |
+| `region` | One-byte public region enum |
 | `cfm` | One-byte confirmed-uplink default |
 | `rety` | One-byte retry policy, 0–7 |
 | `netid` | Four-byte configured NetID fallback, host byte order |
 | `chmask` | Channel-mask words; explicit zero means no restriction |
-| `join_policy` | Versioned record, v1 payload `[auto_join, interval, attempts]` |
 
-The old individual `autojoin`, `join_interval`, `join_attempts` keys are read
-only for migration when `join_policy` is absent. Old keys remain until factory
-reset, but never override new records. All three policy fields are saved in one
-value. Unknown versions and corrupted records return errors without replacing
-the stored data. Setters publish RAM changes only after a successful save.
-Getters load once and use RAM thereafter. Applications must not bypass these
-APIs to modify `lorawan` or `rzi` keys through the generic storage interface.
+The backend controls join retries. The AT parser accepts the RUI3 policy
+fields for syntax compatibility and does not store them.
+
+Setters publish RAM changes only after a successful save. Getters load once
+and use RAM thereafter. Use the LoRaWAN APIs for service-owned keys.
 
 ## Versioned customer records
 
@@ -134,7 +129,7 @@ A record is one settings value, so related fields are replaced together through
 NVS. This does not make writes to several keys transactional. Reads validate
 length and CRC before copying any outputs. Unsupported customer versions are
 returned to the caller as version metadata; the caller decides whether to
-migrate. The LoRaWAN schema rejects unknown policy versions explicitly.
+migrate.
 
 For example, v1 stored a four-byte interval; v2 adds a four-byte threshold:
 
@@ -206,8 +201,8 @@ The storage service does not encrypt secret values. Credentials remain readable
 through the documented interfaces. Protocol-stack context storage is managed by
 the selected backend and is independent of this settings service.
 
-`rzi_lorawan_clear_settings()` walks the schema manifest for current and legacy
-keys, and clears caches only after success. Retry after any partial failure;
+`rzi_lorawan_clear_settings()` deletes the registered keys in `lorawan`
+and clears caches only after success. Retry after any partial failure;
 this multi-key reset is not atomic. The AT adapter additionally clears its own
 system keys and reboots. Customer namespaces are preserved. A reset during an
 active join returns BUSY; reboot after success to discard the radio session.

@@ -86,26 +86,17 @@ Example:
 
 ```c
 /**
- * @brief Start or stop a join sequence using the stored credentials.
+ * @brief Start joining using the configured credentials.
  *
- * A return value of zero means accepted; completion is reported through
- * on_event().
- *
- * @param start 1 to join, 0 to cancel retries, or RZI_LORAWAN_JOIN_KEEP.
- * @param auto_join 1 to join after boot, 0 to disable that, or
- *                  RZI_LORAWAN_JOIN_KEEP.
- * @param interval Seconds between attempts, or RZI_LORAWAN_JOIN_KEEP.
- * @param attempts Retries after the first attempt, or RZI_LORAWAN_JOIN_KEEP.
+ * A return value of zero means accepted. Success is reported through on_event().
  *
  * @retval 0 Request accepted.
- * @retval -RZI_ERR_INVALID An argument is outside its accepted range.
  * @retval -RZI_ERR_NOT_READY Backend not ready.
  * @retval -RZI_ERR_NOT_SUPPORTED Activation mode unsupported.
  *
- * @note Thread context only; this function must not be called from an ISR.
+ * @note Thread context only.
  */
-__must_check int rzi_lorawan_join(int32_t start, int32_t auto_join,
-				  int32_t interval, int32_t attempts);
+__must_check int rzi_lorawan_join(void);
 ```
 
 ## 4. Constraint annotations

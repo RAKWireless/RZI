@@ -4,6 +4,7 @@
 #include <zephyr/devicetree.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <rzi/init.h>
 #include <rzi/lorawan/certification.h>
 #include <rzi/lorawan/lorawan.h>
 
@@ -12,9 +13,7 @@ LOG_MODULE_REGISTER(rzi_lctt, LOG_LEVEL_INF);
 #define USER_NODE      DT_PATH(zephyr_user)
 #define LORAWAN_REGION RZI_LORAWAN_REGION_EU_868
 
-static K_SEM_DEFINE(stack_ready, 0, 1);
-
-static const char *tx_status_str(enum rzi_lorawan_tx_status status)
+static const char *tx_status_str(enum rzi_lorawan_event_txdone_status status)
 {
 	switch (status) {
 	case RZI_LORAWAN_EVENT_TXDONE_SENT:
@@ -59,33 +58,22 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 {
 	ARG_UNUSED(user_data);
 	switch (event->type) {
-	case RZI_LORAWAN_EVENT_READY:
-		k_sem_give(&stack_ready);
-		break;
-	case RZI_LORAWAN_EVENT_STATE_CHANGED:
-		if (event->state == RZI_LORAWAN_STATE_READY) {
-			k_sem_give(&stack_ready);
-		}
-		break;
 	case RZI_LORAWAN_EVENT_JOINED:
 		LOG_INF("Joined");
 		break;
-	case RZI_LORAWAN_EVENT_JOIN_FAILED:
-		LOG_WRN("Join failed: %s", rzi_err_str(event->error));
+	case RZI_LORAWAN_EVENT_JOINFAIL:
+		LOG_WRN("Join attempt failed");
 		break;
 	case RZI_LORAWAN_EVENT_TXDONE:
-		log_uplink_done(&event->tx);
+		log_uplink_done(&event->txdone);
 		break;
 	case RZI_LORAWAN_EVENT_DOWNDATA:
-		LOG_INF("Downlink: port %u, %u bytes, RSSI %d dBm, SNR %d/4 dB",
-			event->downlink.port, (unsigned int)event->downlink.size,
-			event->downlink.rssi_dbm, event->downlink.snr_quarter_db);
+		LOG_INF("Downlink: port %u, %u bytes, RSSI %d dBm, SNR %d dB", event->downlink.port,
+			(unsigned int)event->downlink.size, event->downlink.rssi_dbm,
+			event->downlink.snr_db);
 		break;
-	case RZI_LORAWAN_EVENT_CLASS_B:
-		LOG_INF("CLASS_B: %s", class_b_str(event->class_b));
-		break;
-	case RZI_LORAWAN_EVENT_ERROR:
-		LOG_ERR("Error: %s", rzi_err_str(event->error));
+	case RZI_LORAWAN_EVENT_CLASS_B_STATUS:
+		LOG_INF("CLASS_B_STATUS: %s", class_b_str(event->class_b.state));
 		break;
 	default:
 		break;
@@ -105,6 +93,12 @@ int main(void)
 	const bool wanted = IS_ENABLED(CONFIG_APP_LCTT_CERTIFICATION);
 	bool enabled = false;
 	int rc;
+
+	rc = rzi_init();
+	if (rc != 0) {
+		LOG_ERR("rzi_init failed: %s", rzi_err_str(rc));
+		return rc;
+	}
 
 	LOG_INF("RZI LoRaWAN certification (LCTT) sample");
 	rc = rzi_lorawan_register_callbacks(&callbacks);
@@ -137,13 +131,11 @@ int main(void)
 		LOG_ERR("Credentials failed: %s", rzi_err_str(rc));
 		return rc;
 	}
-	rc = rzi_lorawan_init(LORAWAN_REGION);
+	rc = rzi_lorawan_set_region(LORAWAN_REGION);
 	if (rc != 0) {
-		LOG_ERR("LoRaWAN init failed: %s", rzi_err_str(rc));
+		LOG_ERR("Region selection failed: %s", rzi_err_str(rc));
 		return rc;
 	}
-
-	k_sem_take(&stack_ready, K_FOREVER);
 
 	rc = rzi_lorawan_get_certification_mode(&enabled);
 	if (rc != 0) {

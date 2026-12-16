@@ -1,14 +1,19 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
 /* SPDX-License-Identifier: Apache-2.0 */
 
-#include <errno.h>
+#include <string.h>
+
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
+#include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/uart.h>
 #include <zephyr/kernel.h>
+#include <zephyr/sys/util.h>
+
 #include <rzi/at/at.h>
 #include <rzi/at/uart.h>
 #include <rzi/err.h>
+#include <rzi/init.h>
 #include <rzi/version.h>
 
 #define AT_UART_NODE DT_ALIAS(rzi_at_uart)
@@ -18,6 +23,45 @@
 #endif
 
 static const struct device *const at_uart = DEVICE_DT_GET(AT_UART_NODE);
+
+/* --- Application commands ------------------------------------------------- */
+
+static int handle_led(const struct rzi_at_request *request, void *user_data)
+{
+	static const struct gpio_dt_spec led = GPIO_DT_SPEC_GET_OR(DT_ALIAS(led0), gpios, {0});
+	gpio_flags_t flags;
+	int rc;
+
+	ARG_UNUSED(user_data);
+	if (strcmp(request->argument, "1") == 0) {
+		flags = GPIO_OUTPUT_ACTIVE;
+	} else if (strcmp(request->argument, "0") == 0) {
+		flags = GPIO_OUTPUT_INACTIVE;
+	} else {
+		return -RZI_ERR_INVALID;
+	}
+
+	/* Only touch the pin on request. Some boards have no led0 alias. */
+	if (led.port == NULL || !gpio_is_ready_dt(&led)) {
+		return -RZI_ERR_NO_DEVICE;
+	}
+	rc = gpio_pin_configure_dt(&led, flags);
+	if (rc != 0) {
+		return rzi_err_from_errno(rc);
+	}
+	return rzi_at_respond_status(RZI_AT_STATUS_OK);
+}
+
+static const struct rzi_at_command user_commands[] = {
+	{
+		.name = "LED",
+		.help = "set the board LED (0 = off, 1 = on)",
+		.allowed_operations = RZI_AT_ALLOW_WRITE,
+		.handler = handle_led,
+	},
+};
+
+/* --- AT service startup --------------------------------------------------- */
 
 int main(void)
 {
@@ -37,9 +81,14 @@ int main(void)
 		}
 	}
 
-	/* The AT service owns the UART from here on. */
-	int rc = rzi_at_uart_init(at_uart);
+	int rc = rzi_init();
 
+	if (rc != 0) {
+		return rc;
+	}
+
+	/* AT extensions may use the radio as soon as the worker starts. */
+	rc = rzi_at_uart_init(at_uart, user_commands, ARRAY_SIZE(user_commands));
 	if (rc != 0) {
 		return rc;
 	}

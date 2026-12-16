@@ -35,8 +35,8 @@ rzi_set_network_mode(RZI_NETWORK_MODE_LORAWAN);
 
 The API validates `P2P_LORA`, `LORAWAN`, and `P2P_FSK`. It intentionally does
 not start, stop, or arbitrate radio services. The caller coordinates active
-services before committing a new mode. `AT+NWM` currently performs that
-coordination and uses this API only for persistence.
+services before committing a new mode. Dual-service AT firmware uses the value
+as a P2P modulation preference and keeps LoRaWAN available after a change.
 
 The public API consists only of get and set operations. Factory reset writes
 the frontend's documented build-default mode through `rzi_set_network_mode()`;
