@@ -147,6 +147,14 @@ For RAK3172 use ``-b rak3172/stm32wle5xx/rzi``. For RAK3372-F use
 ``-b rak3372_f/stm32wle5xx``. Both use LPUART1 (PA2/PA3) for AT.
 MCUboot starts silently and the application leaves the console off.
 
+RAK3372-F enables MCUboot serial DFU by default. To build without serial
+recovery, append ``-- -DSB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=n`` to the build
+command.
+
+Close the AT terminal and press RESET twice within 500 ms. When LED2 stays
+on, connect an SMP client to the board's USB-to-UART port at 115200 baud.
+The AT application starts after MCUboot leaves recovery.
+
 Example session
 ***************
 

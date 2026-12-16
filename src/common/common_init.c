@@ -23,7 +23,8 @@
 #include "radio_services.h"
 
 #define CONFIRM_ON_INIT                                                                            \
-	(IS_ENABLED(CONFIG_MCUBOOT_IMG_MANAGER) &&                                                 \
+	(!IS_ENABLED(CONFIG_RZI_MCUBOOT_DEFER_CONFIRM) &&                                          \
+	 IS_ENABLED(CONFIG_MCUBOOT_IMG_MANAGER) &&                                                 \
 	 IS_ENABLED(CONFIG_MCUBOOT_BOOTLOADER_MODE_SWAP_SCRATCH))
 
 #if defined(CONFIG_RZI_LORA) || defined(CONFIG_RZI_LORAWAN) || CONFIRM_ON_INIT

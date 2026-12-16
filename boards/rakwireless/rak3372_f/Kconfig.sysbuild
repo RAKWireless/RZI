@@ -4,3 +4,14 @@
 choice MCUBOOT_MODE
 	default MCUBOOT_MODE_SWAP_SCRATCH
 endchoice
+
+configdefault RZI_MCUBOOT_SERIAL_DFU_SUPPORTED
+	default y
+
+configdefault RZI_MCUBOOT_SERIAL_DFU
+	default y
+
+# Keep the bootloader and retained SRAM layout identical across applications.
+config RZI_FUOTA_BOOT_RESULT
+	def_bool y
+	depends on BOOTLOADER_MCUBOOT

@@ -307,8 +307,8 @@ static int usp_is_joined(bool *joined)
 
 /* --- Uplink submission ---------------------------------------------------- */
 
-static int usp_send(uint8_t port, const uint8_t *data, size_t size,
-		    enum rzi_lorawan_message_type type)
+static int usp_send_tracked(uint8_t port, const uint8_t *data, size_t size,
+			    enum rzi_lorawan_message_type type, uint32_t id)
 {
 	int rc = rzi_lorawan_usp_lock();
 
@@ -321,9 +321,15 @@ static int usp_send(uint8_t port, const uint8_t *data, size_t size,
 	rc = rzi_usp_result(smtc_modem_request_uplink(
 		STACK_ID, port, type == RZI_LORAWAN_MSG_CONFIRMED, data, size));
 	if (rc == 0) {
-		rzi_lorawan_usp_uplink_accepted(type);
+		rzi_lorawan_usp_uplink_accepted(type, id);
 	}
 	return rzi_lorawan_usp_unlock(rc);
+}
+
+static int usp_send(uint8_t port, const uint8_t *data, size_t size,
+		    enum rzi_lorawan_message_type type)
+{
+	return usp_send_tracked(port, data, size, type, 0U);
 }
 
 static int usp_is_busy(bool *busy)
@@ -365,6 +371,7 @@ const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 		 .join = usp_join,
 		 .leave = usp_leave,
 		 .send = usp_send,
+		 .send_tracked = usp_send_tracked,
 		 .get_downlink = usp_get_downlink,
 		 .set_class = usp_set_class,
 		 .get_class = usp_get_class,
