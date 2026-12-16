@@ -2,6 +2,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <rzi/boot.h>
+#include <zephyr/irq_offload.h>
 #include <zephyr/ztest.h>
 
 ZTEST(rzi_boot_state, test_confirmed_image_follows_next_swap)
@@ -34,6 +35,25 @@ ZTEST(rzi_boot_state, test_query_without_image_manager)
 {
 	zassert_equal(rzi_boot_get_status(NULL), -RZI_ERR_INVALID);
 	zassert_equal(rzi_boot_get_status(&(struct rzi_boot_status){0}), -RZI_ERR_NOT_SUPPORTED);
+}
+
+ZTEST(rzi_boot_state, test_confirm_without_image_manager)
+{
+	zassert_equal(rzi_boot_confirm(), -RZI_ERR_NOT_SUPPORTED);
+}
+
+static int confirm_result;
+
+static void confirm_from_isr(const void *unused)
+{
+	ARG_UNUSED(unused);
+	confirm_result = rzi_boot_confirm();
+}
+
+ZTEST(rzi_boot_state, test_confirm_rejects_isr)
+{
+	irq_offload(confirm_from_isr, NULL);
+	zassert_equal(confirm_result, -RZI_ERR_ISR);
 }
 
 ZTEST_SUITE(rzi_boot_state, NULL, NULL, NULL, NULL, NULL);

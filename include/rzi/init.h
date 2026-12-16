@@ -28,12 +28,17 @@ extern "C" {
  * P2P services. No join, send, receive or test is started by this call.
  * Start the AT worker separately after successful initialization.
  *
+ * With MCUboot scratch swap and image management enabled, the last step
+ * confirms the running image before the application joins a network unless
+ * CONFIG_RZI_MCUBOOT_DEFER_CONFIRM delegates confirmation to the application.
+ * Failures before confirmation leave a test image eligible for rollback.
+ *
  * Repeated calls preserve sessions, settings and callbacks. Retry this
  * entry point if startup fails. Check for success before using radio APIs.
  *
  * @retval 0 Shared infrastructure initialized.
  * @retval -RZI_ERR_ISR Called from an ISR.
- * @retval negative The first infrastructure initialization error.
+ * @retval negative The first initialization or image confirmation error.
  *
  * @note Thread context only.
  */

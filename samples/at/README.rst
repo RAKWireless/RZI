@@ -143,8 +143,17 @@ value as ``AT+VER``:
 
    +EVT:BOOT:RZI_0.1.0_rak3362
 
-For RAK3372, use ``-b rak3172/stm32wle5xx/rzi``. The AT port is lpuart1
-(PA2/PA3). This sample turns the console off.
+For RAK3172 use ``-b rak3172/stm32wle5xx/rzi``. For RAK3372-F use
+``-b rak3372_f/stm32wle5xx``. Both use LPUART1 (PA2/PA3) for AT.
+MCUboot starts silently and the application leaves the console off.
+
+RAK3372-F enables MCUboot serial DFU by default. To build without serial
+recovery, append ``-- -DSB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=n`` to the build
+command.
+
+Close the AT terminal and press RESET twice within 500 ms. When LED2 stays
+on, connect an SMP client to the board's USB-to-UART port at 115200 baud.
+The AT application starts after MCUboot leaves recovery.
 
 MCUboot serial DFU
 ==================
@@ -152,7 +161,8 @@ MCUboot serial DFU
 Sysbuild enables serial recovery by default on RAK3372, RAK3372-F and RAK4631
 when MCUboot is selected. Flash the matching merged HEX over SWD for the
 first installation. The running application recognizes the request in AT and
-non-AT builds. A hardware reset follows the normal boot path.
+non-AT builds. The RAK3372-F double-reset entry also works before the
+application starts.
 
 On RAK4631, change the native USB CDC port from another baud rate (for
 example, 115200) to 1200. The host line-coding change triggers recovery
@@ -223,9 +233,9 @@ from the final image list:
 
 After MCUboot swaps the images, reopen the AT terminal and check that
 ``AT`` returns ``OK`` and ``AT+VER=?`` reports the expected firmware.
-The AT sample does not confirm a trial image automatically. MCUboot reverts
-an unconfirmed trial image on the next reset. To verify only the upload,
-run ``reset`` without marking the image for test.
+On RAK3372-F, the AT sample confirms a trial image when ``rzi_init()``
+succeeds. Resetting before confirmation reverts the trial. To verify only
+the upload, run ``reset`` without marking the image for test.
 
 Example session
 ***************

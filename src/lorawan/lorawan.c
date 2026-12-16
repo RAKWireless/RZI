@@ -105,7 +105,7 @@ static struct pending_event *reserved_slot(const struct rzi_lorawan_backend_even
 	}
 #ifdef CONFIG_RZI_LORAWAN_FUOTA
 	static struct pending_event ready_event_slot;
-	static struct pending_event fuota[RZI_LORAWAN_BACKEND_FUOTA_REBOOT_REQUESTED + 1];
+	static struct pending_event fuota[RZI_LORAWAN_BACKEND_FUOTA_EXCHANGE_DUE + 1];
 
 	if (event->kind == RZI_LORAWAN_BACKEND_FUOTA &&
 	    (unsigned int)event->payload.fuota.kind < ARRAY_SIZE(fuota)) {
@@ -141,6 +141,24 @@ static struct pending_event *queue_entry(const struct rzi_lorawan_backend_event 
 	return k_mem_slab_alloc(&repeat_event_pool, &block, K_NO_WAIT) == 0 ? block : NULL;
 }
 
+int rzi_lorawan_service_post(const struct rzi_lorawan_backend_event *event)
+{
+	k_spinlock_key_t key = k_spin_lock(&lorawan_event_queue_lock);
+	struct pending_event *entry = queue_entry(event);
+
+	if (entry != NULL) {
+		entry->event = *event;
+		sys_dlist_append(&pending_events, &entry->node);
+	}
+	k_spin_unlock(&lorawan_event_queue_lock, key);
+
+	if (entry == NULL) {
+		return -RZI_ERR_BUSY;
+	}
+	k_sem_give(&lorawan_dispatch_wakeup);
+	return 0;
+}
+
 /* Copy the event before returning to the backend. Never wait for queue space. */
 static void submit_event(const struct rzi_lorawan_backend_event *source)
 {
@@ -162,25 +180,14 @@ static void submit_event(const struct rzi_lorawan_backend_event *source)
 		event.payload.notification.join_generation = (uint32_t)atomic_get(&join_generation);
 	}
 
-	k_spinlock_key_t key = k_spin_lock(&lorawan_event_queue_lock);
-	struct pending_event *entry = queue_entry(&event);
-
-	if (entry != NULL) {
-		entry->event = event;
-		sys_dlist_append(&pending_events, &entry->node);
-	}
-	k_spin_unlock(&lorawan_event_queue_lock, key);
-
-	if (entry == NULL) {
+	if (rzi_lorawan_service_post(&event) != 0) {
 		if (event.kind == RZI_LORAWAN_BACKEND_PUBLIC) {
 			LOG_WRN_RATELIMIT("Queue full, dropped LoRaWAN event %d",
 					  notification->type);
 		} else {
 			LOG_WRN_RATELIMIT("Queue full, dropped internal event kind %d", event.kind);
 		}
-		return;
 	}
-	k_sem_give(&lorawan_dispatch_wakeup);
 }
 
 static bool take_event(struct rzi_lorawan_backend_event *event)
@@ -835,8 +842,8 @@ static int check_joined(void)
 	return prejoin.requested ? -RZI_ERR_BUSY : 0;
 }
 
-int rzi_lorawan_send(uint8_t port, const uint8_t *data, size_t size,
-		     enum rzi_lorawan_message_type type)
+static int send_request(uint8_t port, const uint8_t *data, size_t size,
+			enum rzi_lorawan_message_type type, uint32_t *id)
 {
 	int rc;
 
@@ -852,11 +859,36 @@ int rzi_lorawan_send(uint8_t port, const uint8_t *data, size_t size,
 	}
 	k_mutex_lock(&lorawan_session_lock, K_FOREVER);
 	rc = check_joined();
-	if (rc == 0) {
+	if (rc == 0 && id == NULL) {
 		rc = rzi_lorawan_backend.base.send(port, data, size, type);
+	} else if (rc == 0 && rzi_lorawan_backend.base.send_tracked == NULL) {
+		rc = -RZI_ERR_NOT_SUPPORTED;
+	} else if (rc == 0) {
+		/* Serialized by lorawan_session_lock. Zero denotes an untracked uplink. */
+		static uint32_t sequence;
+
+		if (++sequence == 0U) {
+			++sequence;
+		}
+		rc = rzi_lorawan_backend.base.send_tracked(port, data, size, type, sequence);
+		if (rc == 0) {
+			*id = sequence;
+		}
 	}
 	k_mutex_unlock(&lorawan_session_lock);
 	return rc;
+}
+
+int rzi_lorawan_send(uint8_t port, const uint8_t *data, size_t size,
+		     enum rzi_lorawan_message_type type)
+{
+	return send_request(port, data, size, type, NULL);
+}
+
+int rzi_lorawan_send_tracked(uint8_t port, const uint8_t *data, size_t size,
+			     enum rzi_lorawan_message_type type, uint32_t *id)
+{
+	return id ? send_request(port, data, size, type, id) : -RZI_ERR_INVALID;
 }
 
 int rzi_lorawan_send_empty(bool with_port, uint8_t port, enum rzi_lorawan_message_type type)

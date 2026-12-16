@@ -33,7 +33,7 @@ static atomic_t at_rx_overflow_pending;
 /* Command access policy is independent of output serialization. */
 static atomic_t at_commands_locked;
 static atomic_t echo_enabled = ATOMIC_INIT(IS_ENABLED(CONFIG_RZI_AT_ECHO));
-static char password[9];
+static char password[9] = "00000000";
 
 bool rzi_at_is_locked(void)
 {
@@ -76,7 +76,8 @@ int rzi_at_set_password(const char *value)
 		return -RZI_ERR_INVALID;
 	}
 	len = strlen(value);
-	if (len == 0U || len > 8U) {
+	/* The parser refuses '?' in a value, so AT+PWORD could not send it. */
+	if (len == 0U || len > 8U || strchr(value, '?') != NULL) {
 		return -RZI_ERR_INVALID;
 	}
 	memcpy(password, value, len + 1U);
@@ -282,6 +283,9 @@ int rzi_at_init(const struct rzi_at_io *io, const struct rzi_at_command *command
 		atomic_clear(&at_service_active);
 		return rc;
 	}
+#if defined(CONFIG_RZI_AT_DEBUG_LOG)
+	rzi_at_debug_log_init();
+#endif
 	k_thread_create(&at_thread, at_stack, K_THREAD_STACK_SIZEOF(at_stack), thread_entry, NULL,
 			NULL, NULL, K_PRIO_PREEMPT(CONFIG_RZI_AT_THREAD_PRIORITY), 0, K_NO_WAIT);
 	k_thread_name_set(&at_thread, "rzi_at");

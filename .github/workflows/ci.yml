@@ -46,11 +46,6 @@ jobs:
       - name: Validate workflow syntax and expressions
         run: tools/ci/check-workflows.sh
 
-      - name: Test the CI tooling
-        env:
-          PYTHONDONTWRITEBYTECODE: '1'
-        run: python3 -m unittest discover -s tools/tests -p 'test_*.py' -v
-
   compliance:
     name: Compliance
     runs-on: ubuntu-24.04
@@ -152,6 +147,15 @@ jobs:
       - name: Install the Zephyr Python requirements
         run: |
           rzi/tools/ci/install-deps.sh build
+
+      - name: Test the CI tooling
+        working-directory: rzi
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          make -C ../modules/HPatchLite -j"$(nproc)" ZLIB=0 LZMA=0 hdiffi hpatchi
+          export PATH="$GITHUB_WORKSPACE/modules/HPatchLite:$PATH"
+          python3 -m unittest discover -s tools/tests -p 'test_*.py' -v
 
       - name: Run the test suites
         run: |

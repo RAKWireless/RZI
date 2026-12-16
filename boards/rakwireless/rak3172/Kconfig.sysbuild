@@ -7,3 +7,6 @@ endchoice
 
 configdefault RZI_MCUBOOT_SERIAL_DFU_SUPPORTED
 	default y if BOARD_RAK3172_STM32WLE5XX_RZI
+
+configdefault RZI_MCUBOOT_SERIAL_DFU
+	default y if BOARD_RAK3172_STM32WLE5XX_RZI

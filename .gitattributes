@@ -1,4 +1,14 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless
 # SPDX-License-Identifier: Apache-2.0
 
-*.patch whitespace=-blank-at-eol,-space-before-tab
+# Normalize text across Windows and Linux. Preserve patch and firmware bytes.
+* text=auto eol=lf
+*.bin binary !eol
+*.patch -text !eol whitespace=-blank-at-eol,-space-before-tab
+
+# Accept CRLF in historical diffs while still flagging spaces before CRLF.
+*.js whitespace=cr-at-eol
+*.overlay whitespace=cr-at-eol
+
+# Markdown uses trailing spaces for hard line breaks.
+*.md whitespace=-blank-at-eol

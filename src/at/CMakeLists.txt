@@ -8,6 +8,8 @@ zephyr_library_sources(
   commands/at_system.c
 )
 
+zephyr_library_sources_ifdef(CONFIG_RZI_AT_DEBUG_LOG at_debug_log.c)
+
 if(CONFIG_RZI_AT_COMMAND_LORAWAN OR CONFIG_RZI_AT_COMMAND_LORA)
   zephyr_library_sources(commands/at_network_mode.c)
 endif()

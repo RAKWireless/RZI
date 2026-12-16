@@ -3,18 +3,13 @@
 
 /* Lockable states only: no CPU is allowed to enter them on the simulator. */
 / {
-	class-c-pm {
-		compatible = "rakwireless,class-c-pm";
-		blocked-states = <&test_suspend_to_idle>;
-	};
-
 	power-states {
-		test_runtime_idle: runtime-idle {
+		runtime-idle {
 			compatible = "zephyr,power-state";
 			power-state-name = "runtime-idle";
 		};
 
-		test_suspend_to_idle: suspend-to-idle {
+		suspend-to-idle {
 			compatible = "zephyr,power-state";
 			power-state-name = "suspend-to-idle";
 		};

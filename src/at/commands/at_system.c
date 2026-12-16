@@ -33,7 +33,7 @@
 #if defined(CONFIG_RZI_POWER)
 #include <rzi/power/power.h>
 #endif
-#if defined(CONFIG_BT)
+#if defined(CONFIG_BT) && defined(CONFIG_BT_HCI_HOST)
 #include <zephyr/bluetooth/bluetooth.h>
 #endif
 
@@ -142,6 +142,29 @@ static int save_string(const char *key, const char *value, size_t max_len)
 	return 0;
 #endif
 }
+
+#if defined(CONFIG_RZI_AT_NVM)
+static int extension_factory_reset(void)
+{
+	/* AT-owned system settings; radio settings belong to the service. */
+	static const char *const keys[] = {
+		"alias",          "sn", "pword", "lpm",
+#if defined(CONFIG_RZI_AT_DEBUG_LOG)
+		RZI_AT_DEBUG_KEY,
+#endif
+	};
+	int result = 0;
+
+	for (size_t i = 0; i < ARRAY_SIZE(keys); ++i) {
+		int rc = rzi_storage_delete("rzi", keys[i]);
+
+		if (rc != 0 && rc != -RZI_ERR_NOT_FOUND && result == 0) {
+			result = rc;
+		}
+	}
+	return result;
+}
+#endif
 
 static void fill_serial_from_hwinfo(void)
 {
@@ -272,8 +295,25 @@ static int handle_bootver(const struct rzi_at_request *request, void *user_data)
 
 static int handle_debug(const struct rzi_at_request *request, void *user_data)
 {
-	ARG_UNUSED(request);
 	ARG_UNUSED(user_data);
+#if defined(CONFIG_RZI_AT_DEBUG_LOG)
+	if (request->operation == RZI_AT_OP_READ) {
+		return rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_DEBUG, "%u"),
+					    rzi_at_debug_log_enabled() ? 1U : 0U);
+	}
+	if (request->operation == RZI_AT_OP_WRITE) {
+		const char *value = request->argument;
+
+		if (strcmp(value, "0") != 0 && strcmp(value, "1") != 0) {
+			return -RZI_ERR_INVALID;
+		}
+		int rc = rzi_at_debug_log_set(value[0] == '1');
+
+		return rc != 0 ? rc : rzi_at_respond_status(RZI_AT_STATUS_OK);
+	}
+#else
+	ARG_UNUSED(request);
+#endif
 	return rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_DEBUG, "%s locked=%d echo=%d"),
 				    VERSION_STRING, rzi_at_is_locked() ? 1 : 0,
 				    rzi_at_echo_enabled() ? 1 : 0);
@@ -311,6 +351,9 @@ static int handle_pword(const struct rzi_at_request *request, void *user_data)
 
 	ARG_UNUSED(user_data);
 	if (request->operation == RZI_AT_OP_READ) {
+		if (rzi_at_is_locked()) {
+			return rzi_at_respond_status(RZI_AT_STATUS_ERROR);
+		}
 		return rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_PWORD, "%s"), rzi_at_password());
 	}
 	if (rzi_at_is_locked()) {
@@ -444,7 +487,7 @@ static int handle_blemac(const struct rzi_at_request *request, void *user_data)
 {
 	ARG_UNUSED(request);
 	ARG_UNUSED(user_data);
-#if defined(CONFIG_BT)
+#if defined(CONFIG_BT) && defined(CONFIG_BT_HCI_HOST)
 	bt_addr_le_t addrs[CONFIG_BT_ID_MAX];
 	size_t count = ARRAY_SIZE(addrs);
 
@@ -553,8 +596,13 @@ static const struct rzi_at_command commands[] = {
 	},
 	{
 		.name = RZI_ATCMD_DEBUG,
+#if defined(CONFIG_RZI_AT_DEBUG_LOG)
+		.help = "dump AT debug information; =? read, =0/1 disable/enable diagnostic logs",
+		.allowed_operations = RZI_AT_ALLOW_RUN | RZI_AT_ALLOW_READ | RZI_AT_ALLOW_WRITE,
+#else
 		.help = "dump AT debug information",
 		.allowed_operations = RZI_AT_ALLOW_RUN,
+#endif
 		.handler = handle_debug,
 	},
 	{
@@ -625,11 +673,14 @@ static int load_system_settings(void)
 	(void)load_string("alias", alias_name, ALIAS_MAX);
 	(void)load_string("sn", serial_number, SN_MAX);
 	if (load_string("pword", stored, 8U) == 0 && stored[0] != '\0') {
-		(void)rzi_at_set_password(stored);
+		ignore_result(rzi_at_set_password(stored));
 	}
 	return 0;
 }
 
 const struct rzi_at_extension rzi_at_system_extension = {
 	.init = load_system_settings,
+#if defined(CONFIG_RZI_AT_NVM)
+	.factory_reset = extension_factory_reset,
+#endif
 };

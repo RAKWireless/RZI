@@ -21,6 +21,7 @@ static rzi_lorawan_event_sink_t event_sink;
 
 /* A pending uplink retains its message type until TXDONE. */
 static bool uplink_pending;
+static uint32_t pending_uplink_id;
 static enum rzi_lorawan_message_type pending_uplink_type;
 
 /* DOWNDATA counts expected frames until the dispatcher reads the FIFO. */
@@ -61,12 +62,13 @@ bool rzi_lorawan_usp_tx_pending(void)
  * Both data and empty uplinks use the same TXDONE path. Record the type
  * before releasing the lock so the engine can match the completion.
  */
-void rzi_lorawan_usp_uplink_accepted(enum rzi_lorawan_message_type type)
+void rzi_lorawan_usp_uplink_accepted(enum rzi_lorawan_message_type type, uint32_t id)
 {
 	const uint8_t requests = rzi_lorawan_get_uplink_mac_requests();
 	smtc_modem_lorawan_mac_request_mask_t mask = 0;
 
 	pending_uplink_type = type;
+	pending_uplink_id = id;
 	uplink_pending = true;
 	if ((requests & RZI_LORAWAN_UPLINK_LINK_CHECK) != 0U) {
 		mask |= SMTC_MODEM_LORAWAN_MAC_REQ_LINK_CHECK;
@@ -94,6 +96,7 @@ static void publish_txdone(const smtc_modem_event_t *source)
 	}
 	uplink_pending = false;
 	result->txdone.message_type = pending_uplink_type;
+	result->txdone.id = pending_uplink_id;
 	switch (status) {
 	case SMTC_MODEM_EVENT_TXDONE_CONFIRMED:
 		result->txdone.status = RZI_LORAWAN_EVENT_TXDONE_CONFIRMED;

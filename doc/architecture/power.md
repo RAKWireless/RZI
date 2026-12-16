@@ -161,9 +161,9 @@ Each matching `rzi_power_lock_put()` releases one. RZI tracks counts by
 owner so a mismatched release fails instead of unlocking somebody else's
 reference.
 Storage aborts before a write/delete when its reference cannot be acquired.
-Automatic Class C protection uses the [board policy](../api/power.md#pm-locks),
-independently of explicit lock references. Class changes and network leave
-serialize the update so a repeated notification cannot take a second reference.
+Class C holds one [all-state PM lock](../api/power.md#pm-locks) independently
+of the runtime switch and explicit lock references. RZI serializes class
+changes and network leave so repeated notifications cannot add extra locks.
 Without `CONFIG_PM`, only reference counts are tracked; these references
 do not restrict ordinary CPU idle or device runtime PM.
 

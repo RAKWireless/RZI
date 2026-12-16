@@ -201,11 +201,13 @@ ZTEST(rzi_lorawan_fuota, test_session_and_image_access)
 			.payload.state = RZI_LORAWAN_PHASE_JOINED,
 		});
 	}
+	zassert_false(rzi_fuota_uplink_allowed());
 	fake_sink(&done);
 	k_sem_give(&callback_release);
 	wait_for(2);
 	zassert_ok(atomic_get(&stats.wait_result));
 	zassert_equal(atomic_get(&stats.state), RZI_FUOTA_STATE_COMPLETE);
+	zassert_true(rzi_fuota_uplink_allowed());
 	zassert_ok(atomic_get(&stats.complete));
 	zassert_equal(k_sem_take(&keepalive, K_MSEC(1100)), -EAGAIN);
 	zassert_ok(rzi_fuota_get_status(&status));
@@ -215,7 +217,9 @@ ZTEST(rzi_lorawan_fuota, test_session_and_image_access)
 	zassert_mem_equal(image, fake_image, sizeof(fake_image));
 	zassert_ok(rzi_lorawan_set_class(RZI_LORAWAN_CLASS_C));
 	zassert_equal(rzi_fuota_apply(), -RZI_ERR_NOT_SUPPORTED);
-	wait_for(2); /* Applying, then back to complete. */
+	wait_for(3); /* INSTALLING, FAILED and the installation error callback. */
+	zassert_equal(atomic_get(&stats.state), RZI_FUOTA_STATE_FAILED);
+	zassert_equal(atomic_get(&stats.complete), -RZI_ERR_NOT_SUPPORTED);
 	zassert_ok(rzi_lorawan_leave());
 	wait_for(1);
 	zassert_ok(rzi_fuota_get_status(&status));

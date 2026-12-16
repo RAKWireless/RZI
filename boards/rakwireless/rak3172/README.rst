@@ -22,7 +22,7 @@ RAK's module datasheet distinguishes the standard, T, and F versions:
 https://docs.rakwireless.com/product-categories/wisduo/rak3172-module/datasheet/
 
 The internal ``st,stm32wl-subghz-radio`` remains on SUBGHZSPI. The variant
-explicitly defines the validated RF switch settings:
+inherits its RF switch settings from Zephyr's ``arm/rakwireless/rak3172.dtsi``.
 PC13 is high for TX, PB8 is high for RX, and both are low when idle.
 The RFO_HP path and 22 dBm hardware PA limit are retained. PB8 must not
 be treated as the always-enabled antenna control used by RAK3172-F.
@@ -72,7 +72,7 @@ layout defined in ``rak3172-rzi-partitions.dtsi``:
 * Settings: 8 KiB at 0x3c000.
 * LoRa Basics Modem context: a separate 8 KiB at 0x3e000.
 
-Sysbuild selects ``MCUBOOT_MODE_SINGLE_APP``. There is no ``image-1`` and
+The samples select ``MCUBOOT_MODE_SINGLE_APP``. There is no ``image-1`` and
 no FUOTA. Both MCUboot and the application use the same variant DTS.
 Changing from the upstream dual-slot map requires a full erase and a
 matching merged bootloader/application image; existing NVM is not preserved.
@@ -87,13 +87,15 @@ patches over local module changes just to select this board.
 Build
 -----
 
+Enable MCUboot and merged HEX output in the application's ``sysbuild.conf``.
+The RZI variant defaults to single-slot mode in its board ``Kconfig.sysbuild``.
+Use ``sysbuild/mcuboot.conf`` in the application to select the same boot
+settings as the official samples. See ``doc/architecture/boot.md``.
 From a customer workspace with the RZI module present::
 
    west build --sysbuild -b rak3172/stm32wle5xx/rzi \
      -d build/app-rak3172-rzi app
 
-The application uses ``boards/rak3172_stm32wle5xx_rzi.conf`` to disable
-USB CDC and ``boards/rak3172_stm32wle5xx_rzi.overlay`` for credentials.
 Flash ``build/app-rak3172-rzi/merged_rak3172_stm32wle5xx_rzi.hex``.
 No explicit ``BOARD_ROOT`` is needed because RZI exports it as a module.
 
@@ -102,7 +104,9 @@ The AT sample has its own physical-UART configuration::
    west build --sysbuild -b rak3172/stm32wle5xx/rzi \
      -d build/at-rak3172-rzi rzi/samples/at
 
-The SDK periodical uplink sample is also listed for this target::
+The SDK periodical uplink sample uses ``app.overlay`` for credentials.
+Use an application-specific extra overlay to provide local credentials.
+Build the sample for this target::
 
    west build --sysbuild -b rak3172/stm32wle5xx/rzi \
      -d build/uplink-rak3172-rzi rzi/samples/lorawan/periodical_uplink

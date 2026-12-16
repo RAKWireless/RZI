@@ -15,11 +15,15 @@ rzi/
 └── zephyr/
     ├── patches.yml
     └── patches/
+        ├── mcuboot/
+        │   ├── 0001-log-scratch-swap-progress.patch
+        │   └── 0002-report-fuota-test-signature-failure.patch
         ├── usp/
         │   ├── 0001-export-secure-element-session-keys.patch
         │   ├── 0002-ral-sx126x-frequency-limits.patch
         │   ├── 0003-user-channel-mask.patch
         │   ├── 0004-reuse-license-annotations.patch
+        │   ├── 0005-fuota-session-hooks.patch
         │   └── 0015-optional-certification-and-test-mode.patch
         ├── usp_zephyr/
         │   ├── 0005-stm32wl-subghz-radio.patch
@@ -29,7 +33,8 @@ rzi/
         │   ├── 0013-gate-2g4-region-on-radio-support.patch
         │   ├── 0014-usp-idle-until-init.patch
         │   ├── 0016-optional-certification-and-test-mode.patch
-        │   └── 0017-context-erase-follows-device-page.patch
+        │   ├── 0017-context-erase-follows-device-page.patch
+        │   └── 0018-sx126x-sleep-at-init.patch
         └── zephyr/
             ├── 0009-stm32wl-locked-pm-resume.patch
             ├── 0010-stm32-spi-resume-config.patch
@@ -63,6 +68,9 @@ every default channel mask (join, the post-join defaults, and the CN470
 session plan). It also makes the US915/AU915 channel rotation ignore disabled
 channels; otherwise a mask stalls the rotation. A network LinkADRReq and the
 ADR back-off still replace the mask until the next join, as LoRaWAN requires.
+`usp/0005` lets RZI register fragmentation session hooks. The v1 package
+calls the setup hook before accepting a descriptor, and stores reconstructed
+bytes through the registered read/write hooks instead of `CONTEXT_FUOTA`.
 `usp/0004` and `usp_zephyr/0007` add a `REUSE.toml` to each module so that
 `west spdx` records licenses and copyrights for Semtech sources, which carry
 the Clear BSD text without SPDX tags; see [sbom.md](../development/sbom.md).
@@ -83,7 +91,8 @@ gate the LoRaWAN certification package and radio test mode on
 sizes the LoRaWAN context read-modify-write buffer to at least 4 KiB and erases
 the page reported by the flash device that holds the context partition. The
 internal STM32WL page is 2 KiB, which an MX25L400 rejects because its sector
-is 4 KiB. `zephyr/0012` drains
+is 4 KiB. `usp_zephyr/0018` puts external SX126x radios into warm-start sleep
+in `sx126x_init()`, as `0005` does for the STM32WL. `zephyr/0012` drains
 the LPUART FIFO after STOP, before the PM core restores clocks. Apply it
 after `0009`. `zephyr/0013` keeps the kernel clock of a `wakeup-source` UART
 enabled across STOP when `CONFIG_PM` is on. Gating that clock drops the waking

@@ -494,8 +494,9 @@ Status: implemented coordination API; MCUboot product profile remains optional.
 
 ```text
 Network server -> backend FUOTA packages -> RZI state/events
-  -> reconstructed image -> flash_img copy to slot1
-  -> MCUboot validation and installation after reboot
+  -> reassembly into the partition selected by the fragmentation descriptor
+  -> slot1: MCUboot validation and installation after reboot
+  -> fuota_delta: restore the signed image to slot1 for MCUboot validation
 ```
 
 RZI owns update state and public events. The backend owns supported LoRaWAN
@@ -627,7 +628,7 @@ pass does not replace RF and power measurements.
 | Configuration | AT consumes RZI storage API | Add schema version and migrations |
 | Backend context | USP HAL owns it | Preserve backend ownership |
 | Power | Coordinator and automatic service PM locks implemented | Hardware current targets and Class B |
-| FUOTA | Coordination API and USP/LBM packages; the application calls `rzi_fuota_apply()` | Signed image CI |
+| FUOTA | Coordination API and USP/LBM packages; status exchange and automatic installation | Signed image CI |
 | C++ RUI | Arduino Core has an OTAA facade | ADR / P2P / full system API still pending |
 | API/ABI version | Canonical SDK version API exists | Define ABI policy before 1.0 |
 

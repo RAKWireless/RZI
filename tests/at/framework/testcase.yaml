@@ -21,6 +21,19 @@ tests:
     extra_configs:
       - CONFIG_RZI_LORA=y
       - CONFIG_RZI_AT_COMMAND_LORA=y
+  rzi.at.framework.nvm:
+    tags:
+      - rzi
+      - at
+    platform_allow:
+      - native_sim/native/64
+    integration_platforms:
+      - native_sim/native/64
+    extra_configs:
+      - CONFIG_RZI_AT_NVM=y
+      - CONFIG_FLASH=y
+      - CONFIG_SETTINGS_NVS=y
+      - CONFIG_MAIN_STACK_SIZE=4096
   rzi.at.framework.power:
     tags:
       - rzi

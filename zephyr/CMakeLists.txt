@@ -7,11 +7,21 @@ zephyr_sources_ifdef(CONFIG_RZI_MCUBOOT_RESET_CAUSE
 
 zephyr_sources_ifdef(CONFIG_RZI_DFU_1200 ${ZEPHYR_CURRENT_MODULE_DIR}/src/boot/dfu_1200.c)
 
-if(CONFIG_RZI AND CONFIG_RZI_MCUBOOT AND NOT SYSBUILD)
-  message(FATAL_ERROR
-    "CONFIG_RZI_MCUBOOT requires sysbuild so MCUboot is built and merged. "
-    "Use: west build -b <rzi-board> --sysbuild <app>. "
-    "Flash the merged image from the build directory, not zephyr.hex.")
+if(CONFIG_RZI_MCUBOOT_FUOTA_RESULT)
+  zephyr_include_directories(${ZEPHYR_CURRENT_MODULE_DIR}/include)
+  zephyr_sources(${ZEPHYR_CURRENT_MODULE_DIR}/src/boot/fuota_handoff.c)
+endif()
+
+if(CONFIG_RZI AND CONFIG_RZI_MCUBOOT)
+  if(NOT SYSBUILD)
+    message(FATAL_ERROR
+      "CONFIG_RZI_MCUBOOT requires sysbuild. "
+      "Use west build -b <rzi-board> --sysbuild <app>.")
+  elseif(NOT CONFIG_BOOTLOADER_MCUBOOT)
+    message(FATAL_ERROR
+      "CONFIG_RZI_MCUBOOT requires MCUboot. Set SB_CONFIG_BOOTLOADER_MCUBOOT=y "
+      "in the application's sysbuild.conf.")
+  endif()
 endif()
 
 if(CONFIG_RZI_USP AND (CONFIG_LORA OR CONFIG_LORAWAN))

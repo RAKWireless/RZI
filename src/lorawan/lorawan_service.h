@@ -24,6 +24,9 @@ struct rzi_lorawan_service {
 	void (*on_event)(const struct rzi_lorawan_backend_event *event);
 };
 
+/** Submit a service event to the dispatcher. Retry on -RZI_ERR_BUSY. */
+int rzi_lorawan_service_post(const struct rzi_lorawan_backend_event *event);
+
 /** Snapshot for rejecting stale work. Use acquire for a modem operation. */
 bool rzi_lorawan_session_is_current(uint32_t generation);
 

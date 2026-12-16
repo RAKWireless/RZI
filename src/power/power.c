@@ -19,43 +19,20 @@
 /* Helpers ending in _locked require the caller to hold power_policy_lock. */
 K_MUTEX_DEFINE(power_policy_lock);
 
-/* One native all-state PM lock for the runtime switch, plus lock references. */
+/* The runtime switch and Class C each own one independent all-state lock. */
 static bool pm_disable_lock_held;
 static bool class_c_active;
 static uint8_t power_lock_refs[RZI_POWER_LOCK_COUNT];
-
-#define CLASS_C_PM_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(rakwireless_class_c_pm)
-BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(rakwireless_class_c_pm) <= 1);
-
-#if defined(CONFIG_PM) && DT_NODE_EXISTS(CLASS_C_PM_NODE)
-#if DT_NODE_HAS_PROP(CLASS_C_PM_NODE, blocked_states)
-static PM_STATE_CONSTRAINTS_LIST_DEFINE(CLASS_C_PM_NODE, blocked_states);
-static struct pm_state_constraints class_c_states =
-	PM_STATE_CONSTRAINTS_GET(CLASS_C_PM_NODE, blocked_states);
-#else
-/* An explicit empty policy means every board sleep state is compatible. */
-static struct pm_state_constraints class_c_states;
-#endif
-#endif
 
 void rzi_power_set_class_c_active(bool active)
 {
 	k_mutex_lock(&power_policy_lock, K_FOREVER);
 	if (active != class_c_active) {
-#if defined(CONFIG_PM) && DT_NODE_EXISTS(CLASS_C_PM_NODE)
-		if (active) {
-			pm_policy_state_constraints_get(&class_c_states);
-		} else {
-			pm_policy_state_constraints_put(&class_c_states);
-		}
-#else
-		/* No board policy: preserve the existing protection. */
 		if (active) {
 			pm_policy_state_all_lock_get();
 		} else {
 			pm_policy_state_all_lock_put();
 		}
-#endif
 		class_c_active = active;
 	}
 	k_mutex_unlock(&power_policy_lock);

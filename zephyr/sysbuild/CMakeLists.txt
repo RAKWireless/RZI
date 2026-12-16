@@ -4,7 +4,9 @@
 # Propagate the same boot-mode address to both images, including upstream board variants.
 function(rzi_dfu_fragment variable fragment)
   set(files "$CACHE{${variable}}")
-  list(REMOVE_ITEM files "${fragment}" ${ARGN})
+  # The former RAK3372-F board hook cached absolute paths without ../ components.
+  get_filename_component(absolute_fragment "${fragment}" ABSOLUTE)
+  list(REMOVE_ITEM files "${fragment}" "${absolute_fragment}")
   if(SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU)
     list(APPEND files "${fragment}")
   endif()
@@ -22,10 +24,8 @@ function(rzi_pre_cmake)
   endif()
   set(dir "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
   set(board_dir "${dir}/../../boards/rakwireless/${SB_CONFIG_BOARD}")
-  # Drop the former RAK3372-F overlay path from existing sysbuild caches.
-  set(old_overlay "${dir}/../../boards/rakwireless/rak3372_f/mcuboot-dfu-retained-sram.dtsi")
   foreach(image IN ITEMS ${DEFAULT_IMAGE} mcuboot)
-    rzi_dfu_fragment(${image}_EXTRA_DTC_OVERLAY_FILE "${board_dir}/dfu.overlay" "${old_overlay}")
+    rzi_dfu_fragment(${image}_EXTRA_DTC_OVERLAY_FILE "${board_dir}/dfu.overlay")
   endforeach()
   if(EXISTS "${board_dir}/mcuboot-dfu.overlay")
     rzi_dfu_fragment(mcuboot_EXTRA_DTC_OVERLAY_FILE "${board_dir}/mcuboot-dfu.overlay")

@@ -1,12 +1,14 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
 /* SPDX-License-Identifier: Apache-2.0 */
 
-/* Reserve an aligned block in SRAM1 for both images. SRAM1 survives NRST. */
-dfu_memory: &sram0 {
-	reg = <0x20000000 0x20>;
-};
+dfu_memory: &sram0 {};
 
 #include <rakwireless/rzi_dfu_boot_mode.dtsi>
+
+/* Keep the existing eight-byte record ahead of the FUOTA handoff. */
+&dfu_boot_mode {
+	reg = <0x0 0x8>;
+};
 
 &dfu_memory {
 	retainedmem {
@@ -20,20 +22,7 @@ dfu_memory: &sram0 {
 };
 
 / {
-	chosen {
-		zephyr,sram = &dfu_sram;
-	};
-
-	dfu_sram: memory@20000020 {
-		compatible = "mmio-sram";
-		reg = <0x20000020 0xffe0>;
-	};
-
 	zephyr,user {
 		rzi-dfu-rx-gpios = <&gpioa 3 GPIO_ACTIVE_HIGH>;
-	};
-
-	aliases {
-		mcuboot-led0 = &led2;
 	};
 };

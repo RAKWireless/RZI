@@ -1,0 +1,108 @@
+From: rzi <patches@rzi.local>
+Date: Wed, 9 Dec 2026 00:00:00 +0000
+Subject: [PATCH] Report FUOTA TEST signature rejection to the application
+
+Record a failed cryptographic signature check before removing the secondary
+image. Mark TEST attempts in the board's retained SRAM handoff so the
+application can associate the boot and failure reason with its FUOTA journal.
+
+---
+diff --git a/boot/bootutil/src/bootutil_priv.h b/boot/bootutil/src/bootutil_priv.h
+index 3b93190d..9d188b61 100644
+--- a/boot/bootutil/src/bootutil_priv.h
++++ b/boot/bootutil/src/bootutil_priv.h
+@@ -276,6 +276,9 @@ struct boot_loader_state {
+ 
+     uint8_t swap_type[BOOT_IMAGE_NUMBER];
+     uint32_t write_sz[BOOT_IMAGE_NUMBER];
++#if defined(CONFIG_RZI_MCUBOOT_FUOTA_RESULT)
++    bool signature_failed;
++#endif
+ 
+ #if defined(MCUBOOT_SWAP_USING_OFFSET)
+     uint32_t secondary_offset[BOOT_IMAGE_NUMBER];
+diff --git a/boot/bootutil/src/image_validate.c b/boot/bootutil/src/image_validate.c
+index 76ddc98d..7c1d77e4 100644
+--- a/boot/bootutil/src/image_validate.c
++++ b/boot/bootutil/src/image_validate.c
+@@ -216,6 +216,9 @@ bootutil_img_validate(struct boot_loader_state *state,
+     uint32_t img_sz;
+ #ifdef EXPECTED_SIG_TLV
+     FIH_DECLARE(valid_signature, FIH_FAILURE);
++#if defined(CONFIG_RZI_MCUBOOT_FUOTA_RESULT)
++    bool signature_checked = false;
++#endif
+ #ifndef MCUBOOT_BUILTIN_KEY
+     int key_id = -1;
+ #else
+@@ -434,6 +437,9 @@ bootutil_img_validate(struct boot_loader_state *state,
+             FIH_CALL(bootutil_verify_sig, valid_signature, (void *)(base + flash_area_get_off(fap)),
+                      hdr->ih_hdr_size + hdr->ih_img_size + hdr->ih_protect_tlv_size,
+                      buf, len, key_id);
++#endif
++#if defined(CONFIG_RZI_MCUBOOT_FUOTA_RESULT)
++            signature_checked = true;
+ #endif
+             key_id = -1;
+             break;
+@@ -565,6 +571,11 @@ bootutil_img_validate(struct boot_loader_state *state,
+     rc = FIH_NOT_EQ(valid_signature, FIH_SUCCESS);
+ #endif
+ #ifdef EXPECTED_SIG_TLV
++#if defined(CONFIG_RZI_MCUBOOT_FUOTA_RESULT)
++    if (state != NULL && signature_checked && FIH_NOT_EQ(valid_signature, FIH_SUCCESS)) {
++        state->signature_failed = true;
++    }
++#endif
+     FIH_SET(fih_rc, valid_signature);
+ #endif
+ #ifdef MCUBOOT_HW_ROLLBACK_PROT
+diff --git a/boot/bootutil/src/loader.c b/boot/bootutil/src/loader.c
+index 11c221f8..75c05ab7 100644
+--- a/boot/bootutil/src/loader.c
++++ b/boot/bootutil/src/loader.c
+@@ -51,6 +51,9 @@
+ #include "bootutil/boot_hooks.h"
+ #include "bootutil/mcuboot_status.h"
+ #include "bootutil_loader.h"
++#if defined(CONFIG_RZI_MCUBOOT_FUOTA_RESULT)
++#include <rzi/boot/fuota_handoff.h>
++#endif
+ 
+ #ifdef MCUBOOT_ENC_IMAGES
+ #include "bootutil/enc_key.h"
+@@ -548,6 +551,9 @@ boot_validate_slot(struct boot_loader_state *state, int slot,
+     struct image_header *hdr;
+     FIH_DECLARE(fih_rc, FIH_FAILURE);
+ 
++#if defined(CONFIG_RZI_MCUBOOT_FUOTA_RESULT)
++    state->signature_failed = false;
++#endif
+     BOOT_LOG_DBG("boot_validate_slot: slot %d, expected_swap_type %d",
+                  slot, expected_swap_type);
+ 
+@@ -648,6 +654,12 @@ boot_validate_slot(struct boot_loader_state *state, int slot,
+ check_validity:
+ #endif
+     if (FIH_NOT_EQ(fih_rc, FIH_SUCCESS)) {
++#if defined(CONFIG_RZI_MCUBOOT_FUOTA_RESULT)
++        if (slot == BOOT_SLOT_SECONDARY && expected_swap_type == BOOT_SWAP_TYPE_TEST &&
++                state->signature_failed) {
++            rzi_fuota_boot_signature_failed();
++        }
++#endif
+ #if !defined(__BOOTSIM__)
+         BOOT_LOG_ERR("Image in the %s slot is not valid!",
+                      (slot == BOOT_SLOT_PRIMARY) ? "primary" : "secondary");
+@@ -736,6 +748,11 @@ boot_validated_swap_type(struct boot_loader_state *state,
+ 
+     swap_type = boot_swap_type_multi(BOOT_CURR_IMG(state));
+     if (BOOT_IS_UPGRADE(swap_type)) {
++#if defined(CONFIG_RZI_MCUBOOT_FUOTA_RESULT)
++        if (swap_type == BOOT_SWAP_TYPE_TEST) {
++            rzi_fuota_boot_test_started();
++        }
++#endif
+         /* Boot loader wants to switch to the secondary slot.
+          * Ensure image is valid.
+          */
