@@ -1,19 +1,17 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless
 # SPDX-License-Identifier: Apache-2.0
 
-source "$(ZEPHYR_BASE)/share/sysbuild/Kconfig"
-
+# Keep the legacy opt-out ahead of the board default. An explicit value for
+# SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU still takes precedence over both defaults.
 config RZI_FUOTA_SERIAL_DFU
-	bool "MCUboot serial DFU recovery on RAK3372-F"
+	bool "MCUboot serial DFU recovery on RAK3372-F (legacy)"
 	default y
 	depends on BOOTLOADER_MCUBOOT && BOARD_RAK3372_F
 	help
-	  Set the default for the common MCUboot serial recovery option when
-	  building the FUOTA sample.
+	  Older builds can still disable serial recovery with this option.
+	  New builds should set SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU directly.
 
 configdefault RZI_MCUBOOT_SERIAL_DFU
-	default RZI_FUOTA_SERIAL_DFU if BOARD_RAK3372_F
+	default n if BOARD_RAK3372_F && !RZI_FUOTA_SERIAL_DFU
 
-config RZI_FUOTA_BOOT_RESULT
-	def_bool y
-	depends on BOOTLOADER_MCUBOOT && BOARD_RAK3372_F
+source "$(ZEPHYR_BASE)/share/sysbuild/Kconfig"

@@ -55,7 +55,7 @@ locks. Acquiring a reference does not wait for other owners to release theirs.
 | PM lock | Owner |
 |---|---|
 | `APP` | Application |
-| `LORAWAN` | Class C only |
+| `LORAWAN` | Class C reception; the mask also includes explicit references |
 | `FLASH` | Storage writes/deletes; FUOTA transfer/apply |
 | `TRANSPORT` | Application during a transport session |
 | `UPDATE` | Application during a dedicated update session |
@@ -66,6 +66,12 @@ reference returns `-RZI_ERR_INVALID`; a full owner count returns
 `-RZI_ERR_NO_RESOURCE`. Without `CONFIG_PM`, only reference counts are tracked.
 `CONFIG_RZI_POWER=y` enables automatic service ownership;
 Class A join/send does not take a PM lock for the whole radio exchange.
+
+USP manages radio RX. With system PM enabled, RZI holds one all-state PM
+lock during Class C reception on every board. This blocks STOP1 and STOP2
+on RAK3172 and RAK3372-F. Ordinary CPU idle remains available.
+Leaving Class C or leaving the network releases only the automatic lock.
+Explicit lock references remain in effect until their owners release them.
 
 ## Thread sleep
 

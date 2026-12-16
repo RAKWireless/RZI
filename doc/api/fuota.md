@@ -3,12 +3,10 @@
 Status: implemented
 
 RZI owns update state, image read, and optional MCUboot installation. Clock
-Synchronization, Remote Multicast Setup, and Fragmentation stay in the
-selected backend. Independent GenAppKey multicast is complete only on
-USP/LBM.
+Synchronization, Remote Multicast Setup, and Fragmentation run in LoRa
+Basics Modem, which supports a separate GenAppKey for multicast.
 
 See also: [lorawan-backends.md](backends.md),
-[lorawan-backend-zephyr.md](zephyr-backend.md),
 [boot.md](../architecture/boot.md).
 
 `CONFIG_RZI_LORAWAN_FUOTA` depends on `CONFIG_RZI_MCUBOOT_DUAL_SLOT` when
@@ -22,8 +20,8 @@ with `rzi_fuota_register_callbacks()`. Protocol and reassembly run
 automatically when `CONFIG_RZI_LORAWAN_FUOTA=y`:
 
 ```text
-rzi_lorawan_init() -> automatic rzi_fuota_init()
-  -> READY -> application requests OTAA join -> JOINED
+rzi_init() -> automatic rzi_fuota_init()
+  -> init returns -> application requests OTAA join -> JOINED
   -> start ALCSync and request MAC DeviceTime
   -> periodic uplink (ChirpStack advances unicast steps from this)
   -> FPort 202 / 200 / 201 handled transparently by the backend
@@ -41,6 +39,15 @@ rzi_lorawan_init() -> automatic rzi_fuota_init()
   -> accepted full image: request MCUboot TEST; delta: restore slot1, then request MCUboot TEST
   -> reboot; normal application and log uplinks resume on the new boot
 ```
+
+The two time sources are intentional: LBM uses valid MAC DeviceTime for
+multicast scheduling when available and otherwise uses ALCSync time. RZI
+logs the two synchronization results separately.
+
+If a JOINED subscriber leaves the network, FUOTA skips clock synchronization
+for that session. Leave does not wait for FUOTA callbacks to return. The
+dispatcher resets FUOTA to IDLE when it processes the leave notification.
+Pending keepalives cannot send on a new session before its JOINED is handled.
 
 This flow uses the optional `process_needed` callback. Sample main calls
 `rzi_fuota_process()` when woken. While waiting for the window to end, the
@@ -61,9 +68,10 @@ radio delays the final action. During this Class C exchange, a standalone FPort 
 status request on unicast RXC schedules the fragmentation task immediately.
 The task submits the status answer for timed TX 200 ms after launch.
 
-For incomplete reception, original Class A uses the same polling window before
-reporting failure. Original Class C reports failure upon closing the multicast
-window. In both cases the device continues operating.
+Incomplete reception also enters the status exchange. When it ends, the
+sample saves the failure, requests a reboot without a swap and reports the
+result after rejoining. If persistence fails, the service stays up and
+reports the error to the application.
 
 Provision AppKey with `rzi_lorawan_set_app_key()` and the separate
 ChirpStack Gen App Key with `rzi_lorawan_set_gen_app_key()`. On USP,
@@ -76,7 +84,7 @@ private backend join configurations.
    - Application Layer Clock Synchronization **v1**
    - Remote Multicast Setup **v1**
    - Fragmented Data Block Transport **v1**
-2. Set Expected uplink interval to 5–10 seconds. ChirpStack checks unicast
+2. Match the expected uplink interval to the application (15 seconds for this sample). ChirpStack checks unicast
    step completion on that interval; a longer interval looks like a stall
    in Multicast Setup. For fragmentation-status acceptance testing, use a
    dedicated 15-second profile and record the actual interval with the result.
@@ -135,8 +143,8 @@ partition is no longer the firmware image store.
 The decoder caps one session at `FRAG_MAX_NB` fragments of at most
 `FRAG_MAX_SIZE` bytes, and the number of lost fragments at
 `FRAG_MAX_REDUNDANCY`. The sample sets these to 4438, 242 bytes and 200
-fragments. On EU868 that accepts one 208 KiB image at DR2 (48-byte
-fragments), DR3 (112) and DR4 (219). The 200-fragment redundancy cap is
+fragments. On EU868 the fragment sizes are 48 bytes at DR2, 112 at DR3 and 219 at DR4.
+The padded span must fit the partition, including any package trailer. The 200-fragment redundancy cap is
 about 20% of a DR4 session, 10% of DR3 and 4.5% of DR2; a 20% cap at DR2
 does not fit in 64 KB RAM. A slot1 upload must be a signed MCUboot image.
 The service derives the logical image or patch length from its format, reads
@@ -153,7 +161,12 @@ selected for that session.
 `rak3172/stm32wle5xx/rzi` is single-slot (no `image-1`), so
 `CONFIG_RZI_LORAWAN_FUOTA` cannot be selected. `rak3372_f` places
 `image-1` on the on-module MX25L400 (208 KiB, same size as `image-0`).
-RAK3372-F defaults to MCUboot scratch swap. A whole-image upgrade needs
+RAK3372-F defaults to MCUboot scratch swap. By default, `rzi_init()` confirms
+a trial image after service initialization. The FUOTA sample sets
+`CONFIG_RZI_MCUBOOT_DEFER_CONFIRM=y` to reconcile the update journal and
+join the network before confirming the trial. A reset before confirmation
+allows MCUboot to restore the previous image.
+A whole-image upgrade needs
 enough fragments for the signed image and must fit in the secondary slot
 with the MCUboot trailer. If the installed bootloader or partition layout
 is unknown, use the matching merged image before testing updates.
@@ -167,6 +180,9 @@ See `include/rzi/lorawan/fuota.h`:
 - `rzi_fuota_process()` (application thread, after a `process_needed` wake)
 - `rzi_fuota_init()`
 - `rzi_fuota_get_status()`
+- `rzi_fuota_get_round()`
+- `rzi_fuota_set_device_code()`
+- `rzi_fuota_plain_reboot_pending()`
 - `rzi_fuota_set_expected_size()` (optional override; the backend reports
   reassembly length, and MCUboot images are measured automatically)
 - `rzi_fuota_read_image()`

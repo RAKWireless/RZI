@@ -14,8 +14,9 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
 
-#include <rzi/at/at.h>
 #include <rzi/lorawan/lorawan.h>
+
+#include "../../at_priv.h"
 
 /** Last application downlink retained for AT+RECV. */
 struct rzi_at_lorawan_last_downlink {
@@ -31,48 +32,16 @@ struct rzi_at_lorawan_last_downlink {
 
 /** Process-wide state owned by the LoRaWAN AT command package. */
 struct rzi_at_lorawan_context {
-	/** True while the public LoRaWAN service is active. */
-	bool service_active;
-	/** Defers the first join until backend readiness. */
-	atomic_t join_pending;
-	/** Device class selected by AT+CLASS. */
-	enum rzi_lorawan_class device_class;
 	/** Last confirmed-uplink result exposed by AT+CFS. */
-	atomic_t confirmation_status;
-	/** Confirmation mode captured for the outstanding uplink. */
-	atomic_t tx_confirmed;
-	/** Protects retained downlink state. */
-	struct k_mutex state_lock;
+	atomic_t last_confirmed_uplink_acked;
+	/** Serialize DOWNDATA updates with AT+RECV reads. */
+	struct k_mutex last_downlink_lock;
 	/** Most recent unread application downlink. */
 	struct rzi_at_lorawan_last_downlink last_downlink;
 };
 
-/** One cohesive group of LoRaWAN AT command descriptors. */
-struct rzi_at_lorawan_command_group {
-	/** Static-lifetime command descriptor array. */
-	const struct rzi_at_command *commands;
-	/** Number of descriptors in commands. */
-	size_t count;
-};
-
 /** Shared package state. */
 extern struct rzi_at_lorawan_context rzi_at_lorawan_context;
-/** Key and identifier command descriptors. */
-extern const struct rzi_at_lorawan_command_group rzi_at_lorawan_key_id_group;
-/** Join and application-data command descriptors. */
-extern const struct rzi_at_lorawan_command_group rzi_at_lorawan_join_send_group;
-/** Network management command descriptors. */
-extern const struct rzi_at_lorawan_command_group rzi_at_lorawan_network_management_group;
-/** Supplementary channel-plan command descriptors. */
-extern const struct rzi_at_lorawan_command_group rzi_at_lorawan_supplementary_group;
-/** Runtime information command descriptors. */
-extern const struct rzi_at_lorawan_command_group rzi_at_lorawan_information_group;
-/** Class B command descriptors. */
-extern const struct rzi_at_lorawan_command_group rzi_at_lorawan_class_b_group;
-/** Multicast command descriptors. */
-extern const struct rzi_at_lorawan_command_group rzi_at_lorawan_multicast_group;
-/** Certification command descriptors. */
-extern const struct rzi_at_lorawan_command_group rzi_at_lorawan_certification_group;
 
 /** Convert an exact-length hexadecimal string into bytes. */
 int rzi_at_lorawan_hex_to_bin(const char *hex, uint8_t *out, size_t out_len);
@@ -86,8 +55,14 @@ int rzi_at_lorawan_parse_long(const char *argument, long *value);
 /** Parse a 0/1 boolean command argument. */
 int rzi_at_lorawan_parse_bool(const char *argument, bool *value);
 
-/** Apply AT+CLASS after the LoRaWAN service becomes active. */
-int rzi_at_lorawan_apply_class(void);
+/** Read the preselected class before activation or the current class once joined. */
+int rzi_at_lorawan_get_class(enum rzi_lorawan_class *device_class);
+
+/** Save a class for the next join or apply it immediately if already joined. */
+int rzi_at_lorawan_set_class(enum rzi_lorawan_class device_class);
+
+/** Set the region while no AT startup or LoRaWAN session is active. */
+int rzi_at_lorawan_set_region(enum rzi_lorawan_region region);
 
 /** Map one RUI3 AT+BAND number to an RZI region. */
 int rzi_at_lorawan_band_to_region(int band, enum rzi_lorawan_region *region);

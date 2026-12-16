@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless
+# SPDX-License-Identifier: Apache-2.0
+
+if BOARD_RAK3172_STM32WLE5XX_RZI
+
+configdefault PM
+	default y if !MCUBOOT
+
+# The idle thread runs the STOP entry and wakeup path.
+configdefault IDLE_STACK_SIZE
+	default 512 if !MCUBOOT
+
+# SysTick stops in STOP. The LSE-clocked RTC counts subseconds until wakeup.
+configdefault COUNTER
+	default y if PM
+
+configdefault COUNTER_RTC_STM32_SUBSECONDS
+	default y if PM
+
+endif

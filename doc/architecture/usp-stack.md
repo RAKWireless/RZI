@@ -60,7 +60,7 @@ RAC users that queue in the same radio planner.
 | Layer | Repository | Example functions | Owns |
 |---|---|---|---|
 | AT commands | rzi | `handle_psend()` | Parsing, `OK` / `ERROR` replies |
-| Services | rzi | `rzi_lorawan_send()`, `rzi_lora_send()` | Validation and state; backend-agnostic (USP, Zephyr, test) |
+| Services | rzi | `rzi_lorawan_send()`, `rzi_lora_send()` | Service validation and state for USP and test backends |
 | Backends | rzi | `usp_send()`, `submit()` | Mapping RZI semantics to Semtech APIs, locking |
 | Platform | rzi | `rzi_usp_lock()`, `modem_event_callback()` | USP init, mutual exclusion with the USP thread, LBM event dispatch |
 | LBM | usp | `smtc_modem_request_uplink()` → `lr1mac_core_payload_send()` | LoRaWAN MAC |
@@ -79,7 +79,7 @@ AT thread: rzi_lorawan_send(port, data, size, type)
   -> rzi_lorawan_backend.base.send()
   -> USP enter / rzi_usp_lock()
   -> smtc_modem_request_uplink()
-  -> success: tx_pending=true
+  -> success: uplink_pending=true
   -> USP finish / unlock / wake engine
   -> return acceptance (AT replies OK)
 
@@ -117,8 +117,8 @@ Radio IRQ -> board callback -> modem HAL -> radio planner IRQ flag
 USP thread:
   RAC handles IRQ -> MAC completion / RX windows
   -> LBM raises TXDONE -> modem_event_callback()
-  -> smtc_modem_get_event() -> backend handle_event()
-  -> clear tx_pending -> publish backend result to fixed queue
+  -> smtc_modem_get_event() -> rzi_lorawan_usp_on_event()
+  -> clear uplink_pending -> publish backend result to fixed queue
 
 RZI dispatcher:
   dequeue -> convert to public event -> subscribers / AT events
@@ -134,9 +134,16 @@ holds around `smtc_modem_run_engine()` and `smtc_rac_run_engine()`, so
 processes newly queued work immediately instead of waiting for its next
 timeout.
 
-`modem_event_callback()` and the handler installed with
-`rzi_usp_set_event_handler()` run in the USP thread with the lock held. They
-must not block on anything that waits for the USP thread.
+During startup, callers wait for the USP thread to finish HAL initialization
+without holding the engine mutex. They then recheck readiness under that
+mutex so only one caller starts RAC and LBM. An already initialized platform
+needs neither the wait nor the lock.
+
+LBM signals its startup RESET inside `smtc_modem_init()`. The platform
+reads it under the same lock, but LoRaWAN does not replay it when started.
+Raw LoRa receives its completions from RAC instead.
+Later LBM events can arrive inside a modem API call or on the engine thread;
+public LoRaWAN callbacks run on the RZI dispatcher in either case.
 
 ## Relation to the usp_zephyr samples
 

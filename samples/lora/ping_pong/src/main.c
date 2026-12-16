@@ -4,12 +4,11 @@
 #include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <rzi/init.h>
 #include <rzi/lora/lora.h>
-#include <rzi/lorawan/lorawan.h>
 
 LOG_MODULE_REGISTER(rzi_ping_pong, LOG_LEVEL_INF);
 
-#define READY_TIMEOUT       K_SECONDS(10)
 #define TX_TIMEOUT_MS       2000
 #define IDLE_LOG_MS         30000
 #define POLL_INTERVAL_MS    5
@@ -21,7 +20,6 @@ LOG_MODULE_REGISTER(rzi_ping_pong, LOG_LEVEL_INF);
 #define FRAME_SIZE          (HEADER_SIZE + 2)
 #define FRAME_COUNTER_INDEX (HEADER_SIZE + 1)
 
-static K_SEM_DEFINE(stack_ready, 0, 1);
 static K_SEM_DEFINE(tx_done, 0, 1);
 static K_SEM_DEFINE(rx_done, 0, 1);
 
@@ -29,21 +27,7 @@ static int tx_error;
 static uint8_t rx_frame[RZI_LORA_MAX_PAYLOAD];
 static size_t rx_size;
 static int16_t rx_rssi_dbm;
-static int8_t rx_snr_quarter_db;
-
-static void on_event(const struct rzi_lorawan_event *event, void *user_data)
-{
-	ARG_UNUSED(user_data);
-	if (event->type == RZI_LORAWAN_EVENT_READY ||
-	    (event->type == RZI_LORAWAN_EVENT_STATE_CHANGED &&
-	     event->state == RZI_LORAWAN_STATE_READY)) {
-		k_sem_give(&stack_ready);
-	}
-}
-
-static const struct rzi_lorawan_callbacks lorawan_callbacks = {
-	.on_event = on_event,
-};
+static int8_t rx_snr_db;
 
 static void on_tx_done(int error, void *user_data)
 {
@@ -52,7 +36,7 @@ static void on_tx_done(int error, void *user_data)
 	k_sem_give(&tx_done);
 }
 
-static void on_rx_done(const uint8_t *data, size_t size, int16_t rssi_dbm, int8_t snr_quarter_db,
+static void on_rx_done(const uint8_t *data, size_t size, int16_t rssi_dbm, int8_t snr_db,
 		       void *user_data)
 {
 	ARG_UNUSED(user_data);
@@ -62,7 +46,7 @@ static void on_rx_done(const uint8_t *data, size_t size, int16_t rssi_dbm, int8_
 	memcpy(rx_frame, data, size);
 	rx_size = size;
 	rx_rssi_dbm = rssi_dbm;
-	rx_snr_quarter_db = snr_quarter_db;
+	rx_snr_db = snr_db;
 	k_sem_give(&rx_done);
 }
 
@@ -102,27 +86,10 @@ static int configure_radio(void)
 	return rzi_lora_set_config(&config);
 }
 
-/* The USP raw LoRa backend runs on the LoRa Basics Modem test API, so the
- * modem must be initialized, but not joined, before rzi_lora_init().
- */
 static int start_radio(void)
 {
-	int rc = rzi_lorawan_register_callbacks(&lorawan_callbacks);
+	int rc = rzi_lora_register_callbacks(&lora_callbacks);
 
-	if (rc != 0) {
-		LOG_ERR("Callback registration failed: %s", rzi_err_str(rc));
-		return rc;
-	}
-	rc = rzi_lorawan_init(RZI_LORAWAN_REGION_EU_868);
-	if (rc != 0) {
-		LOG_ERR("LoRaWAN init failed: %s", rzi_err_str(rc));
-		return rc;
-	}
-	if (k_sem_take(&stack_ready, READY_TIMEOUT) != 0) {
-		LOG_ERR("LoRaWAN ready timed out");
-		return -RZI_ERR_TIMEOUT;
-	}
-	rc = rzi_lora_register_callbacks(&lora_callbacks);
 	if (rc != 0) {
 		LOG_ERR("LoRa callback registration failed: %s", rzi_err_str(rc));
 		return rc;
@@ -132,9 +99,9 @@ static int start_radio(void)
 		LOG_ERR("LoRa config failed: %s", rzi_err_str(rc));
 		return rc;
 	}
-	rc = rzi_lora_init(RZI_LORA_MOD_LORA);
+	rc = rzi_lora_set_modulation(RZI_LORA_MOD_LORA);
 	if (rc != 0) {
-		LOG_ERR("LoRa init failed: %s", rzi_err_str(rc));
+		LOG_ERR("Modulation selection failed: %s", rzi_err_str(rc));
 		return rc;
 	}
 	return 0;
@@ -196,8 +163,8 @@ static void run_manager(void)
 		    wait_for(&rx_done, CONFIG_APP_PING_PONG_RX_TIMEOUT_MS) && frame_is("PONG") &&
 		    rx_frame[FRAME_COUNTER_INDEX] == counter) {
 			++received;
-			LOG_INF("PONG %u: RSSI %d dBm, SNR %d/4 dB (%u received, %u lost)", counter,
-				rx_rssi_dbm, rx_snr_quarter_db, received, lost);
+			LOG_INF("PONG %u: RSSI %d dBm, SNR %d dB (%u received, %u lost)", counter,
+				rx_rssi_dbm, rx_snr_db, received, lost);
 		} else {
 			++lost;
 			LOG_WRN("No PONG for PING %u (%u received, %u lost)", counter, received,
@@ -226,8 +193,7 @@ static void run_subordinate(void)
 			continue;
 		}
 		counter = rx_frame[FRAME_COUNTER_INDEX];
-		LOG_INF("PING %u: RSSI %d dBm, SNR %d/4 dB", counter, rx_rssi_dbm,
-			rx_snr_quarter_db);
+		LOG_INF("PING %u: RSSI %d dBm, SNR %d dB", counter, rx_rssi_dbm, rx_snr_db);
 		k_sleep(K_MSEC(CONFIG_APP_PING_PONG_REPLY_DELAY_MS));
 		if (send_frame("PONG", counter) != 0) {
 			LOG_WRN("PONG %u failed", counter);
@@ -238,6 +204,12 @@ static void run_subordinate(void)
 int main(void)
 {
 	int rc;
+
+	rc = rzi_init();
+	if (rc != 0) {
+		LOG_ERR("rzi_init failed: %s", rzi_err_str(rc));
+		return rc;
+	}
 
 	LOG_INF("RZI LoRa ping-pong: %d Hz, SF%d, %d dBm", CONFIG_APP_PING_PONG_FREQUENCY_HZ,
 		CONFIG_APP_PING_PONG_SPREADING_FACTOR, CONFIG_APP_PING_PONG_TX_POWER_DBM);

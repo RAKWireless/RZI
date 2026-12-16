@@ -37,22 +37,30 @@ extern "C" {
 
 /** Observable FUOTA session states. */
 enum rzi_fuota_state {
-	/** Idle in Class A; no session is configured. */
+	/** Service is not active or the device is not joined. */
 	RZI_FUOTA_STATE_IDLE,
-	/** Clock, multicast group, fragment session or Class C setup. */
-	RZI_FUOTA_STATE_PRECONFIG,
-	/** Class C fragment reception is in progress. */
-	RZI_FUOTA_STATE_RECEIVING,
-	/** Package verification, including optional Class A standby and status exchange. */
-	RZI_FUOTA_STATE_VERIFYING,
-	/** Installing the candidate, including delta restoration and preparation for TEST. */
-	RZI_FUOTA_STATE_INSTALLING,
-	/** New image is running and waiting for confirmation. */
-	RZI_FUOTA_STATE_RUNNING_NEW,
-	/** Result reporting until the uplink is acknowledged. */
-	RZI_FUOTA_STATE_REPORTING,
-	/** The latest session failed. */
+	/** Joined and waiting for a ChirpStack or network-server session. */
+	RZI_FUOTA_STATE_READY,
+	/** A multicast fragment session is active. */
+	RZI_FUOTA_STATE_TRANSFERRING,
+	/** The backend reconstructed a complete firmware image. */
+	RZI_FUOTA_STATE_COMPLETE,
+	/** The latest session failed to reconstruct an image. */
 	RZI_FUOTA_STATE_FAILED,
+	/** Image installation or reboot is in progress. */
+	RZI_FUOTA_STATE_APPLYING,
+	/** Configuration of clock, multicast and fragmentation sessions. */
+	RZI_FUOTA_STATE_PRECONFIG = RZI_FUOTA_STATE_READY,
+	/** Class C fragment reception is in progress. */
+	RZI_FUOTA_STATE_RECEIVING = RZI_FUOTA_STATE_TRANSFERRING,
+	/** Installation includes optional delta restoration and MCUboot TEST. */
+	RZI_FUOTA_STATE_INSTALLING = RZI_FUOTA_STATE_APPLYING,
+	/** Package verification, standby and status exchange. */
+	RZI_FUOTA_STATE_VERIFYING,
+	/** New image awaiting confirmation. */
+	RZI_FUOTA_STATE_RUNNING_NEW,
+	/** Result reporting until acknowledgment. */
+	RZI_FUOTA_STATE_REPORTING,
 };
 
 /** Reason recorded for the latest failed session. The application maps this to FPort 101. */
@@ -88,8 +96,10 @@ struct rzi_fuota_status {
 /**
  * @brief Asynchronous FUOTA callbacks.
  *
- * Callbacks execute in the LoRaWAN dispatcher thread. They must return
- * promptly and must not call @ref rzi_fuota_apply.
+ * Callbacks can run on the dispatcher, the modem thread, or the application
+ * thread driving @ref rzi_fuota_process. The process_needed callback can also
+ * run on the system workqueue. Return promptly and never call @ref rzi_fuota_apply
+ * from a callback.
  *
  */
 struct rzi_fuota_callbacks {
@@ -107,11 +117,13 @@ struct rzi_fuota_callbacks {
 	void *user_data;
 	/** Optional, synchronous thread-context hook after staging and before requesting
 	 * MCUboot TEST. Return zero to proceed or a negative RZI error to abort apply.
-	 * Called without the service mutex. Do not start another apply from this hook. */
+	 * Called without the service mutex. Do not start another apply from this hook.
+	 */
 	int (*prepare_test)(void *user_data);
 	/** Optional hook before a reboot that does not request a slot swap.
 	 * Persist the current failure and return zero to reboot, or a negative
-	 * RZI error to stay up. Called without the service mutex. */
+	 * RZI error to stay up. Called without the service mutex.
+	 */
 	int (*prepare_plain_reboot)(void *user_data);
 	/** Process post-multicast work on the application thread. Wake the application
 	 * thread to call rzi_fuota_process(). This callback can run on the system
@@ -162,7 +174,7 @@ __must_check int rzi_fuota_register_callbacks(const struct rzi_fuota_callbacks *
  * @retval -RZI_ERR_NOT_SUPPORTED The selected backend does not advertise FUOTA.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
- * @note Thread context only. rzi_lorawan_init() initializes this service when
+ * @note Thread context only. rzi_init() initializes this service when
  *       CONFIG_RZI_LORAWAN_FUOTA is enabled.
  */
 __must_check int rzi_fuota_init(void);

@@ -42,15 +42,15 @@ Assign hardware facts and product choices to the correct layer before selecting 
 | Upstream board | Zephyr board DTS | Base peripheral defaults, console, aliases, partitions. |
 | RZI product board | Variant DTS or independent board DTS | Product console/radio choice, driver properties, enabled peripherals, pin conflicts. |
 | Product partitions | Partition DTSI | Boot, image slots, persistent storage. |
-| Bootloader | mcuboot.overlay | MCUboot-specific clock and console differences. |
+| Bootloader | MCUboot `app.overlay` | Selects `boot_partition` for the bootloader image. |
 | Application | app.overlay or board-specific overlay | Application peripherals within physical board/module constraints. |
 
 #### Examples and constraints
 
 - Reuse module definitions such as `arm/rakwireless/rak3172.dtsi`. RZI supplies missing modules such as `rzi_rak3172_f.dtsi` and `rzi_rak3162.dtsi`. Reference the existing `&lora` node.
-- Zephyr LoRa uses `DT_ALIAS(lora0)`; USP uses `DT_CHOSEN(zephyr_lorawan_transceiver)`. Product definitions provide those selections.
+- USP obtains the radio through `DT_CHOSEN(zephyr_lorawan_transceiver)` in the product board definition.
 - RZI variants remove inherited partitions and include the product layout. MCUboot and application share that definition.
-- RAK3372-F applications use MSI; MCUboot uses HSE PLL. MCUboot-specific configuration expresses this difference.
+- On RAK3372-F, MCUboot and the application inherit the module's clock settings.
 - Check system and radio-reference clocks independently. Verify memory connections, capacity, JEDEC ID, and package-specific pinctrl against the hardware revision. See [3.2](#wl-comparison).
 
 <a id="repo-roles"></a>
@@ -88,7 +88,7 @@ Build target: `rak3372_f/stm32wle5xx`. For the periodic-uplink sample:
 
 ```text
 Zephyr SoC DTSI + package pinctrl
-  -> RZI rzi_rak3172_f.dtsi
+  -> RZI rzi_rak3172_f.dtsi + rzi_rak3172_common.dtsi
   -> RZI rak3372_f board DTS + product partitions
   -> selected application overlay
   -> generated zephyr.dts
@@ -98,9 +98,17 @@ Bindings interpret properties by compatible; they are not extra overriding layer
 
 Chosen/alias properties merge individually. A later property replaces the same name; untouched properties remain. Reference existing nodes rather than redeclaring radios.
 
-The [RAK3172 sample overlay](https://github.com/RAKWireless/RZI/blob/main/samples/lorawan/periodical_uplink/boards/rak3172_stm32wle5xx_rzi.overlay) explicitly includes ../app.overlay. Do not assume automatic app.overlay stacking when a board-specific overlay is selected. Board selection chooses the board DTS; application overlays need not include it. Check selected overlay logs and final zephyr.dts.
+On both RAK3172 targets, the periodic-uplink sample loads [app.overlay](https://github.com/RAKWireless/RZI/blob/main/samples/lorawan/periodical_uplink/app.overlay) for its LoRaWAN credentials. The board supplies the console, system timer, RTC wakeup source, and STOP1/STOP2 states.
 
-RAK4631's semtech,sx1262-new binding comes from usp_zephyr. A switch to Zephyr LoRa requires coordinated compatible, properties, and Kconfig changes.
+The RAK3172 and RAK3172-F targets share `rzi_rak3172_common.dtsi` for PA2/PA3, the
+LPUART1 console and AT alias, USART2 exclusion, the LoRaWAN transceiver
+selection, the PB12 RF band strap, SysTick, RTC wake and STOP1/STOP2.
+Each board keeps its own radio wiring and flash layout. MCUboot loads its
+default `app.overlay` on both boards. On RAK3372-F, `rzi_rak3172_f.dtsi`
+selects the 48 MHz MSI for both SYSCLK and the RNG. The radio controls
+the external 32 MHz TCXO independently of the CPU clock.
+
+RAK4631's semtech,sx1262-new binding comes from usp_zephyr.
 
 <a id="boards"></a>
 
@@ -114,10 +122,10 @@ RAK4631's semtech,sx1262-new binding comes from usp_zephyr. A switch to Zephyr L
 | --- | --- | --- | --- |
 | rak4631/nrf52840/rzi | Upstream variant | rak4631.dts; rak4630.dtsi; nRF52840 | RZI partitions, UART1 console, USP radio binding. |
 | rak3172/stm32wle5xx/rzi | Upstream variant | rak3172.dts/dtsi; STM32WLE5CC | RZI partitions, LPUART1, conflicting USART2 disabled, standard RF switch retained. |
-| rak3372_f/stm32wle5xx | Independent | rzi_rak3172_f.dtsi; configured STM32WLE5JC; module SPI NOR | External secondary slot, MCUboot-specific clocks. |
+| rak3372_f/stm32wle5xx | Independent | rzi_rak3172_f.dtsi; configured STM32WLE5JC; module SPI NOR | External secondary slot and scratch partition. |
 | rak3362/nrf54l15/cpuapp | Independent | rzi_rak3162.dtsi; nRF54L15; SX1262 | UART20 console/AT, product partitions. |
 
-RAK4631 adapts semtech,sx1262 to semtech,sx1262-new. The standard RAK3172 variant removes TCXO/DIO2 properties inappropriate for that module or driver. Recheck bindings and Kconfig when switching backends.
+RAK4631 uses the USP `semtech,sx1262-new` binding and inherits the SPI frequency, chip select, reset and busy pins from `rak4630.dtsi`. The standard RAK3172 variant inherits the crystal and RF switch settings from Zephyr's `rak3172.dtsi`.
 
 <a id="wl-comparison"></a>
 
@@ -148,6 +156,6 @@ RAK3372-F uses an independent definition to own module wiring, clocks, and stora
 - Inspect application and MCUboot zephyr.dts for chosen devices, compatible, status, and partitions.
 - Check final .config for backend, binding, and driver agreement.
 - Check selected overlays. Explicitly include shared app.overlay when a board overlay needs it.
-- Use consistent partition definitions. Keep boot-specific clock/console changes in MCUboot configuration.
+- Use consistent partition definitions. RAK3372-F inherits the board's LPUART1 console in both images.
 
 These checks establish build selection, not physical behavior. Record startup, RF, current, and upgrade results per target board.

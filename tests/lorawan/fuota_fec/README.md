@@ -12,7 +12,8 @@ at zero, low bits, bit 31 and multi-bit values. It also drives the real decoder
 with a synthetic 4096-byte image, missing originals and redundancy, then compares
 every output byte against `(37 * offset + 11) & 255`. No modem, radio or board is used.
 
-`replay.bin` contains the 143 Server-generated test packets retained from the
+`replay.hex` stores one hexadecimal record per line. The host runner decodes
+it into a temporary binary file containing the 143 Server-generated test packets retained from the
 2026-11-20 host replay: each record is one length byte plus one TS004 DataFragment
 payload. Parameters are N=128, S=32. The fixture contains only deterministic test
 image/parity bytes, with no keys, device settings or deployment identifiers.

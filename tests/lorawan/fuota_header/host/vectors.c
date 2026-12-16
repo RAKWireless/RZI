@@ -10,6 +10,8 @@
 
 #include "fuota_header.h"
 
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+
 struct blob {
 	uint8_t *data;
 	size_t size;
@@ -23,8 +25,12 @@ static int load(const char *path, struct blob *out)
 	if (file == NULL) {
 		return -1;
 	}
-	if (fseek(file, 0L, SEEK_END) != 0 || (size = ftell(file)) <= 0L ||
-	    fseek(file, 0L, SEEK_SET) != 0) {
+	if (fseek(file, 0L, SEEK_END) != 0) {
+		fclose(file);
+		return -1;
+	}
+	size = ftell(file);
+	if (size <= 0L || fseek(file, 0L, SEEK_SET) != 0) {
 		fclose(file);
 		return -1;
 	}
@@ -91,7 +97,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "usage: %s <vector-dir>\n", argv[0]);
 		return 2;
 	}
-	for (size_t i = 0U; i < sizeof(cases) / sizeof(cases[0]); i++) {
+	for (size_t i = 0U; i < ARRAY_SIZE(cases); i++) {
 		struct blob blob = {0};
 		enum fuota_hdr_result got;
 
@@ -111,6 +117,6 @@ int main(int argc, char **argv)
 	if (failures != 0) {
 		return 1;
 	}
-	printf("vector replay passed: %zu cases\n", sizeof(cases) / sizeof(cases[0]));
+	printf("vector replay passed: %zu cases\n", ARRAY_SIZE(cases));
 	return 0;
 }

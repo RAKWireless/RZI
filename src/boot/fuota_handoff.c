@@ -1,10 +1,15 @@
+/* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
 /* SPDX-License-Identifier: Apache-2.0 */
+/**
+ * @file
+ * @brief Retained SRAM handoff for the outcome of an MCUboot FUOTA trial.
+ */
 #include <rzi/boot/fuota_handoff.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/sys/barrier.h>
 #include <zephyr/sys/util.h>
 
-#define HANDOFF_NODE DT_NODELABEL(rzi_fuota_handoff)
+#define HANDOFF_NODE  DT_NODELABEL(rzi_fuota_handoff)
 #define HANDOFF_CHECK UINT32_C(0x525a464c)
 #define RESULT_MASK   UINT32_C(0x3)
 

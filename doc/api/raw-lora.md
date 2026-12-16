@@ -13,7 +13,7 @@ See also: [error-codes.md](error-codes.md),
 
 `rzi_lora_*` owns raw radio operation that is not a LoRaWAN session.
 Applications and the AT package share this API. Public types do not expose
-USP, LoRa Basics Modem, or Zephyr LoRa driver types.
+USP or LoRa Basics Modem types.
 
 A return value of zero from `rzi_lora_send()` or `rzi_lora_receive()` means
 the request was accepted. Completion is `tx_done` / `rx_done`.
@@ -22,7 +22,8 @@ With the USP backend, `tx_done` fires when the packet has left the radio,
 and each received packet produces one `rx_done`. Both are delivered from
 `rzi_lora_poll()` in the calling thread, so a client that waits for them
 must call `rzi_lora_poll()` periodically (the AT package does this from its
-process loop).
+process loop). The receive callback reports RSSI in dBm and SNR in whole dB.
+Use `snr_db` directly. The RAC backend supplies zero for FSK.
 
 `rzi_lora_test_rssi()` starts a measurement at the configured frequency;
 `rzi_lora_test_get_rssi()` returns `-RZI_ERR_BUSY` until the result is
@@ -30,19 +31,9 @@ ready.
 
 ## Completion model
 
-Raw LoRa does not use a LoRaWAN-style service worker. Completion follows the
-selected backend:
-
-- Zephyr: `lora_send()` / `lora_recv()` block the caller; callbacks publish
-  from that thread after the driver returns.
-- USP: RAC completes asynchronously; application callbacks are delivered from
-  `rzi_lora_poll()` in the caller thread.
-- Test: same-thread software publish.
-
-A unified Raw LoRa async dispatcher would only hide Zephyr blocking behind
-another thread, add queue latency on every P2P path, and blur ownership with
-the LoRaWAN dispatcher. Keep backend-native completion until a product need
-requires a driver-level async API.
+USP schedules radio work asynchronously through RAC. Call
+`rzi_lora_poll()` to deliver completions in the calling thread. The host
+test backend delivers software loopback callbacks directly.
 
 ## P2P low-power policy
 
@@ -50,18 +41,22 @@ Status: implemented for USP; hardware acceptance pending.
 
 P2P LoRa and FSK follow activity-based power ownership:
 
-- RX enabled (timed or continuous): prevent system STOP for the complete
-  receive operation, including intervals between packets in continuous RX.
+- During timed or continuous RX, the service holds a PM reference while
+  listening unless `CONFIG_RZI_LORA_USP_RX_IRQ_WAKE` is enabled.
 - TX in flight: prevent system STOP until completion, timeout, or cancellation.
 - Neither RX nor TX active: permit low power when other system constraints allow.
 
 An initialized P2P service alone is not an active receive operation. Ending
 TX must not release the protection of a receive operation that remains active.
-Failures, explicit stop, timeout, and deinit balance activity ownership.
-USP stop/deinit can return BUSY while RAC completes cancellation; keep polling
-and retry. A new receive request returns BUSY while another RX or its
-cancellation is pending; stop reception first before starting another window.
+A new receive request returns BUSY while another RX or its cancellation is
+pending. Stop reception before starting another window.
 Shared-radio ownership must be respected when putting the radio to sleep.
+
+USP buffers up to `CONFIG_RZI_LORA_USP_RX_QUEUE_SIZE` packets (default 2).
+A full queue drops the newest packet. `rzi_lora_get_rx_drops()` returns the
+cumulative count since boot, wrapping at 32 bits. Each delivery snapshots
+the callback and its `user_data` together. Keep the previous context alive
+until in-flight callbacks have returned.
 
 Keeping the CPU out of STOP does not dispatch USP callbacks by itself.
 The current poll-based completion contract still applies. AT runs extensions
@@ -77,42 +72,39 @@ not require adding a dedicated raw-radio dispatcher thread.
 
 ## Lifecycle
 
-`rzi_lora_init()` selects LoRa or FSK operation and applies the stored
-configuration. Calling it while active returns `-RZI_ERR_ALREADY`.
+Call `rzi_init()` once at boot. It reserves the P2P transmit and receive
+contexts and installs internal callbacks. The service stays ready while idle.
+It defaults to LoRa. Select FSK with `rzi_lora_set_modulation(RZI_LORA_MOD_FSK)`.
+Changing modulation preserves application subscriptions and ends the previous
+receive window. Repeating the current selection leaves reception unchanged.
 
-`rzi_lora_stop()` ends receive, transmit, or certification-test activity while
-retaining configuration, callbacks, and backend resources needed for a fast
-restart. It is idempotent; after success, `init` may select either modulation
-again. A backend without a safe stop operation returns
-`-RZI_ERR_NOT_SUPPORTED` and remains active.
-
-`rzi_lora_deinit()` first stops the service, then releases backend resources
-and clears the callback table. Configuration remains available for the next
-`init`. A stop or release failure preserves ownership so the caller may retry.
-Callers serialize stop/deinit with send, receive, poll, and their callbacks;
-the current raw-radio API does not own a dispatcher thread.
+An in-flight transmission, an undelivered result, pending RX cancellation or a
+radio test can make a change return `-RZI_ERR_BUSY`. Call `rzi_lora_poll()`
+to deliver pending results. Retry the change after the conflict clears.
+Use `rzi_lora_receive(0)` to end reception and `rzi_lora_test_stop()` to end a
+test. Remove old service startup, stop and teardown calls.
 
 ## Backends
 
 | Kconfig | Radio |
 |---|---|
 | `CONFIG_RZI_LORA_BACKEND_USP` | USP radio access controller (RAC); LBM test mode for certification tests |
-| `CONFIG_RZI_LORA_BACKEND_ZEPHYR` | Zephyr `<zephyr/drivers/lora.h>` |
-| `CONFIG_RZI_LORA_BACKEND_TEST` | Software loopback |
+| `CONFIG_RZI_LORA_BACKEND_TEST` | Software loopback for Ztest only |
 
 With USP, P2P send and receive run as RAC transactions at
 `RAC_LOW_PRIORITY` (TX) and `RAC_VERY_LOW_PRIORITY` (RX), below every LoRaWAN
 radio task. They share the radio with a running LoRaWAN session: LoRaWAN
 preempts them, an aborted transmission completes with `-RZI_ERR_BUSY`, and
 continuous or timed receive is rescheduled after the preemption until its
-deadline. Certification tests (`rzi_lora_test_*`, CW, RSSI) use LoRa Basics
-Modem test mode, which suspends LoRaWAN until `rzi_lora_stop()` or the next
-P2P request. The FSK format in test mode is fixed by LBM (24-bit sync word
-`C1 94 C1`, 40-bit preamble, inverted CCITT CRC, whitening).
+deadline. Shared test receive uses the same RAC path. Exclusive CW, RSSI
+and packet transmit tests require an idle LoRaWAN session. A dual-service
+device returns busy for ordinary P2P while an exclusive test is active.
+Call `rzi_lora_test_stop()` to end the test and release the radio.
 
-The AT package still separates the modes with `AT+NWM` (the production path
-reboots). Encryption is XOR of the payload with the stored key and IV, not
-RUI3 AES-CTR.
+The dual-service AT package starts LoRa P2P on demand with the default
+preference. Select FSK with `AT+NWM=2`. See the
+[AT command reference](../compatibility/at-commands.md#implemented-p2p-and-radio-test-commands).
+Payload encryption uses XOR with the stored key and IV.
 
 ## Limits
 

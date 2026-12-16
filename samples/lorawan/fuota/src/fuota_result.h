@@ -1,3 +1,4 @@
+/* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
 /* SPDX-License-Identifier: Apache-2.0 */
 #ifndef FUOTA_SAMPLE_RESULT_H
 #define FUOTA_SAMPLE_RESULT_H
@@ -26,7 +27,8 @@ struct fuota_pending_result {
 };
 
 /* Sample-private NVS store. The caller serializes access. The head pointer
- * is valid only until the next store operation. Writes return RZI errors. */
+ * is valid only until the next store operation. Writes return RZI errors.
+ */
 int fuota_result_load(void);
 int fuota_result_flush(void);
 enum fuota_attempt_phase fuota_result_phase(void);

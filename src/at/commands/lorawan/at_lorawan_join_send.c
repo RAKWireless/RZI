@@ -24,13 +24,6 @@
 #define RZI_ATCMD_RECV "RECV"
 #define RZI_ATCMD_RETY "RETY"
 
-struct join_parameters {
-	int32_t start;
-	int32_t auto_join;
-	int32_t interval;
-	int32_t attempts;
-};
-
 static int handle_njm(const struct rzi_at_request *request, void *user_data)
 {
 	enum rzi_lorawan_activation mode;
@@ -86,12 +79,12 @@ static int handle_cfs(const struct rzi_at_request *request, void *user_data)
 {
 	ARG_UNUSED(request);
 	ARG_UNUSED(user_data);
-	return rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_CFS, "%d"),
-				    atomic_get(&rzi_at_lorawan_context.confirmation_status) ? 1
-											    : 0);
+	return rzi_at_respond_value(
+		RZI_AT_VALUE(RZI_ATCMD_CFS, "%d"),
+		atomic_get(&rzi_at_lorawan_context.last_confirmed_uplink_acked) ? 1 : 0);
 }
 
-static int parse_join_parameters(const char *argument, struct join_parameters *parameters)
+static int parse_join_parameters(const char *argument, bool *start)
 {
 	long values[4];
 	size_t count = 0;
@@ -116,15 +109,12 @@ static int parse_join_parameters(const char *argument, struct join_parameters *p
 	}
 
 	if (*cursor != '\0' || count == 0 || values[0] > 1 || (count >= 2 && values[1] > 1) ||
-	    (count >= 3 && (values[2] < RZI_LORAWAN_JOIN_INTERVAL_MIN ||
-			    values[2] > RZI_LORAWAN_JOIN_INTERVAL_MAX))) {
+	    (count >= 3 && values[2] < 7)) {
 		return -RZI_ERR_INVALID;
 	}
 
-	parameters->start = values[0];
-	parameters->auto_join = count >= 2 ? values[1] : RZI_LORAWAN_JOIN_KEEP;
-	parameters->interval = count >= 3 ? values[2] : RZI_LORAWAN_JOIN_KEEP;
-	parameters->attempts = count >= 4 ? values[3] : RZI_LORAWAN_JOIN_KEEP;
+	/* Only start affects the operation. The trailing fields are syntax compatibility. */
+	*start = values[0] == 1;
 	return 0;
 }
 
@@ -135,64 +125,26 @@ static int respond_to_result(int rc)
 
 static int handle_join(const struct rzi_at_request *request, void *user_data)
 {
-	struct join_parameters parameters;
-	bool auto_join = false;
-	uint8_t interval = RZI_LORAWAN_JOIN_INTERVAL_DEFAULT;
-	uint8_t attempts = 0;
+	bool start;
 	int rc;
 
 	ARG_UNUSED(user_data);
 	if (request->operation == RZI_AT_OP_READ) {
-		rc = rzi_lorawan_get_auto_join(&auto_join);
-		if (rc == 0) {
-			rc = rzi_lorawan_get_join_interval(&interval);
-		}
-		if (rc == 0) {
-			rc = rzi_lorawan_get_join_attempts(&attempts);
-		}
-		if (rc != 0) {
-			return rc;
-		}
-		return rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_JOIN, "1:%u:%u:%u"),
-					    auto_join ? 1U : 0U, interval, attempts);
+		/* Fixed compatibility fields, independent of the modem's join policy. */
+		return rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_JOIN, "1:0:8:0"));
 	}
 	if (request->operation == RZI_AT_OP_RUN) {
 		return respond_to_result(rzi_at_lorawan_join_start());
 	}
-
-	rc = parse_join_parameters(request->argument, &parameters);
+	rc = parse_join_parameters(request->argument, &start);
 	if (rc != 0) {
 		return rc;
 	}
-	if (parameters.start == 0) {
-		rc = rzi_lorawan_join(0, parameters.auto_join, parameters.interval,
-				      parameters.attempts);
-		if (rc != 0) {
-			return rc;
-		}
-		return respond_to_result(rzi_at_lorawan_join_stop());
-	}
-	if (rzi_at_lorawan_is_joined()) {
-		rc = rzi_lorawan_join(RZI_LORAWAN_JOIN_KEEP, parameters.auto_join,
-				      parameters.interval, parameters.attempts);
-		if (rc == 0) {
-			int published = rzi_at_publish_event("JOINED");
-
-			ARG_UNUSED(published);
-		}
-		return respond_to_result(rc);
-	}
-
-	rc = rzi_lorawan_join(1, parameters.auto_join, parameters.interval, parameters.attempts);
-	if (rc == -RZI_ERR_NOT_READY) {
-		return respond_to_result(rzi_at_lorawan_join_start());
-	}
-	return respond_to_result(rc);
+	return respond_to_result(start ? rzi_at_lorawan_join_start() : rzi_at_lorawan_join_stop());
 }
 
 static int handle_send(const struct rzi_at_request *request, void *user_data)
 {
-	struct rzi_at_lorawan_context *context = &rzi_at_lorawan_context;
 	uint8_t payload[RZI_LORAWAN_MAX_PAYLOAD];
 	const char *colon = strchr(request->argument, ':');
 	char *port_end;
@@ -228,7 +180,6 @@ static int handle_send(const struct rzi_at_request *request, void *user_data)
 	if (rc != 0) {
 		return rc;
 	}
-	atomic_set(&context->tx_confirmed, confirmed);
 	rc = rzi_lorawan_send((uint8_t)port, payload, hex_len / 2U,
 			      confirmed ? RZI_LORAWAN_MSG_CONFIRMED : RZI_LORAWAN_MSG_UNCONFIRMED);
 	return respond_to_result(rc);
@@ -245,7 +196,7 @@ static int handle_recv(const struct rzi_at_request *request, void *user_data)
 
 	ARG_UNUSED(request);
 	ARG_UNUSED(user_data);
-	k_mutex_lock(&context->state_lock, K_FOREVER);
+	k_mutex_lock(&context->last_downlink_lock, K_FOREVER);
 	valid = context->last_downlink.valid;
 	if (valid) {
 		context->last_downlink.valid = false;
@@ -253,7 +204,7 @@ static int handle_recv(const struct rzi_at_request *request, void *user_data)
 		size = context->last_downlink.size;
 		memcpy(data, context->last_downlink.data, size);
 	}
-	k_mutex_unlock(&context->state_lock);
+	k_mutex_unlock(&context->last_downlink_lock);
 
 	if (!valid) {
 		return rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_RECV, ""));
@@ -284,7 +235,6 @@ static int handle_rety(const struct rzi_at_request *request, void *user_data)
 
 static int handle_lpsend(const struct rzi_at_request *request, void *user_data)
 {
-	struct rzi_at_lorawan_context *context = &rzi_at_lorawan_context;
 	uint8_t payload[RZI_LORAWAN_MAX_PAYLOAD];
 	char *end;
 	const char *cursor = request->argument;
@@ -315,7 +265,6 @@ static int handle_lpsend(const struct rzi_at_request *request, void *user_data)
 	if (rc != 0) {
 		return rc;
 	}
-	atomic_set(&context->tx_confirmed, ack != 0);
 	rc = rzi_lorawan_send((uint8_t)port, payload, hex_len / 2U,
 			      ack != 0 ? RZI_LORAWAN_MSG_CONFIRMED : RZI_LORAWAN_MSG_UNCONFIRMED);
 	return respond_to_result(rc);
@@ -379,7 +328,7 @@ static const struct rzi_at_command commands[] = {
 	},
 };
 
-const struct rzi_at_lorawan_command_group rzi_at_lorawan_join_send_group = {
+const struct rzi_at_command_group rzi_at_lorawan_join_send_group = {
 	.commands = commands,
 	.count = ARRAY_SIZE(commands),
 };

@@ -59,7 +59,8 @@ static int port_send(void *ctx, const uint8_t *frame, size_t size, bool confirme
 		return -RZI_ERR_BUSY;
 	}
 	/* Byte 5 carries the event domain in its low nibble. */
-	if (frame[2] == UPLINK_LOG_TYPE_EVENT && (frame[5] & 0x0f) == UPLINK_LOG_EVENT_DOMAIN_FUOTA &&
+	if (frame[2] == UPLINK_LOG_TYPE_EVENT &&
+	    (frame[5] & 0x0f) == UPLINK_LOG_EVENT_DOMAIN_FUOTA &&
 	    k_uptime_ticks() < fuota_event_due_ticks) {
 		return -RZI_ERR_BUSY;
 	}
@@ -139,29 +140,24 @@ void uplink_log_rzi_on_lorawan_event(const struct rzi_lorawan_event *event)
 		k_timer_start(&join_settle_timer, K_MINUTES(1), K_NO_WAIT);
 		set_link(true);
 		break;
-	case RZI_LORAWAN_EVENT_JOIN_FAILED:
+	case RZI_LORAWAN_EVENT_JOINFAIL:
 		set_link(false);
 		break;
-	case RZI_LORAWAN_EVENT_STATE_CHANGED:
-		if (event->state != RZI_LORAWAN_STATE_JOINED) {
-			set_link(false);
-		}
-		break;
 	case RZI_LORAWAN_EVENT_TXDONE:
-		if (event->tx.status == RZI_LORAWAN_EVENT_TXDONE_NOT_SENT &&
+		if (event->txdone.status == RZI_LORAWAN_EVENT_TXDONE_NOT_SENT &&
 		    atomic_get(&tx_fail_count) < UINT8_MAX) {
 			atomic_inc(&tx_fail_count);
 		}
 		k_mutex_lock(&lib_lock, K_FOREVER);
-		if (expected_tx_id && expected_tx_id == event->tx.id) {
+		if (expected_tx_id && expected_tx_id == event->txdone.id) {
 			expected_tx_id = 0;
-			(void)uplink_log_on_tx_result(map_tx_result(&event->tx));
+			(void)uplink_log_on_tx_result(map_tx_result(&event->txdone));
 		}
 		k_mutex_unlock(&lib_lock);
 		break;
 	case RZI_LORAWAN_EVENT_DOWNDATA:
 		atomic_set(&last_rssi, event->downlink.rssi_dbm);
-		atomic_set(&last_snr, event->downlink.snr_quarter_db / 4);
+		atomic_set(&last_snr, event->downlink.snr_db);
 		break;
 	default:
 		break;

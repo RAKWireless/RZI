@@ -196,7 +196,8 @@ build\fuota-install-host\fuota_install_test.exe
   -DFRAG_MAX_NB=300 -DFRAG_MAX_SIZE=64 `
   -I modules\lib\usp\protocols\lbm_lib\smtc_modem_core\lorawan_packages\fragmented_data_block_transport\v1.0.0 `
   RZI\tests\lorawan\fuota_fec\src\main.c -o build\fuota_fec_host\replay.exe
-build\fuota_fec_host\replay.exe RZI\tests\lorawan\fuota_fec\replay.bin
+python -c "from pathlib import Path; Path('build/fuota_fec_host/replay.bin').write_bytes(bytes.fromhex(Path('RZI/tests/lorawan/fuota_fec/replay.hex').read_text()))"
+build\fuota_fec_host\replay.exe build\fuota_fec_host\replay.bin
 ```
 
 预期：`FEC_BOUNDARIES_PASS cases=7`、`FEC_RECONSTRUCTION_PASS ... mismatches=0`。

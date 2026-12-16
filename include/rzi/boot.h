@@ -18,7 +18,7 @@ extern "C" {
 
 /**
  * @defgroup rzi_boot RZI MCUboot image state
- * @brief Query the running MCUboot image state.
+ * @brief Query the running MCUboot image and confirm a successful test boot.
  *
  * Swap type values match MCUboot `BOOT_SWAP_TYPE_*`.
  *
@@ -105,6 +105,21 @@ const char *rzi_boot_swap_name(int next_swap);
  * @retval -RZI_ERR_IO The trailer could not be read.
  */
 __must_check int rzi_boot_get_status(struct rzi_boot_status *status);
+
+/**
+ * @brief Keep the running test image.
+ *
+ * rzi_init() calls this after preparing all enabled services on scratch-swap
+ * builds with image management. Applications using rzi_init() need no extra call.
+ * Call from a thread. Confirmation is permanent and applies only to the
+ * running image. An already confirmed image needs no flash write.
+ *
+ * @retval 0 The running image is confirmed.
+ * @retval -RZI_ERR_ISR Called from interrupt context.
+ * @retval -RZI_ERR_NOT_SUPPORTED No MCUboot image manager or scratch swap.
+ * @retval -RZI_ERR_IO MCUboot could not confirm the image.
+ */
+__must_check int rzi_boot_confirm(void);
 
 /** @} */
 

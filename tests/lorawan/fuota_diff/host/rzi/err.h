@@ -1,3 +1,5 @@
+/* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* Host stand-in for the RZI error numbers used by the decoder. */
 #ifndef RZI_ERR_H
 #define RZI_ERR_H

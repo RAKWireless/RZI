@@ -115,7 +115,7 @@ def _diff(args: argparse.Namespace) -> None:
                 package_kind=pkg.PACKAGE_DIFF,
                 diff_algo=pkg.ALGO_HPATCH,
             )
-            packed_patch.write_bytes(blob[:-pkg.HEADER_SIZE])
+            packed_patch.write_bytes(blob[: -pkg.HEADER_SIZE])
             _run_tool([hpatchi, "-s-256", str(old_path), str(packed_patch), str(restored)])
             if restored.read_bytes() != new_bytes:
                 raise pkg.PackageError("restored image does not match the new signed image")
@@ -140,7 +140,9 @@ def _vectors(args: argparse.Namespace) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Pack a full or differential FUOTA image.")
+    parser = argparse.ArgumentParser(
+        allow_abbrev=False, description="Pack a full or differential FUOTA image."
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     pack = sub.add_parser("pack", help="write firmware.bin, firmware.md5, and manifest.json")
@@ -160,10 +162,14 @@ def main(argv: list[str] | None = None) -> int:
     diff.add_argument("--build-id", default=None, help="optional id copied into manifest.json")
     for command in (pack, vectors):
         command.add_argument("--image", required=True, help="signed full image (zephyr.signed.bin)")
-        command.add_argument("--device-code", required=True, type=int, help="product_id byte 0, 0..255")
+        command.add_argument(
+            "--device-code", required=True, type=int, help="product_id byte 0, 0..255"
+        )
         command.add_argument("--version", required=True, help="target version M.m.p.b or M.m.p+b")
         command.add_argument("-o", "--output", default="out/fuota", help="output directory")
-        command.add_argument("--build-id", default=None, help="optional id copied into manifest.json")
+        command.add_argument(
+            "--build-id", default=None, help="optional id copied into manifest.json"
+        )
         command.add_argument(
             "--unsigned",
             action="store_true",

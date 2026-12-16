@@ -17,6 +17,7 @@
 #endif
 #include <rzi/at/at.h>
 #include <rzi/at/uart.h>
+#include <rzi/init.h>
 #include <rzi/lorawan/fuota.h>
 #include <rzi/lorawan/lorawan.h>
 #include <rzi/version.h>
@@ -59,12 +60,10 @@ LOG_MODULE_REGISTER(rzi_fuota_sample, LOG_LEVEL_INF);
 #endif
 
 static const struct device *const at_uart = DEVICE_DT_GET(AT_UART_NODE);
-static K_SEM_DEFINE(stack_ready, 0, 1);
 static K_SEM_DEFINE(join_done, 0, 1);
-static volatile bool joined;
 static enum rzi_fuota_state fuota_state;
 
-static const char *tx_status_str(enum rzi_lorawan_tx_status status)
+static const char *tx_status_str(enum rzi_lorawan_event_txdone_status status)
 {
 	switch (status) {
 	case RZI_LORAWAN_EVENT_TXDONE_SENT:
@@ -96,6 +95,8 @@ static const char *fuota_state_str(enum rzi_fuota_state state)
 		return "preconfig";
 	case RZI_FUOTA_STATE_RECEIVING:
 		return "receiving";
+	case RZI_FUOTA_STATE_COMPLETE:
+		return "complete";
 	case RZI_FUOTA_STATE_VERIFYING:
 		return "verifying";
 	case RZI_FUOTA_STATE_INSTALLING:
@@ -116,32 +117,19 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 	ARG_UNUSED(user_data);
 	uplink_log_rzi_on_lorawan_event(event);
 	switch (event->type) {
-	case RZI_LORAWAN_EVENT_READY:
-		k_sem_give(&stack_ready);
-		break;
-	case RZI_LORAWAN_EVENT_STATE_CHANGED:
-		if (event->state == RZI_LORAWAN_STATE_READY) {
-			k_sem_give(&stack_ready);
-		}
-		break;
 	case RZI_LORAWAN_EVENT_JOINED:
-		joined = true;
 		k_sem_give(&join_done);
 		break;
-	case RZI_LORAWAN_EVENT_JOIN_FAILED:
-		joined = false;
-		k_sem_give(&join_done);
+	case RZI_LORAWAN_EVENT_JOINFAIL:
+		LOG_WRN("Join attempt failed");
 		break;
 	case RZI_LORAWAN_EVENT_TXDONE:
-		log_uplink_done(&event->tx);
+		log_uplink_done(&event->txdone);
 		break;
 	case RZI_LORAWAN_EVENT_DOWNDATA:
-		LOG_INF("Downlink: port %u, %u bytes, RSSI %d dBm, SNR %d/4 dB",
-			event->downlink.port, (unsigned int)event->downlink.size,
-			event->downlink.rssi_dbm, event->downlink.snr_quarter_db);
-		break;
-	case RZI_LORAWAN_EVENT_ERROR:
-		LOG_ERR("Error: %s", rzi_err_str(event->error));
+		LOG_INF("Downlink: port %u, %u bytes, RSSI %d dBm, SNR %d dB", event->downlink.port,
+			(unsigned int)event->downlink.size, event->downlink.rssi_dbm,
+			event->downlink.snr_db);
 		break;
 	default:
 		break;
@@ -225,7 +213,8 @@ static atomic_t disposition;
 static atomic_t removed_tag;
 
 /* MCUboot's SHA-256 TLV identifies the signed image even for equal versions.
- * Trust the bootloader for verification. Never infer a signature error here. */
+ * Trust the bootloader for verification. Never infer a signature error here.
+ */
 static int digest(uint8_t area_id, uint8_t out[DIGEST_LEN])
 {
 	const struct flash_area *area;
@@ -307,13 +296,15 @@ static int failure(uint32_t generation, uint8_t code, uint8_t reason)
 {
 	k_mutex_lock(&result_lock, K_FOREVER);
 	int rc = ready ? fuota_result_record_failure(generation, code, reason) : -RZI_ERR_NOT_READY;
+
 	k_mutex_unlock(&result_lock);
 	return rc;
 }
 
 /* The finish timer can run on Zephyr's small system workqueue stack. Its
  * only caller is that single worker. Perform flash/NVS operations on main
- * and return the durable result before the Service requests TEST. */
+ * and return the durable result before the Service requests TEST.
+ */
 enum request_kind {
 	REQUEST_NONE,
 	REQUEST_PREPARE,
@@ -490,6 +481,7 @@ static void fuota_result_poll(void)
 	if (head && submitted && tag == submitted && tag == head->id) {
 		submitted = 0;
 		enum uplink_log_disposition why = atomic_get(&disposition);
+
 		if (why != UPLINK_LOG_EVICTED) {
 			if (fuota_result_remove(tag)) {
 				goto done;
@@ -682,7 +674,7 @@ static int start_at(void)
 		}
 	}
 
-	rc = rzi_at_uart_init(at_uart);
+	rc = rzi_at_uart_init(at_uart, NULL, 0);
 	if (rc != 0) {
 		return rc;
 	}
@@ -701,19 +693,14 @@ static int request_join(void)
 {
 	int rc;
 
-	joined = false;
 	k_sem_reset(&join_done);
-	rc = rzi_lorawan_join(1, 0, RZI_LORAWAN_JOIN_INTERVAL_DEFAULT, 0);
+	rc = rzi_lorawan_join();
 	if (rc != 0) {
 		LOG_WRN("Join rejected: %s", rzi_err_str(rc));
 		return rc;
 	}
 	LOG_INF("Joining");
 	k_sem_take(&join_done, K_FOREVER);
-	if (!joined) {
-		LOG_WRN("Join failed, retrying in %d s", RETRY_DELAY_S);
-		return -RZI_ERR_NOT_READY;
-	}
 	return 0;
 }
 
@@ -726,10 +713,15 @@ int main(void)
 		.event_removed = fuota_result_removed,
 	};
 	enum uplink_log_reset_reason reset_reason = read_reset_reason();
-	enum rzi_lorawan_region region;
 	uint32_t join_failures = 0U;
 	int64_t next_uplink;
 	int rc;
+
+	rc = rzi_init();
+	if (rc != 0) {
+		LOG_ERR("rzi_init failed: %s", rzi_err_str(rc));
+		return rc;
+	}
 
 	rc = fuota_result_boot();
 	if (rc != 0) {
@@ -762,19 +754,6 @@ int main(void)
 	while (!credentials_stored()) {
 		k_msleep(500);
 	}
-	rc = rzi_lorawan_get_region(&region);
-	if (rc != 0) {
-		LOG_ERR("Region read failed: %s", rzi_err_str(rc));
-		return rc;
-	}
-	rc = rzi_lorawan_init(region);
-	if (rc != 0 && rc != -RZI_ERR_ALREADY) {
-		LOG_ERR("LoRaWAN init failed: %s", rzi_err_str(rc));
-		return rc;
-	}
-
-	k_sem_take(&stack_ready, K_FOREVER);
-
 	while (request_join() != 0) {
 		join_failures++;
 		ignore_result(rzi_lorawan_leave());

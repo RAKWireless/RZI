@@ -61,7 +61,7 @@
 		};
 
 		/* Descriptor 0x304B4152 (ASCII RAK0) writes a FUOTA delta here.
-		 * The apply path does not install this partition.
+		 * The installer restores the full image into slot1 before requesting TEST.
 		 */
 		fuota_delta_partition: partition@36000 {
 			label = "fuota_delta";

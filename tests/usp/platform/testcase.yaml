@@ -1,8 +1,15 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless
 # SPDX-License-Identifier: Apache-2.0
 
+common:
+  platform_allow: [native_sim]
+  integration_platforms: [native_sim]
+  tags: [rzi, usp]
 tests:
-  rzi.usp.platform:
-    platform_allow: [native_sim]
-    integration_platforms: [native_sim]
-    tags: [rzi, usp]
+  rzi.usp.platform: {}
+  rzi.usp.platform.scratch_swap:
+    extra_args: TEST_SCRATCH_SWAP=ON
+  rzi.usp.platform.deferred_services:
+    extra_args: TEST_DEFER_SERVICES=ON
+  rzi.usp.platform.p2p_first:
+    extra_args: TEST_P2P_FIRST=ON

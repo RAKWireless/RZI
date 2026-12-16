@@ -11,46 +11,46 @@ static bool cert_port_enabled = true;
 
 static int usp_get_cert_mode(bool *enabled)
 {
-	int rc = rzi_lorawan_usp_enter();
+	int rc = rzi_lorawan_usp_lock();
 
 	if (rc != 0) {
 		return rc;
 	}
-	return rzi_lorawan_usp_finish(rzi_usp_result(
+	return rzi_lorawan_usp_unlock(rzi_usp_result(
 		smtc_modem_get_certification_mode(RZI_LORAWAN_USP_STACK_ID, enabled)));
 }
 
 static int usp_set_cert_mode(bool enabled)
 {
-	int rc = rzi_lorawan_usp_enter();
+	int rc = rzi_lorawan_usp_lock();
 
 	if (rc != 0) {
 		return rc;
 	}
-	return rzi_lorawan_usp_finish(rzi_usp_result(
+	return rzi_lorawan_usp_unlock(rzi_usp_result(
 		smtc_modem_set_certification_mode(RZI_LORAWAN_USP_STACK_ID, enabled)));
 }
 
 static int usp_get_cert_port(bool *enabled)
 {
-	int rc = rzi_lorawan_usp_enter();
+	int rc = rzi_lorawan_usp_lock();
 
 	if (rc != 0) {
 		return rc;
 	}
 	*enabled = cert_port_enabled;
-	return rzi_lorawan_usp_finish(0);
+	return rzi_lorawan_usp_unlock(0);
 }
 
 static int usp_set_cert_port(bool enabled)
 {
-	int rc = rzi_lorawan_usp_enter();
+	int rc = rzi_lorawan_usp_lock();
 
 	if (rc != 0) {
 		return rc;
 	}
 	cert_port_enabled = enabled;
-	return rzi_lorawan_usp_finish(0);
+	return rzi_lorawan_usp_unlock(0);
 }
 
 const struct rzi_lorawan_certification_ops usp_cert_ops = {

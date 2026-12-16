@@ -33,18 +33,22 @@ int main(int argc, char **argv)
 	puts("FEC_BOUNDARIES_PASS cases=7");
 
 	FragDecoderCallbacks_t callbacks = {.FragDecoderWrite = store, .FragDecoderRead = restore};
+
 	FragDecoderInit(128, 32, &callbacks);
 	FILE *queue = fopen(argv[1], "rb");
+
 	assert(queue != NULL);
 	uint8_t packet[35];
-	unsigned count = 0;
+	unsigned int count = 0;
 	int length;
 	int32_t result = FRAG_SESSION_ONGOING;
+
 	while ((length = fgetc(queue)) != EOF) {
 		assert(length == sizeof(packet));
 		assert(fread(packet, 1, length, queue) == (size_t)length);
 		assert(packet[0] == 0x08);
 		uint16_t counter = (packet[1] | ((uint16_t)packet[2] << 8)) & 0x3fff;
+
 		result = FragDecoderProcess(counter, packet + 3);
 		count++;
 		if (result >= 0) {
@@ -53,7 +57,7 @@ int main(int argc, char **argv)
 	}
 	fclose(queue);
 	assert(result >= 0);
-	for (unsigned i = 0; i < sizeof(storage); i++) {
+	for (unsigned int i = 0; i < sizeof(storage); i++) {
 		assert(storage[i] == (uint8_t)(37 * i + 11));
 	}
 	printf("FEC_RECONSTRUCTION_PASS fed=%u compared=%zu mismatches=0\n", count,

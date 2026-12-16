@@ -13,6 +13,7 @@
 #include <zephyr/ztest.h>
 
 #include <rzi/power/power.h>
+#include "../../../../src/power/power_priv.h"
 
 ZTEST(rzi_power_api, test_default_native_pm)
 {
@@ -131,6 +132,30 @@ ZTEST(rzi_power_api, test_runtime_pm_switch)
 }
 
 #ifdef CONFIG_PM
+ZTEST(rzi_power_api, test_class_c_owns_one_all_state_lock)
+{
+	uint32_t mask;
+
+	rzi_power_set_class_c_active(true);
+	rzi_power_set_class_c_active(true);
+	zassert_ok(rzi_power_get_lock_mask(&mask));
+	zassert_equal(mask, BIT(RZI_POWER_LOCK_LORAWAN));
+	zassert_true(pm_policy_state_lock_is_active(PM_STATE_SUSPEND_TO_IDLE, 0));
+	zassert_true(pm_policy_state_lock_is_active(PM_STATE_RUNTIME_IDLE, 0));
+
+	/* Leaving Class C must preserve an explicit LoRaWAN lock. */
+	zassert_ok(rzi_power_lock_get(RZI_POWER_LOCK_LORAWAN));
+	rzi_power_set_class_c_active(false);
+	zassert_true(pm_policy_state_lock_is_active(PM_STATE_RUNTIME_IDLE, 0));
+	zassert_ok(rzi_power_get_lock_mask(&mask));
+	zassert_equal(mask, BIT(RZI_POWER_LOCK_LORAWAN));
+	zassert_ok(rzi_power_lock_put(RZI_POWER_LOCK_LORAWAN));
+	zassert_ok(rzi_power_get_lock_mask(&mask));
+	zassert_equal(mask, 0U);
+	zassert_false(pm_policy_state_lock_is_active(PM_STATE_RUNTIME_IDLE, 0));
+	zassert_false(pm_policy_state_lock_is_active(PM_STATE_SUSPEND_TO_IDLE, 0));
+}
+
 /* The test DTS defines lockable states without assigning CPU sleep states. */
 void pm_state_set(enum pm_state state, uint8_t substate_id)
 {

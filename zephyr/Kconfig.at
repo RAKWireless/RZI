@@ -45,7 +45,6 @@ config RZI_AT_ECHO
 
 config RZI_AT_NVM
 	bool "Persist AT parameters in flash"
-	depends on RZI_AT_COMMAND_LORAWAN
 	select RZI_STORAGE
 	select NVS
 	select FLASH_MAP
@@ -75,16 +74,6 @@ config RZI_AT_DEBUG_LOG_SOURCES
 	help
 	  Only these exact local module names are enabled by AT+DEBUG=1.
 	  Specify names without whitespace. The maximum output level is INF.
-
-config RZI_AT_MAX_COMMANDS
-	int "Maximum registered AT commands"
-	range 8 256
-	default 160
-
-config RZI_AT_MAX_EXTENSIONS
-	int "Maximum AT command extensions"
-	range 1 16
-	default 4
 
 config RZI_AT_LINE_MAX
 	int "Maximum AT input line length"

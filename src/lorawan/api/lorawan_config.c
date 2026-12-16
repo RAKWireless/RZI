@@ -5,8 +5,20 @@
  * @brief Public access to cached, service-owned LoRaWAN configuration.
  */
 #include <rzi/lorawan/lorawan.h>
+#include "../../common/radio_band.h"
 #include "../lorawan_priv.h"
 #include "../lorawan_settings.h"
+
+int rzi_lorawan_check_region(enum rzi_lorawan_region region)
+{
+	if ((unsigned int)region > RZI_LORAWAN_REGION_RU_864) {
+		return -RZI_ERR_INVALID;
+	}
+
+	/* CN470 is the only low-band region currently exposed by RZI. */
+	return rzi_radio_check_band(region == RZI_LORAWAN_REGION_CN_470 ? RZI_BAND_LOW
+									: RZI_BAND_HIGH);
+}
 
 int rzi_lorawan_config_get_region(enum rzi_lorawan_region *region)
 {
@@ -14,10 +26,20 @@ int rzi_lorawan_config_get_region(enum rzi_lorawan_region *region)
 	bool found;
 	int rc = rzi_lorawan_setting_read("region", &stored, sizeof(stored), &found);
 
-	if (rc == 0) {
-		*region = (enum rzi_lorawan_region)stored;
+	if (rc != 0) {
+		return rc;
 	}
-	return rc;
+
+	/* Resolve the schema default or an incompatible saved region without writing flash. */
+	rc = rzi_lorawan_check_region((enum rzi_lorawan_region)stored);
+	if (rc == -RZI_ERR_INVALID) {
+		stored = rzi_radio_band_get() == RZI_BAND_LOW ? RZI_LORAWAN_REGION_CN_470
+							      : RZI_LORAWAN_REGION_EU_868;
+	} else if (rc != 0) {
+		return rc;
+	}
+	*region = (enum rzi_lorawan_region)stored;
+	return 0;
 }
 
 int rzi_lorawan_config_set_region(enum rzi_lorawan_region region)

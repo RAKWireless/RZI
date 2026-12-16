@@ -7,6 +7,7 @@
 #ifndef RZI_AT_AT_H
 #define RZI_AT_AT_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <zephyr/toolchain.h>
@@ -109,42 +110,29 @@ struct rzi_at_io {
 };
 
 /**
- * @brief Register application AT commands.
- *
- * The array and all referenced command names and help strings must remain
- * valid for the lifetime of the AT service.
- *
- * @param commands Command array, or NULL when count is zero.
- * @param count Number of entries in commands.
- *
- * @retval 0 Commands registered.
- * @retval -RZI_ERR_ALREADY A command name is already registered.
- * @retval -RZI_ERR_INVALID The array, count, name, handler, or capacity is invalid.
- *
- * @note Thread context only. Register before the AT thread is running. The
- *       command table is not locked.
- */
-__must_check int rzi_at_register(const struct rzi_at_command *commands, size_t count);
-
-/**
  * @brief Initialize the process-wide AT service with an I/O binding.
  *
- * The I/O table is copied before this function returns. The object referenced
- * by io->user_data must remain valid for the service
- * lifetime.
+ * The service copies the I/O binding and borrows the application command
+ * array. Keep the descriptors, names, help strings and user data valid for
+ * the service lifetime. Command names must be unique across all groups.
  *
  * @param io Synchronous output binding.
+ * @param commands Optional array of application commands.
+ * @param count Number of commands. Pass NULL and 0 for built-ins only.
+ *
+ * @pre If the AT worker uses USP radio commands, rzi_init() has succeeded.
  *
  * @retval 0 Initialized.
- * @retval -RZI_ERR_INVALID io or write is NULL.
- * @retval -RZI_ERR_ALREADY The service has already been initialized.
+ * @retval -RZI_ERR_INVALID Invalid I/O, command array, name or handler.
+ * @retval -RZI_ERR_ALREADY The service is active or a command name is duplicated.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
  * @note Thread context only. Runtime stop and restart are not supported.
  *       Command-package or extension startup may also return a negative
  *       RZI_ERR_* from that package.
  */
-__must_check int rzi_at_init(const struct rzi_at_io *io);
+__must_check int rzi_at_init(const struct rzi_at_io *io, const struct rzi_at_command *commands,
+			     size_t count);
 
 /**
  * @brief Supply received bytes to the AT parser.
@@ -213,6 +201,45 @@ __printf_like(1, 2) __must_check int rzi_at_respond_value(const char *format, ..
  * @note Thread context only.
  */
 __printf_like(1, 2) __must_check int rzi_at_publish_event(const char *format, ...);
+
+/**
+ * @brief Lock or unlock the AT port.
+ *
+ * While locked, the parser answers `AT_ERROR` to every command except `AT`,
+ * `AT+LOCK` and `AT+PWORD`. `AT+PWORD=<password>` unlocks the port.
+ *
+ * @param locked True to lock, false to unlock.
+ *
+ * @note ISR-safe and non-blocking. May be called before rzi_at_init(). The
+ *       state is kept in RAM only.
+ */
+void rzi_at_set_locked(bool locked);
+
+/**
+ * @brief Check whether the AT port is locked.
+ *
+ * @return True while the AT port is locked.
+ *
+ * @note ISR-safe and non-blocking.
+ */
+bool rzi_at_is_locked(void);
+
+/**
+ * @brief Set the password that unlocks the AT port.
+ *
+ * The password is kept in RAM only. `AT+PWORD` also stores it when
+ * CONFIG_RZI_AT_NVM is enabled. Until a password is set, it is `00000000`.
+ *
+ * @param password NUL-terminated password, 1 to 8 characters other than `?`,
+ *                 which `AT+PWORD` cannot send.
+ *
+ * @retval 0 Password set.
+ * @retval -RZI_ERR_INVALID password is NULL, empty, longer than 8 characters,
+ *         or contains a `?`.
+ *
+ * @note Thread context only. May be called before rzi_at_init().
+ */
+__must_check int rzi_at_set_password(const char *password);
 
 /** @} */
 

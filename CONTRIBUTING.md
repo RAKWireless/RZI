@@ -22,6 +22,13 @@ Remove device credentials, session keys, and other secrets from reports and
 examples. Discuss public API changes, new backends, dependency upgrades, and
 large refactors in an issue before implementing them.
 
+## Choose a branch
+
+Start features (`feat/*`) and routine fixes (`fix/*`) from `develop` and open
+PRs against `develop`. Use `hotfix/*` from `main` for urgent fixes to a
+published release and target `main`. Maintainers release through a
+`develop` → `main` PR. See the [merge policy](doc/development/maintainer-workflow.md#branch-workflow).
+
 ## Prepare a development workspace
 
 Follow the [README setup instructions](https://github.com/RAKWireless/RZI#setup), using the revisions
@@ -39,14 +46,13 @@ For the official repository, configure `upstream` once:
 ```sh
 git remote add upstream git@github.com:RAKWireless/RZI.git
 git fetch upstream
-git switch -c fix/lorawan-settings upstream/main
+git switch -c fix/lorawan-settings upstream/develop
 git config core.hooksPath .githooks
 ```
 
 If `upstream` already exists, check `git remote -v` instead of adding it
-again. A private repository requires access before you can fetch or submit
-changes. For a pull request targeting a maintenance branch, substitute that
-branch for `main` throughout this guide.
+again. For a hotfix, use `upstream/main` in place of `upstream/develop` in
+these examples and choose a `hotfix/*` branch name.
 
 The optional hooks run staged C style checks and commit-message checks.
 Their dependencies and local commands are documented in [CI](doc/development/ci.md).
@@ -106,7 +112,7 @@ and follow-up corrections into the commits they belong to. Use interactive
 rebase when needed:
 
 ```sh
-git rebase -i upstream/main
+git rebase -i upstream/develop
 ```
 
 Commit messages follow the existing Conventional Commits format, with an
@@ -143,19 +149,16 @@ for ownership, protected branches, and the exact merge gates.
 
 ## Rebase and resolve conflicts
 
-CI validates GitHub's integration result and does not rewrite your branch.
-When you need newer mainline changes or have a conflict, update your feature
-branch with rebase:
+Rebase your short-lived branch onto its PR target when you need upstream
+changes or must resolve a conflict. Start with a clean working tree and
+coordinate with anyone sharing the branch.
 
 ```sh
 git fetch upstream
-git rebase upstream/main
+git rebase upstream/develop
 ```
 
-Do not use `git merge upstream/main` to update the PR branch. Rebase rewrites
-your branch's commits; it does not modify `upstream/main` or submit your code.
-Start with a clean working tree and coordinate before rebasing a branch
-other people are using. Do not rewrite published mainline or release history.
+Never rebase or force-push `develop` or `main`.
 
 If a conflict occurs, edit the conflicting files, remove the conflict
 markers, stage the resolved paths, and continue:
@@ -182,8 +185,8 @@ repository directory:
 
 ```sh
 tools/ci/check-style.sh
-python3 tools/ci/check-commits.py upstream/main..HEAD
-tools/ci/check-compliance.sh upstream/main..HEAD
+python3 tools/ci/check-commits.py upstream/develop..HEAD
+tools/ci/check-compliance.sh upstream/develop..HEAD
 reuse lint
 ```
 
@@ -217,8 +220,8 @@ their results. State explicitly what you could not test.
 git push -u origin HEAD
 ```
 
-Open a PR against the intended RZI target branch. Use a draft PR for work
-that is not ready for review. The description should include:
+Check the PR base before submitting. Most changes target `develop`. Use a
+draft PR for work that is still in progress. Include the following details.
 
 - The problem, resulting behavior, and related issue, if any.
 - Compatibility impact, including API, AT commands, stored settings, and
@@ -228,11 +231,11 @@ that is not ready for review. The description should include:
 Self-review the diff, respond to review comments, and fix failing checks.
 Request another review after making the requested changes.
 
-Maintainers may use **Create a merge commit**, **Rebase and merge** to preserve
-independently meaningful commits, or **Squash and merge** to land the PR as one
-commit. Keep authorship and DCO trailers intact. Other contributors require
-approval from the code owner. New code pushes invalidate earlier approvals;
-request review again after updating the PR. The designated maintainer
+Maintainers use **Rebase and merge** for short-lived branches and
+**Create a merge commit** for releases. Preserve authorship and DCO trailers.
+Other contributors require approval from the code owner. New code pushes
+invalidate earlier approvals. Request review again after updating the PR.
+The designated maintainer
 `@DanielCao0` may merge their own PRs without another person's approval through
 the separate review ruleset's PR-only exception. Everyone must resolve review
 threads, satisfy the up-to-date rule, and pass `CI required`. See the
@@ -241,7 +244,7 @@ for the exception's scope and GitHub activation steps.
 
 ## Releases
 
-Maintainers publish releases from tested commits using `v<version>` tags.
+Maintainers tag the tested release merge on `main` with `v<version>`.
 The release workflow validates the tag, reruns CI, builds firmware, generates
 SBOMs and checksums, and prepares a draft Release for maintainer review; see
 [release details](doc/development/sbom.md#releases) and the

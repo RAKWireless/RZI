@@ -5,12 +5,19 @@ config RZI_MCUBOOT
 	bool "RZI MCUboot device boot"
 	imply BOOTLOADER_MCUBOOT
 	help
-	  Official RZI hardware images boot through MCUboot. Build with
-	  sysbuild; the RZI samples and product app already do. Flash the
-	  merged image, not zephyr.hex. Partition tables stay on the RZI
-	  board or variant (rak4631/nrf52840/rzi,
-	  rak3172/stm32wle5xx/rzi, ...). Enable CONFIG_IMG_MANAGER in the
+	  Set SB_CONFIG_BOOTLOADER_MCUBOOT=y and SB_CONFIG_MERGED_HEX_FILES=y
+	  in the application's sysbuild.conf and build with --sysbuild.
+	  Flash the merged image for initial installation. The RZI board
+	  or variant defines the partition table. Enable CONFIG_IMG_MANAGER in the
 	  application when FUOTA should install a reconstructed image.
+
+config RZI_MCUBOOT_DEFER_CONFIRM
+	bool "Let the application confirm the trial image"
+	depends on RZI_MCUBOOT
+	help
+	  Skip confirmation in rzi_init() when the application must run
+	  additional checks before confirming a trial image. The application
+	  must confirm it explicitly to prevent rollback on the next boot.
 
 config RZI_MCUBOOT_DUAL_SLOT
 	bool "MCUboot secondary slot (image-1)"

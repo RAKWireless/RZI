@@ -4,6 +4,7 @@
 
 import importlib.util
 import json
+import shutil
 import struct
 import subprocess
 import sys
@@ -13,7 +14,7 @@ import zlib
 from contextlib import contextmanager
 from pathlib import Path
 
-ROOT = Path(__file__).parents[1]
+ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = ROOT.parents[1]
 IMGTOOL = WORKSPACE / "bootloader" / "mcuboot" / "scripts" / "imgtool.py"
 HOST = WORKSPACE / "build" / "hpatch-host"
@@ -28,6 +29,8 @@ def load(name: str, relative: str):
 
 PKG = load("fuota_package", "builds/fuota_package.py")
 PACK = load("pack_image", "builds/pack_image.py")
+
+
 def sign_file(source, output, key, version, header_size, slot_size, align, imgtool):
     """Sign one image with the repository imgtool (test helper)."""
     subprocess.run(
@@ -54,7 +57,6 @@ def sign_file(source, output, key, version, header_size, slot_size, align, imgto
     )
 
 
-
 def mcuboot_image(payload: bytes = b"application-body") -> bytes:
     header = struct.pack("<I", PKG.MCUBOOT_MAGIC) + payload
     return header
@@ -66,7 +68,7 @@ class PackageTests(unittest.TestCase):
         version = PKG.parse_version("1.2.3+4")
         blob = PKG.build_firmware(image, 7, version)
         header = blob[-PKG.HEADER_SIZE :]
-        self.assertEqual(blob[:-PKG.HEADER_SIZE], image)
+        self.assertEqual(blob[: -PKG.HEADER_SIZE], image)
         self.assertEqual(header[:4], b"@RAK")
         self.assertEqual(header[4:8], b"\x01\x00\x20\x00")
         self.assertEqual(header[8], 7)
@@ -89,7 +91,17 @@ class PackageTests(unittest.TestCase):
             image.write_bytes(mcuboot_image())
             self.assertEqual(
                 PACK.main(
-                    ["pack", "--image", str(image), "--device-code", "3", "--version", "2.0.0.1", "-o", str(out)]
+                    [
+                        "pack",
+                        "--image",
+                        str(image),
+                        "--device-code",
+                        "3",
+                        "--version",
+                        "2.0.0.1",
+                        "-o",
+                        str(out),
+                    ]
                 ),
                 0,
             )
@@ -111,7 +123,17 @@ class PackageTests(unittest.TestCase):
         with self._temp() as out:
             missing = out / "missing.bin"
             code = PACK.main(
-                ["pack", "--image", str(missing), "--device-code", "1", "--version", "1.2.3.4", "-o", str(out)]
+                [
+                    "pack",
+                    "--image",
+                    str(missing),
+                    "--device-code",
+                    "1",
+                    "--version",
+                    "1.2.3.4",
+                    "-o",
+                    str(out),
+                ]
             )
             self.assertEqual(code, 1)
             self.assertFalse((out / "firmware.bin").is_file())
@@ -119,11 +141,31 @@ class PackageTests(unittest.TestCase):
             image = out / "app.bin"
             image.write_bytes(mcuboot_image())
             code = PACK.main(
-                ["pack", "--image", str(image), "--device-code", "256", "--version", "1.2.3.4", "-o", str(out)]
+                [
+                    "pack",
+                    "--image",
+                    str(image),
+                    "--device-code",
+                    "256",
+                    "--version",
+                    "1.2.3.4",
+                    "-o",
+                    str(out),
+                ]
             )
             self.assertEqual(code, 1)
             code = PACK.main(
-                ["pack", "--image", str(image), "--device-code", "1", "--version", "1.2", "-o", str(out)]
+                [
+                    "pack",
+                    "--image",
+                    str(image),
+                    "--device-code",
+                    "1",
+                    "--version",
+                    "1.2",
+                    "-o",
+                    str(out),
+                ]
             )
             self.assertEqual(code, 1)
             self.assertFalse((out / "firmware.bin").is_file())
@@ -134,7 +176,17 @@ class PackageTests(unittest.TestCase):
             image.write_bytes(b"not-an-mcuboot-image")
             self.assertEqual(
                 PACK.main(
-                    ["pack", "--image", str(image), "--device-code", "1", "--version", "1.0.0.0", "-o", str(out)]
+                    [
+                        "pack",
+                        "--image",
+                        str(image),
+                        "--device-code",
+                        "1",
+                        "--version",
+                        "1.0.0.0",
+                        "-o",
+                        str(out),
+                    ]
                 ),
                 1,
             )
@@ -187,7 +239,9 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(PKG.header_errors(device), [])
             self.assertTrue(any("crc32" in item for item in PKG.header_errors(crc)))
             self.assertEqual(same, legal)
-            self.assertEqual(base[-PKG.HEADER_SIZE + 16 : -PKG.HEADER_SIZE + 20], bytes((9, 9, 9, 9)))
+            self.assertEqual(
+                base[-PKG.HEADER_SIZE + 16 : -PKG.HEADER_SIZE + 20], bytes((9, 9, 9, 9))
+            )
             self.assertTrue(any("base_version" in item for item in PKG.header_errors(base)))
             self.assertTrue((out / "expected.json").is_file())
 
@@ -207,7 +261,10 @@ class DiffPackageTests(unittest.TestCase):
             package_kind=PKG.PACKAGE_DIFF,
             diff_algo=PKG.ALGO_HPATCH,
         )
-        self.assertEqual(blob[-PKG.HEADER_SIZE + 20 : -PKG.HEADER_SIZE + 22], bytes((PKG.PACKAGE_DIFF, PKG.ALGO_HPATCH)))
+        self.assertEqual(
+            blob[-PKG.HEADER_SIZE + 20 : -PKG.HEADER_SIZE + 22],
+            bytes((PKG.PACKAGE_DIFF, PKG.ALGO_HPATCH)),
+        )
         self.assertEqual(blob[-PKG.HEADER_SIZE + 16 : -PKG.HEADER_SIZE + 20], bytes((1, 0, 0, 0)))
         self.assertEqual(PKG.package_errors(blob), [])
         wrong_algo = PKG.build_firmware(
@@ -257,8 +314,8 @@ class DiffPackageTests(unittest.TestCase):
             self.assertFalse((out / "pkg" / "firmware.bin").is_file())
 
     def test_roundtrip_restores_the_signed_image(self) -> None:
-        hdiffi = HOST / "hdiffi.exe"
-        hpatchi = HOST / "hpatchi.exe"
+        hdiffi = Path(shutil.which("hdiffi") or HOST / "hdiffi.exe")
+        hpatchi = Path(shutil.which("hpatchi") or HOST / "hpatchi.exe")
         if not hdiffi.is_file() or not hpatchi.is_file() or not IMGTOOL.is_file():
             self.fail(f"host patch tools or imgtool are missing under {HOST}")
         with temporary_dir() as out:
@@ -324,7 +381,10 @@ class DiffPackageTests(unittest.TestCase):
             )
             self.assertEqual(code, 0)
             firmware = (package / "firmware.bin").read_bytes()
-            self.assertEqual(firmware[20:22], bytes((PKG.PACKAGE_DIFF, PKG.ALGO_HPATCH)))
+            self.assertEqual(
+                firmware[-PKG.HEADER_SIZE + 20 : -PKG.HEADER_SIZE + 22],
+                bytes((PKG.PACKAGE_DIFF, PKG.ALGO_HPATCH)),
+            )
             self.assertEqual(PKG.package_errors(firmware), [])
             self.assertGreater(len(firmware), PKG.HEADER_SIZE)
             manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8"))

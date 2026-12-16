@@ -329,7 +329,8 @@ int uplink_log_submit_periodic(const struct uplink_log_periodic *periodic);
 int uplink_log_submit_event(const struct uplink_log_event *event);
 
 /** Same queue and errors as submit_event. A nonzero, application-owned tag is copied
- * locally and returned to event_removed on removal. The wire frame is unchanged. */
+ * locally and returned to event_removed on removal. The wire frame is unchanged.
+ */
 int uplink_log_submit_event_tracked(const struct uplink_log_event *event, uint32_t tag);
 
 /**

@@ -124,7 +124,7 @@ static const struct rzi_at_command commands[] = {
 	},
 };
 
-const struct rzi_at_lorawan_command_group rzi_at_lorawan_class_b_group = {
+const struct rzi_at_command_group rzi_at_lorawan_class_b_group = {
 	.commands = commands,
 	.count = ARRAY_SIZE(commands),
 };

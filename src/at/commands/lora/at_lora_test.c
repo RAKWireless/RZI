@@ -265,7 +265,7 @@ static const struct rzi_at_command commands[] = {
 	},
 };
 
-const struct rzi_at_lora_command_group rzi_at_lora_test_group = {
+const struct rzi_at_command_group rzi_at_lora_test_group = {
 	.commands = commands,
 	.count = ARRAY_SIZE(commands),
 };

@@ -50,6 +50,7 @@ struct rzi_lorawan_multicast_session {
  * @retval 0 Session started.
  * @retval -RZI_ERR_INVALID session is NULL or contains an invalid class, group, or data rate.
  * @retval -RZI_ERR_NOT_READY The service is not active.
+ * @retval -RZI_ERR_ALREADY The DevAddr is already registered, including in another group.
  * @retval -RZI_ERR_NO_RESOURCE No group slot remains.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not support multicast.
  * @retval -RZI_ERR_ISR Called from an ISR.

@@ -15,6 +15,9 @@ rzi/
 └── zephyr/
     ├── patches.yml
     └── patches/
+        ├── mcuboot/
+        │   ├── 0001-log-scratch-swap-progress.patch
+        │   └── 0002-report-fuota-test-signature-failure.patch
         ├── usp/
         │   ├── 0001-export-secure-element-session-keys.patch
         │   ├── 0002-ral-sx126x-frequency-limits.patch
@@ -30,7 +33,8 @@ rzi/
         │   ├── 0013-gate-2g4-region-on-radio-support.patch
         │   ├── 0014-usp-idle-until-init.patch
         │   ├── 0016-optional-certification-and-test-mode.patch
-        │   └── 0017-context-erase-follows-device-page.patch
+        │   ├── 0017-context-erase-follows-device-page.patch
+        │   └── 0018-sx126x-sleep-at-init.patch
         └── zephyr/
             ├── 0009-stm32wl-locked-pm-resume.patch
             ├── 0010-stm32-spi-resume-config.patch
@@ -49,10 +53,15 @@ exclusively for external SX126x radios. `0006`
 replaces the deprecated `<zephyr/sys_clock.h>` include and
 `SPI_OP_MODE_MASTER` on Zephyr 4.5. `usp/0001` exports session keys
 from the software secure element. The LR11xx crypto engine cannot export key
-material and returns an error. `usp/0002` turns the SX126x frequency-limit
-redefinition in `ral_sx126x.h` into `#if`/`#else`; upstream's redefinition is
-a warning that twister's `-Werror` turns into a build failure on every SX1262
-board. `usp/0003` adds `smtc_modem_set_channel_mask()` and
+material and returns an error. `usp/0002` selects the frequency limits in
+`ral_sx126x.h` without redefining macros under `-Werror`. The STM32WL
+integrated radio uses the same 150-960 MHz range as SX1261 and SX1262.
+The patch checks `CONFIG_DT_HAS_ST_STM32WL_SUBGHZ_RADIO_ENABLED` because
+the STM32WL driver defines only the generic `SX126X` radio family. This
+allows 868.1 MHz LoRa P2P on STM32WL while keeping the SX1268 limit at
+810 MHz.
+
+`usp/0003` adds `smtc_modem_set_channel_mask()` and
 `smtc_modem_get_channel_mask()`. The upstream API has no way to limit the
 US915, AU915 or CN470 channels before join. The patch ANDs the user mask into
 every default channel mask (join, the post-join defaults, and the CN470
@@ -82,7 +91,8 @@ gate the LoRaWAN certification package and radio test mode on
 sizes the LoRaWAN context read-modify-write buffer to at least 4 KiB and erases
 the page reported by the flash device that holds the context partition. The
 internal STM32WL page is 2 KiB, which an MX25L400 rejects because its sector
-is 4 KiB. `zephyr/0012` drains
+is 4 KiB. `usp_zephyr/0018` puts external SX126x radios into warm-start sleep
+in `sx126x_init()`, as `0005` does for the STM32WL. `zephyr/0012` drains
 the LPUART FIFO after STOP, before the PM core restores clocks. Apply it
 after `0009`. `zephyr/0013` keeps the kernel clock of a `wakeup-source` UART
 enabled across STOP when `CONFIG_PM` is on. Gating that clock drops the waking

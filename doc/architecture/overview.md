@@ -15,7 +15,7 @@ Platform: Zephyr. First hardware: RAK4631 (nRF52840 + SX1262).
 
 RZI is the stable C SDK layer for building RAK products on Zephyr. It gives
 applications a RAK-oriented interface for connectivity and device services
-without exposing the selected protocol stack, its scheduler, or its private
+without exposing the protocol stack, its scheduler, or its private
 types.
 
 RZI is an independent repository and a standard Zephyr module. A customer
@@ -25,8 +25,8 @@ RZI C API.
 
 RZI has four architectural goals:
 
-1. Keep the application API stable while Zephyr and protocol backends evolve.
-2. Provide consistent RAK behavior across supported boards and backends.
+1. Keep the application API stable while Zephyr and USP evolve.
+2. Provide consistent RAK behavior across supported boards.
 3. Reuse Zephyr facilities for hardware description, storage, power
    management, device firmware update, logging, and testing.
 4. Let customers select only the services required by their product.
@@ -34,6 +34,19 @@ RZI has four architectural goals:
 RZI is not a Zephyr distribution, a board fork, or another copy of LoRa Basics
 Modem. It does not replace Zephyr drivers and does not expose Semtech or backend
 headers as part of its public contract.
+
+### Build-time configuration and runtime state
+
+Choose fixed features at build time, keep immutable tables in flash where
+the target permits, and allocate RAM for the state that changes at runtime.
+
+For example, the AT dispatcher reads built-in command groups directly from
+read-only storage. An application can supply its own command array at startup.
+The service retains the array pointer and count, so adding a command to that
+array does not require another slot in a RAM registry.
+
+See the [coding rules for build-time configuration and runtime state](../development/coding-standards.md#23-build-time-configuration-and-runtime-state)
+and the [application command example](../api/at-framework.md#extending-commands).
 
 ## 2. Repository and workspace model
 
@@ -63,7 +76,7 @@ manifest:
 ```
 
 `west update` fetches RZI, the Zephyr revision RZI is validated against, and
-the dependencies required by the default backend. An application that lists
+the dependencies required by USP. An application that lists
 `zephyr` in its own manifest selects that Zephyr revision instead. Production
 applications shall pin
 RZI to a released tag or commit instead of following `main`.
@@ -82,11 +95,10 @@ AT client -> AT adapter ----------> public RZI APIs
                                 /        \
                      optional services  private backend
                                 |          |
-                              Zephyr   USP / supported stack
+                              Zephyr   USP
                                 \          /
                                  board hardware
 
-The Zephyr LBM backend is planned; see Backend strategy.
 ```
 
 The public C API is the compatibility boundary. Backend changes stop at the
@@ -107,8 +119,7 @@ through public `include/rzi/` service APIs.
 | Zephyr | Kernel, drivers, DTS, settings, PM, DFU | Zephyr contract |
 | Hardware | MCU, radio, RF switch, TCXO, flash | Upstream DTS |
 
-Only one LoRaWAN backend is compiled into a firmware image. Multiple backends
-must never control the same radio instance at runtime.
+USP owns the radio in production firmware. LoRaWAN and raw LoRa share it through RAC.
 
 ### RZI owns
 
@@ -171,7 +182,7 @@ RAK4630 and standard RAK3172 descriptions come from Zephyr.
 
 - product policy and business behavior;
 - credential provisioning and access control;
-- which RZI product board and backend to use, and when to join, send, sleep,
+- which RZI product board and services to use, and when to join, send, sleep,
   update, or reboot;
 - not Zephyr partition tables or `SB_CONFIG_*` (official samples already set
   them).
@@ -215,11 +226,12 @@ include/rzi/
 ```
 
 `err.h`, `init.h`, `version.h`, `network_mode.h`, and the lorawan, at, storage,
-and power headers are implemented. `rzi_init()` eagerly prepares parameter-free shared
-infrastructure such as storage so applications can fail early during boot.
+and power headers are implemented. `rzi_init()` prepares storage and the
+shared USP engine when enabled. USP radio applications must call it before
+starting either service.
 Services that require application configuration or own active hardware
-resources retain independent lifecycle APIs. Shared dependencies may also
-initialize lazily. `diagnostics/diagnostics.h` is still planned.
+resources retain independent lifecycle APIs. `diagnostics/diagnostics.h`
+is still planned.
 
 ## 6. LoRaWAN service
 
@@ -228,24 +240,38 @@ initialize lazily. `diagnostics/diagnostics.h` is still planned.
 The current `include/rzi/lorawan/lorawan.h` supports:
 
 - Zephyr-shaped region selection, start, activation config, and send operations;
-- OTAA join, leave, and ABP for backends that implement it;
+- OTAA and ABP activation, and leaving the current session;
 - confirmed and unconfirmed uplink requests;
 - joined-state query;
 - one typed public event callback for join, send, downlink, state, MAC-command,
-  error, and Class B results;
+  and Class B results;
 - capability bits for Class B, Class C, multicast, and FUOTA;
 - multiple callback subscribers, one modem instance, and one outstanding uplink;
-- a fixed-size private event queue with overflow reporting.
+- a fixed-size private event queue with internal overflow logging.
 
 `src/lorawan/lorawan.c` validates requests and dispatches copied backend events
 to subscribers outside the modem callback context. The private contract in
 `src/lorawan/backend/lorawan_backend.h` is implemented by one source under
 `src/lorawan/backend/`. Optional capability groups are typed ops tables hung
 directly on that contract; a NULL pointer means the backend does not implement
-the group. Optional services attach through `rzi_lorawan_register_service()` in
-`src/lorawan/lorawan_service.h`. The LoRaWAN service fans those hooks out after
-start and on every dispatched event; it does not name FUOTA or include service
-headers.
+the group. Optional services use `RZI_LORAWAN_SERVICE_DEFINE()` from
+`src/lorawan/lorawan_service.h` to place their hooks in a read-only Zephyr
+iterable section. The core walks this section for lifecycle and event hooks.
+It holds no registry lock and needs no runtime registration or table copies.
+
+The shared startup path uses `radio_init_lock` to serialize calls to
+`rzi_init()`. The LoRaWAN core uses `lorawan_session_lock` for join, leave,
+uplink submission, session settings and cached downlink measurements.
+Successful leave advances `join_generation` under the session lock without
+waiting for the dispatcher. A single dispatcher delivers events in queue
+order. It copies the subscriber table under a separate spinlock and checks
+the generation before delivering each JOINED or JOINFAIL callback. Public
+subscribers run without either lock.
+
+FUOTA checks the JOINED generation under the same session lock before
+starting clock synchronization or sending a keepalive. This prevents delayed
+work from starting a modem operation on a later session.
+
 FUOTA operations live in `src/lorawan/backend/ops/lorawan_fuota_ops.h` with the
 other backend ops tables.
 See [lorawan-api.md](../api/lorawan.md) for the normative API and concurrency
@@ -282,104 +308,33 @@ outside any backend mutex.
 The service core owns the authoritative LoRaWAN lifecycle state. Backend
 events request transitions; they do not expose a second public state source.
 The state is updated before `STATE_CHANGED` is dispatched, and
-`rzi_lorawan_get_state()` reads the same atomic value. Backend-specific
+`rzi_lorawan_get_state()` maps the internal idle and joining phases to the public `NOT_JOINED` state. Backend-specific
 `active` or `joined` fields remain private implementation details.
 
-Service lifecycle uses `init` / `stop` / `deinit`: `stop` drains callbacks and
-retains configuration and subscribers for restart; `deinit` additionally
-releases backend references and application callback tables. The USP platform
-reference-counts LoRaWAN and raw LoRa users, sleeping the radio and parking its
-engine after the final release. A backend that cannot stop safely, including
-the current Zephyr LoRaWAN backend, returns `-RZI_ERR_NOT_SUPPORTED` without
-pretending that teardown succeeded.
+The application calls `rzi_init()` once. Enabled radio services stay
+attached until reset. Leaving a session or ending reception preserves the
+subscriptions. The modem and RAC share the radio and wait between operations.
 
 AT and FUOTA subscribe through the same dispatcher. Applications may
-register additional subscribers. Queue overflow is reported with
-`error(-RZI_ERR_OVERFLOW)`.
+register additional subscribers. The dispatcher logs queue overflow after releasing
+the queue lock.
 
 ## 7. Backend strategy
 
-### USP backend
-
-Status: implemented and current default.
-
-It initializes USP/RAC/LBM, serializes modem calls, maps modem events, and owns
-the current LoRaWAN context persistence path. USP remains useful for advanced
-USP/RAC features, additional radios, and features absent from upstream Zephyr.
-
-### Zephyr LBM backend
-
-Status: conditional roadmap item.
-
-Zephyr `main` fetches LoRa Basics Modem and supports it for the base LoRa radio
-API. Upstream PR
-[`#117833`](https://github.com/zephyrproject-rtos/zephyr/pull/117833) proposes an
-LBM implementation of the Zephyr LoRaWAN API. It has RAK4631 hardware results,
-but is not a released Zephyr contract.
-
-RZI may add `src/lorawan/backend/zephyr_lbm.c` for evaluation. It becomes
-eligible as the default only when:
-
-1. the upstream backend is merged and included in a supported Zephyr release;
-2. RAK4631 OTAA, uplink, RX1/RX2, ADR, reboot persistence, and regional tests
-   pass the RZI hardware matrix;
-3. its errors and events can satisfy the RZI contract;
-4. production features do not require bypassing Zephyr APIs into LBM internals.
-
-The proposed backend supports OTAA and Class A. ABP, Class B/C, device time,
-channel-mask control, and several modem controls remain unavailable. RZI keeps
-the USP backend until the required capability matrix is met.
-
-### Zephyr LoRaWAN API backend
-
-Status: implemented as a second real backend for contract validation. It is
-not the default.
-
-`CONFIG_RZI_LORAWAN_BACKEND_ZEPHYR` adapts Zephyr's public
-`<zephyr/lorawan/lorawan.h>` stack with the loramac-node module backend.
-That is a different path from the planned Zephyr LBM backend. See [lorawan-backend-zephyr.md](../api/zephyr-backend.md).
-
-### Selection
-
-Backend selection is a build-time Kconfig `choice`:
-
-```text
-CONFIG_RZI_LORAWAN_BACKEND_USP
-CONFIG_RZI_LORAWAN_BACKEND_ZEPHYR
-CONFIG_RZI_LORAWAN_BACKEND_ZEPHYR_LBM       planned
-```
-
-The common layer does not contain backend API conditionals. CMake selects one
-adapter, and each adapter provides the same private operations table. Build
-commands and overlay rules are in [lorawan-backends.md](../api/backends.md).
+Production firmware runs LoRaWAN on USP/LBM and raw LoRa on USP/RAC.
+The services share one USP platform. An application can enable either
+service independently. Unit tests may select a test backend.
+See [LoRaWAN backend](../api/backends.md) for the build configuration.
 
 ## 8. Dependency and version policy
 
-West dependencies cannot be selected by Kconfig because `west update` runs
-before application configuration. Dependency management therefore has three
-phases.
-
-### Current USP default
-
-The root `west.yml` imports pinned `usp_zephyr` and `usp` revisions. Customers
-only import RZI and run `west update`.
-
-### Zephyr LBM evaluation
-
-An evaluation application may blocklist the USP projects and select a Zephyr
-revision containing the upstream backend. This is a CI and hardware validation
-path, not a production release dependency.
-
-### Future Zephyr LBM default
-
-After the migration criteria pass, the root manifest no longer pulls USP by
-default. USP dependencies move to an explicitly imported manifest fragment for
-products that require that backend.
+The root `west.yml` imports the pinned `usp_zephyr` and `usp` revisions
+alongside Zephyr. Customers import RZI and run `west update`.
 
 Every RZI release records:
 
 - supported Zephyr release and commit range;
-- default and optional backend revisions;
+- USP and usp_zephyr revisions;
 - supported boards, regions, and capabilities;
 - bootloader and flash-layout constraints.
 
@@ -432,14 +387,14 @@ The implementation separates protocol processing, command packages, and I/O:
 src/at/
 ├── at.c                     lifecycle, RX queue, execution thread, output
 ├── at_parser.c              RUI3 line grammar and line editing
-├── at_registry.c            command registration
+├── at_registry.c            static command groups and package hooks
 ├── at_priv.h                cross-file private contract
 ├── commands/
 │   ├── at_system.c          system command package
 │   ├── at_network_mode.c    shared AT+NWM state
 │   └── lorawan/
 │       ├── at_lorawan.c
-│       │                         package state, callbacks, NVM, registration
+│       │                         package state, callbacks and NVM
 │       ├── at_lorawan_priv.h
 │       │                         private command-package contract
 │       ├── at_lorawan_key_id.c
@@ -468,7 +423,9 @@ allowed operations, and handlers have one source of truth.
 `CONFIG_RZI_AT` does not depend on LoRaWAN or UART. Command packages such as
 `CONFIG_RZI_AT_COMMAND_LORAWAN` depend only on the RZI service they expose, and
 adapters such as `CONFIG_RZI_AT_ADAPTER_UART` are selected independently.
-Applications may register static-lifetime commands before `rzi_at_init()`.
+Each enabled package exposes read-only command groups. The AT service
+accepts one optional application command array at initialization. See
+[Extending commands](../api/at-framework.md#extending-commands).
 
 ## 10. Configuration and NVM
 
@@ -519,9 +476,9 @@ service PM locks own paired native lock references. Device runtime PM and
 ordinary CPU idle remain independent of this switch. Kernel timeouts and
 the LoRaWAN backend provide scheduling; RZI adds no separate PM event.
 
-The periodic-uplink board configs enable `CONFIG_PM` on STM32WLE5, where
-Zephyr may select STOP0/1/2. Current nRF52840 and nRF54L15 configurations
-use ordinary CPU idle without system PM.
+The periodic-uplink sample enables `CONFIG_PM` on RAK3172 and RAK3172-F.
+Both boards expose STOP1 and STOP2 to Zephyr. Current nRF52840 and nRF54L15
+configurations use ordinary CPU idle without system PM.
 
 The backend remains responsible for protocol timing. RZI does not calculate or
 delay LoRaWAN RX windows in application code. That matches Semtech USP
@@ -539,7 +496,7 @@ Status: implemented coordination API; MCUboot product profile remains optional.
 Network server -> backend FUOTA packages -> RZI state/events
   -> reassembly into the partition selected by the fragmentation descriptor
   -> slot1: MCUboot validation and installation after reboot
-  -> fuota_delta: retained for application use
+  -> fuota_delta: restore the signed image to slot1 for MCUboot validation
 ```
 
 RZI owns update state and public events. The backend owns supported LoRaWAN
@@ -604,9 +561,7 @@ rzi/
 │   │   ├── backend/
 │   │   │   ├── lorawan_backend.h
 │   │   │   ├── ops/        Typed optional backend capability contracts
-│   │   │   ├── usp/        USP/LBM backend split by capability domain
-│   │   │   ├── zephyr/lorawan_backend_zephyr.c
-│   │   │   └── zephyr_lbm.c                       planned
+│   │   │   └── usp/        USP/LBM backend split by capability domain
 │   │   └── services/fuota/  Optional FUOTA coordinator
 │   ├── at/
 │   ├── storage/             Namespaced settings adapter
@@ -635,11 +590,11 @@ reproduction.
 
 Automated verification includes:
 
-- build every sample in the supported board/backend matrix;
+- build every sample for its supported boards;
 - run formatting and Zephyr checkpatch;
 - test validation, state transitions, queue overflow, AT parsing, and storage
   migration on a host or simulated target;
-- compile each backend independently;
+- build the LoRaWAN and raw LoRa services independently;
 - compile public headers from C and C++;
 - resolve a clean customer west workspace;
 - scan non-documentation source for unintended non-English text.
@@ -658,8 +613,7 @@ pass does not replace RF and power measurements.
 |---|---|---|
 | 0 - Foundation | Module, common LoRaWAN layer, USP backend, basic AT/NVS, samples | Implemented and build verified |
 | 1 - Contract hardening | Version, lifecycle, errors, state/AT tests | Public v0.x contract documented and tested |
-| 2 - Backend migration | Experimental Zephyr LBM adapter and two-backend matrix | Upstream release and RAK4631 parity |
-| 3 - Device services | Storage, diagnostics, power, AT separation | Migration and power targets pass |
+| 3 - Device services | Storage, diagnostics, power, AT separation | Service and power targets pass |
 | 4 - FUOTA | Package adapter, DFU state, MCUboot rollback | Signed update and recovery pass |
 | 5 - Arduino/RUI | Separate C++ facade and compatibility tests | RUI examples run without backend access |
 | 6 - Stable release | Versioned manifest, matrix, migration guide, release CI | RZI 1.0 policy approved |
@@ -668,14 +622,13 @@ pass does not replace RF and power measurements.
 
 | Area | Current state | Required work |
 |---|---|---|
-| Capabilities | SDK 0.3 LoRaWAN feature queries implemented | Stack-level `-RZI_ERR_NOT_SUPPORTED` where LBM/Zephyr expose no API |
+| Capabilities | SDK 0.3 LoRaWAN feature queries implemented | Stack-level `-RZI_ERR_NOT_SUPPORTED` where LBM exposes no API |
 | Events | Multi-subscriber dispatcher implemented | Add overflow stress coverage |
 | AT | Core, commands, and adapters separated | Add command-package matrix |
 | Configuration | AT consumes RZI storage API | Add schema version and migrations |
 | Backend context | USP HAL owns it | Preserve backend ownership |
-| Zephyr LBM | Open upstream PR | Evaluate without release dependency |
 | Power | Coordinator and automatic service PM locks implemented | Hardware current targets and Class B |
-| FUOTA | Coordination API and USP/LBM packages; the application calls `rzi_fuota_apply()` | Signed image CI |
+| FUOTA | Coordination API and USP/LBM packages; status exchange and automatic installation | Signed image CI |
 | C++ RUI | Arduino Core has an OTAA facade | ADR / P2P / full system API still pending |
 | API/ABI version | Canonical SDK version API exists | Define ABI policy before 1.0 |
 

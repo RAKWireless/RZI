@@ -33,7 +33,7 @@ static __maybe_unused void ignore_result(int result)
 
 K_MUTEX_DEFINE(storage_lock);
 
-static bool initialized;
+static bool settings_initialized;
 
 static bool valid_component(const char *component)
 {
@@ -69,10 +69,10 @@ int rzi_storage_init(void)
 	}
 
 	k_mutex_lock(&storage_lock, K_FOREVER);
-	if (!initialized) {
+	if (!settings_initialized) {
 		rc = settings_subsys_init();
 		if (rc == 0) {
-			initialized = true;
+			settings_initialized = true;
 		} else {
 			rc = rzi_err_from_errno(rc);
 		}
