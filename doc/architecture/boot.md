@@ -229,6 +229,10 @@ record. The application writes it when its board trigger fires and requests a
 warm reset. MCUboot consumes the request on the next boot. Set
 `SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=n` to build without serial recovery.
 
+On RAK3372-F, the AT and FUOTA samples also accept `AT+BOOT` at the
+current AT baud rate. Both the command and the 1200-baud trigger use
+the same retained request. Use `ATZ` for a normal reboot.
+
 RAK4631 enters recovery when the host changes its native USB CDC port from
 another baud rate to 1200. This requires no payload or DTR change.
 RAK3372 and RAK3372-F use LPUART1 and require the seven ASCII bytes

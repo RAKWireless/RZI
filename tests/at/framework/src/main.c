@@ -156,6 +156,21 @@ ZTEST(rzi_at_framework, test_attention_and_crlf)
 	zassert_equal(strcmp(output, "\r\nOK\r\n"), 0);
 }
 
+ZTEST(rzi_at_framework, test_boot_requires_serial_recovery)
+{
+	send_command_until("AT+DFU\r", "\r\nAT_ERROR\r\n");
+	send_command_until("AT+BOOT=?\r", "\r\nAT_ERROR\r\n");
+	send_command_until("AT+BOOT=1\r", "\r\nAT_ERROR\r\n");
+#if defined(CONFIG_RZI_AT_DFU)
+	send_command_until("AT+BOOT?\r", "AT+BOOT: reboot into MCUboot serial recovery\r\nOK\r\n");
+#else
+	send_command_until("AT+BOOT?\r", "\r\nAT_ERROR\r\n");
+	send_command_until("AT+BOOT\r", "\r\nAT_ERROR\r\n");
+#endif
+	rzi_at_set_locked(true);
+	send_command_until("AT+BOOT\r", "\r\nAT_ERROR\r\n");
+}
+
 ZTEST(rzi_at_framework, test_debug_legacy_operations)
 {
 	send_command_until("AT+DEBUG\r", " locked=0 echo=0\r\nOK\r\n");

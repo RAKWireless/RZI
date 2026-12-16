@@ -164,6 +164,12 @@ first installation. The running application recognizes the request in AT and
 non-AT builds. The RAK3372-F double-reset entry also works before the
 application starts.
 
+On RAK3372-F, send ``AT+BOOT`` on the unlocked AT port at its current baud
+rate with CR or LF. Wait for ``OK``, close the terminal and open an SMP
+client at 115200 baud when LED2 stays on. Use ``AT+BOOT?`` for help and
+``ATZ`` for a normal reboot. Install matching MCUboot and application images
+together on first use. Older bootloaders may discard the request.
+
 On RAK4631, change the native USB CDC port from another baud rate (for
 example, 115200) to 1200. The host line-coding change triggers recovery
 without sending any bytes. The blue LED stays on during recovery. Reopen
@@ -198,9 +204,9 @@ installed, you can install the ``mcumgr`` CLI with:
 
    go install github.com/apache/mynewt-mcumgr-cli/mcumgr@latest
 
+Enter recovery with ``AT+BOOT`` or the 1200-baud request described above.
 Close the AT terminal to free the USB-to-UART port (LPUART1, PA2/PA3).
-On a running application with the 1200-baud monitor enabled, send the
-recovery request described above. LED2 stays on during recovery. After
+LED2 stays on during recovery. After
 30 seconds of inactivity, MCUboot resets if a bootable application is
 available. To re-enter recovery, send the request again.
 

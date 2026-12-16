@@ -84,6 +84,11 @@ Set ``SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=n`` to omit serial SMP, double-reset
 entry and the LED2 indicator. MCUboot still records trial results in retained
 SRAM, and LoRaWAN FUOTA remains available in this sample.
 
+With serial recovery enabled, send ``AT+BOOT`` on the unlocked AT port at
+the current baud rate. Wait for ``OK``, close the terminal and connect an
+SMP client at 115200 baud when LED2 stays on. This requires a matching
+MCUboot build that accepts application requests.
+
 The legacy ``SB_CONFIG_RZI_FUOTA_SERIAL_DFU=n`` option still works in this
 sample. An explicit ``SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU`` value takes precedence.
 

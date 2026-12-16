@@ -74,7 +74,6 @@ accepted, not that the radio operation has completed.
 - `AT+SN` and `AT+FSN` report a serial derived from `hwinfo` when available.
 - `AT+ALIAS` stores an operator name (max 16 characters).
 - `AT+BUILDTIME`, `AT+REPOINFO`, `AT+BOOTVER`, `AT+DEBUG`.
-- `AT+BOOT` reboots.
 - `AT+FACTORY` restores persisted AT settings and reboots.
 - `AT+LOCK` / `AT+PWORD` lock the AT port. While locked, only `AT`, `PWORD`
   and `LOCK` are accepted; `ATE`, `ATZ`, `ATR` and `AT?` return `AT_ERROR`.
@@ -95,6 +94,12 @@ accepted, not that the radio operation has completed.
 
 ### Compatible with limits
 
+- On RAK3372-F with MCUboot serial recovery enabled, `AT+BOOT` replies
+  `OK` and reboots into SMP serial recovery. `AT+BOOT?` displays help.
+  Read and write forms return `AT_ERROR`. On builds without this feature,
+  `AT+BOOT` returns `AT_ERROR` and the application keeps running.
+  Hosts that used `AT+BOOT` for a normal reboot should send `ATZ` instead.
+  `ATZ` resets immediately without sending `OK`.
 - `AT+BAT` and `AT+SYSV` are registered and return `AT_ERROR` until a product
   ADC path exists.
 - `AT+BLEMAC` returns the Bluetooth identity address when `CONFIG_BT=y`,

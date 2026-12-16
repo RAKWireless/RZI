@@ -14,6 +14,10 @@
 #include <zephyr/sys/reboot.h>
 #include <zephyr/sys/util.h>
 
+#if defined(CONFIG_RZI_AT_DFU)
+#include <zephyr/retention/bootmode.h>
+#endif
+
 #if defined(CONFIG_PM) && defined(CONFIG_SOC_SERIES_STM32WLX)
 #include <zephyr/init.h>
 #include <zephyr/pm/policy.h>
@@ -277,14 +281,40 @@ static int handle_repoinfo(const struct rzi_at_request *request, void *user_data
 				    RZI_VERSION_STRING);
 }
 
+#if defined(CONFIG_RZI_AT_DFU)
 static int handle_boot(const struct rzi_at_request *request, void *user_data)
 {
+	int rc;
+
 	ARG_UNUSED(request);
 	ARG_UNUSED(user_data);
-	ignore_result(rzi_at_respond_status(RZI_AT_STATUS_OK));
-	sys_reboot(SYS_REBOOT_COLD);
-	return 0;
+
+	/* STM32 reset flags accumulate. Isolate the upcoming software reset. */
+	if (hwinfo_clear_reset_cause() != 0) {
+		return -RZI_ERR_IO;
+	}
+	if (bootmode_set(BOOT_MODE_TYPE_BOOTLOADER) != 0) {
+		(void)bootmode_clear();
+		return -RZI_ERR_IO;
+	}
+	rc = rzi_at_respond_status(RZI_AT_STATUS_OK);
+	if (rc != 0) {
+		(void)bootmode_clear();
+		return rc;
+	}
+
+#if defined(CONFIG_RZI_AT_ADAPTER_UART)
+	/* Allow the full six-byte OK response to drain at 10 bits per byte. */
+	const uint32_t response_bits = 6U * 10U;
+	uint32_t baud;
+
+	if (rzi_at_uart_get_baud(&baud) == 0 && baud != 0U) {
+		k_sleep(K_MSEC(DIV_ROUND_UP(response_bits * MSEC_PER_SEC, baud)));
+	}
+#endif
+	sys_reboot(SYS_REBOOT_WARM);
 }
+#endif
 
 static int handle_bootver(const struct rzi_at_request *request, void *user_data)
 {
@@ -582,12 +612,14 @@ static const struct rzi_at_command commands[] = {
 		.allowed_operations = RZI_AT_ALLOW_READ,
 		.handler = handle_repoinfo,
 	},
+#if defined(CONFIG_RZI_AT_DFU)
 	{
 		.name = "BOOT",
-		.help = "reboot the device",
+		.help = "reboot into MCUboot serial recovery",
 		.allowed_operations = RZI_AT_ALLOW_RUN,
 		.handler = handle_boot,
 	},
+#endif
 	{
 		.name = RZI_ATCMD_BOOTVER,
 		.help = "get the version of RUI Bootloader",
