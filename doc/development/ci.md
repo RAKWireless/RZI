@@ -25,9 +25,9 @@ west workspace and install the Zephyr SDK for the jobs that need them.
 | Job | What it proves |
 |---|---|
 | Compliance | `tools/ci/check-compliance.sh` (Zephyr `check_compliance.py`), `tools/ci/check-style.sh --no-checkpatch` (clang-format, `@file` / `@brief`), no backend symbols in `include/rzi/`, ASCII-only source, `reuse lint`, version strings in sync (`version.h`, `Doxyfile`, `module.yml` CPE / PURL) |
-| Workflow validation | Checksum-verified actionlint checks workflow syntax and expressions; CI tooling tests run in this job |
+| Workflow validation | Checksum-verified actionlint checks workflow syntax and expressions |
 | CI required | Every validation job explicitly succeeded; the stable required check for branch protection |
-| Twister (native_sim) | `west twister -T rzi/tests --integration` on the host |
+| Twister (native_sim) | CI tooling tests with MCUboot and HPatchLite, then `west twister -T rzi/tests --integration` on the host |
 | Samples (shards 1-4) | `west twister -T rzi/samples --integration --subset N/4` with the Zephyr SDK; the four deterministic subsets cover the original integration build set, including RAK4631, RAK3172, RAK3372-F, and RAK3362 |
 | Firmware SBOM | `samples/at` on RAK4631 with build metadata, an SPDX 3 firmware SBOM, `spdx3-validate`, and `check-sbom.py --strict`; runs alongside the sample shards |
 | Samples (product boards) | Stable aggregate check; requires all four sample shards and the firmware SBOM to succeed, including when dependencies fail or are skipped |
@@ -248,7 +248,10 @@ tools/ci/check-commit-msg.sh .git/COMMIT_EDITMSG
 python3 tools/ci/check-commits.py origin/develop..HEAD
 tools/ci/check-compliance.sh origin/develop..HEAD
 
-# Commit-policy regression tests, using temporary Git repositories
+# Tool tests, including the signed FUOTA differential package round trip.
+# Use the build Python environment after west update.
+make -C ../modules/HPatchLite -j"$(nproc)" ZLIB=0 LZMA=0 hdiffi hpatchi
+export PATH="$(realpath ../modules/HPatchLite):$PATH"
 python3 -m unittest discover -s tools/tests -p 'test_*.py' -v
 
 # Tests and samples, from the west workspace topdir

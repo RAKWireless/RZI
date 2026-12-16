@@ -20,6 +20,12 @@ tests:
       - CONFIG_NVS=y
       - CONFIG_SETTINGS_NVS=y
       - CONFIG_MAIN_STACK_SIZE=4096
+  rzi.at.commands.lorawan.debug_log:
+    tags: [rzi, at, lorawan, storage, logging]
+    platform_allow: [native_sim]
+    integration_platforms: [native_sim]
+    extra_args:
+      - EXTRA_CONF_FILE=debug_log.conf
   rzi.at.commands.lorawan.at_nvm:
     tags: [rzi, at, lorawan, storage]
     platform_allow: [native_sim]

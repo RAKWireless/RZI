@@ -85,6 +85,7 @@ struct callback_stats {
 	atomic_t duty_events;
 	atomic_t no_downlink;
 	atomic_t last_tx_error;
+	atomic_t last_tx_id;
 	atomic_t last_tx_status;
 	atomic_t last_mac_time_status;
 	atomic_t last_class_b_state;
@@ -122,6 +123,7 @@ static void on_event(const struct rzi_lorawan_event *event, void *user_data)
 		break;
 	case RZI_LORAWAN_EVENT_TXDONE:
 		atomic_set(&stats->last_tx_error, event->txdone.error);
+		atomic_set(&stats->last_tx_id, event->txdone.id);
 		atomic_set(&stats->last_tx_status, event->txdone.status);
 		atomic_inc(&stats->uplink);
 		k_sem_give(&callback_sem);
@@ -1068,6 +1070,39 @@ ZTEST(rzi_lorawan_service, test_pending_states_merge_without_losing_request_resu
 	zassert_equal(atomic_get(&stats->last_class_b_state), RZI_LORAWAN_CLASS_B_IDLE);
 	zassert_equal(atomic_get(&stats->duty_events), 1);
 	zassert_equal(atomic_get(&stats->duty_cycle), 1);
+}
+
+ZTEST(rzi_lorawan_service, test_tracked_uplink_id)
+{
+	const uint8_t payload[] = {0x12, 0x34};
+	struct callback_stats *stats;
+	uint32_t id = 0;
+
+	ensure_ready_and_left();
+	stats = subscribe();
+	zassert_ok(rzi_lorawan_join());
+	wait_for_count(&stats->joined, 1);
+	zassert_ok(rzi_lorawan_send_tracked(10, payload, sizeof(payload), RZI_LORAWAN_MSG_CONFIRMED,
+					    &id));
+	wait_for_count(&stats->uplink, 1);
+	zassert_not_equal(id, 0U);
+	zassert_equal(atomic_get(&stats->last_tx_id), id);
+	zassert_equal(atomic_get(&stats->last_tx_status), RZI_LORAWAN_EVENT_TXDONE_CONFIRMED);
+
+	uint32_t first = id;
+
+	zassert_equal(rzi_lorawan_send_tracked(0, payload, sizeof(payload),
+					       RZI_LORAWAN_MSG_CONFIRMED, &id),
+		      -RZI_ERR_INVALID);
+	zassert_equal(id, first);
+	zassert_ok(rzi_lorawan_send_tracked(10, payload, sizeof(payload),
+					    RZI_LORAWAN_MSG_UNCONFIRMED, &id));
+	wait_for_count(&stats->uplink, 2);
+	zassert_not_equal(id, first);
+	zassert_equal(atomic_get(&stats->last_tx_id), id);
+	zassert_ok(rzi_lorawan_send_empty(false, 0, RZI_LORAWAN_MSG_UNCONFIRMED));
+	wait_for_count(&stats->uplink, 3);
+	zassert_equal(atomic_get(&stats->last_tx_id), 0U);
 }
 
 ZTEST(rzi_lorawan_service, test_queued_txdone_does_not_block_an_idle_backend)

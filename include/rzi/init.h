@@ -29,7 +29,8 @@ extern "C" {
  * Start the AT worker separately after successful initialization.
  *
  * With MCUboot scratch swap and image management enabled, the last step
- * confirms the running image before the application joins a network.
+ * confirms the running image before the application joins a network unless
+ * CONFIG_RZI_MCUBOOT_DEFER_CONFIRM delegates confirmation to the application.
  * Failures before confirmation leave a test image eligible for rollback.
  *
  * Repeated calls preserve sessions, settings and callbacks. Retry this

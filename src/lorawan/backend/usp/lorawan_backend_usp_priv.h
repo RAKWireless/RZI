@@ -30,7 +30,7 @@ void rzi_lorawan_usp_reset_traffic(void);
 rzi_lorawan_event_sink_t rzi_lorawan_usp_set_event_sink(rzi_lorawan_event_sink_t sink);
 void rzi_lorawan_usp_publish(const struct rzi_lorawan_backend_event *event);
 bool rzi_lorawan_usp_tx_pending(void);
-void rzi_lorawan_usp_uplink_accepted(enum rzi_lorawan_message_type type);
+void rzi_lorawan_usp_uplink_accepted(enum rzi_lorawan_message_type type, uint32_t id);
 int usp_get_downlink(struct rzi_lorawan_downlink *downlink, uint8_t *data, uint8_t *remaining);
 
 /* Device class operations and modem notifications. */
