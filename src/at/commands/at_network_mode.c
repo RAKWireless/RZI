@@ -5,22 +5,34 @@
  * @brief Shared AT+NWM working-mode state and command.
  */
 
-#include <errno.h>
 #include <stdlib.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
 
+#if defined(CONFIG_RZI_AT_NVM)
+#include <rzi/storage/storage.h>
+#endif
+
 #include "../at_priv.h"
-#include "at_network_mode.h"
+#if defined(CONFIG_RZI_AT_COMMAND_LORA)
+#include "../../lora/backend/lora_backend.h"
+#include "lora/at_lora_priv.h"
+#endif
 
 #define RZI_ATCMD_NWM "NWM"
 
-#define DEFAULT_NETWORK_MODE                                                                       \
-	(IS_ENABLED(CONFIG_RZI_AT_COMMAND_LORAWAN) ? RZI_NETWORK_MODE_LORAWAN                      \
-						   : RZI_NETWORK_MODE_P2P_LORA)
+/* AT command arguments and the existing one-byte NVM record share these values. */
+enum at_nwm {
+	AT_NWM_LORA = 0,
+	AT_NWM_LORAWAN = 1,
+	AT_NWM_FSK = 2,
+};
 
-static enum rzi_network_mode network_mode = DEFAULT_NETWORK_MODE;
+#define DEFAULT_NETWORK_MODE                                                                       \
+	(IS_ENABLED(CONFIG_RZI_AT_COMMAND_LORAWAN) ? AT_NWM_LORAWAN : AT_NWM_LORA)
+
+static enum at_nwm network_mode = DEFAULT_NETWORK_MODE;
 
 static int parse_long(const char *argument, long *value)
 {
@@ -36,10 +48,31 @@ static int parse_long(const char *argument, long *value)
 	return 0;
 }
 
-static int apply_mode(enum rzi_network_mode mode)
+#if defined(CONFIG_RZI_AT_COMMAND_LORA)
+static enum rzi_lora_modulation mode_modulation(enum at_nwm mode)
+{
+	return mode == AT_NWM_FSK ? RZI_LORA_MOD_FSK : RZI_LORA_MOD_LORA;
+}
+
+int rzi_at_lora_restore_modulation(void)
+{
+	return rzi_lora_set_modulation(mode_modulation(network_mode));
+}
+
+int rzi_at_lora_ensure_active(void)
+{
+	if (network_mode == AT_NWM_LORAWAN && !IS_ENABLED(CONFIG_RZI_AT_COMMAND_LORAWAN)) {
+		return -RZI_ERR_BUSY;
+	}
+	return rzi_at_lora_restore_modulation();
+}
+#endif
+
+static int apply_mode(enum at_nwm mode)
 {
 #if defined(CONFIG_RZI_AT_COMMAND_LORA)
-	return rzi_at_lora_on_network_mode(mode);
+	/* A preference change ends the old RX even when both modes use LoRa. */
+	return rzi_lora_switch_modulation(mode_modulation(mode), true);
 #else
 	ARG_UNUSED(mode);
 	return 0;
@@ -47,10 +80,17 @@ static int apply_mode(enum rzi_network_mode mode)
 }
 
 #if defined(CONFIG_RZI_AT_NVM)
+#define NWM_NAMESPACE "rzi"
+#define NWM_KEY       "network_mode"
+#define NWM_VERSION   1U
+
 static int load_mode(void)
 {
-	enum rzi_network_mode stored;
-	int rc = rzi_get_network_mode(&stored);
+	uint8_t stored;
+	uint16_t version;
+	size_t size;
+	int rc = rzi_storage_read_record(NWM_NAMESPACE, NWM_KEY, &version, &stored, sizeof(stored),
+					 &size);
 
 	if (rc == -RZI_ERR_NOT_FOUND) {
 		return 0;
@@ -58,13 +98,19 @@ static int load_mode(void)
 	if (rc != 0) {
 		return rc;
 	}
-	network_mode = stored;
+	if (version != NWM_VERSION || size != sizeof(stored) || stored > AT_NWM_FSK) {
+		return -RZI_ERR_INVALID;
+	}
+	network_mode = (enum at_nwm)stored;
 	return 0;
 }
 
-static int save_mode(enum rzi_network_mode mode)
+static int save_mode(enum at_nwm mode)
 {
-	return rzi_set_network_mode(mode);
+	uint8_t stored = (uint8_t)mode;
+
+	return rzi_storage_write_record(NWM_NAMESPACE, NWM_KEY, NWM_VERSION, &stored,
+					sizeof(stored));
 }
 #else
 static int load_mode(void)
@@ -72,17 +118,12 @@ static int load_mode(void)
 	return 0;
 }
 
-static int save_mode(enum rzi_network_mode mode)
+static int save_mode(enum at_nwm mode)
 {
 	ARG_UNUSED(mode);
 	return 0;
 }
 #endif
-
-enum rzi_network_mode rzi_at_get_network_mode(void)
-{
-	return network_mode;
-}
 
 static int handle_nwm(const struct rzi_at_request *request, void *user_data)
 {
@@ -94,17 +135,17 @@ static int handle_nwm(const struct rzi_at_request *request, void *user_data)
 		return rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_NWM, "%u"), network_mode);
 	}
 	rc = parse_long(request->argument, &parsed);
-	if (rc != 0 || parsed < 0 || parsed > (long)RZI_NETWORK_MODE_P2P_FSK) {
+	if (rc != 0 || parsed < 0 || parsed > AT_NWM_FSK) {
 		return -RZI_ERR_INVALID;
 	}
-	if ((enum rzi_network_mode)parsed != RZI_NETWORK_MODE_LORAWAN &&
-	    !IS_ENABLED(CONFIG_RZI_AT_COMMAND_LORA)) {
+	if (parsed != AT_NWM_LORAWAN && !IS_ENABLED(CONFIG_RZI_AT_COMMAND_LORA)) {
 		return -RZI_ERR_NOT_SUPPORTED;
 	}
-	if ((enum rzi_network_mode)parsed == network_mode) {
+	enum at_nwm next = (enum at_nwm)parsed;
+
+	if (next == network_mode) {
 		return rzi_at_respond_status(RZI_AT_STATUS_OK);
 	}
-	enum rzi_network_mode next = (enum rzi_network_mode)parsed;
 
 	rc = apply_mode(next);
 	if (rc != 0) {
@@ -145,13 +186,3 @@ const struct rzi_at_extension rzi_at_network_mode_extension = {
 	.factory_reset = extension_factory_reset,
 #endif
 };
-
-int rzi_at_restore_default_network_mode(void)
-{
-	int rc = save_mode(DEFAULT_NETWORK_MODE);
-
-	if (rc == 0) {
-		network_mode = DEFAULT_NETWORK_MODE;
-	}
-	return rc;
-}

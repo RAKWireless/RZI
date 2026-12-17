@@ -27,7 +27,10 @@ int rzi_at_lora_parse_long(const char *argument, long *value);
 /** Parse a 0/1 boolean command argument. */
 int rzi_at_lora_parse_bool(const char *argument, bool *value);
 
-/** Ensure the raw LoRa service is active for the current network mode. */
+/** Apply the P2P modulation selected by AT+NWM at startup. */
+int rzi_at_lora_restore_modulation(void);
+
+/** Ensure the raw LoRa service is active for the current AT+NWM preference. */
 int rzi_at_lora_ensure_active(void);
 
 #endif /* RZI_AT_COMMAND_LORA_PRIV_H */

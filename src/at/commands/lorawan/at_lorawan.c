@@ -17,7 +17,6 @@
 #include <rzi/at/at.h>
 #include <rzi/lorawan/lorawan.h>
 
-#include "../at_network_mode.h"
 #include "at_lorawan_priv.h"
 
 #define USER_NODE DT_PATH(zephyr_user)

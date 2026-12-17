@@ -95,9 +95,9 @@ config RZI_AT_THREAD_STACK_SIZE
 	range 1024 8192
 	default 4096
 	help
-	  AT+NWM starts the USP modem on this thread. smtc_modem_init
-	  overflows a 2 KiB stack, and the persisted mode then faults
-	  on every boot.
+	  Size the stack for the enabled command handlers and their callees.
+	  The application initializes radio services through rzi_init().
+	  AT+NWM selects the AT radio preference.
 
 config RZI_AT_THREAD_PRIORITY
 	int "AT execution thread preemptive priority"
