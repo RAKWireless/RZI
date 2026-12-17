@@ -232,10 +232,14 @@ static void capture_event_type(const struct rzi_lorawan_event *event, void *unus
 
 static void assert_services_not_ready(void)
 {
+	struct rzi_lorawan_multicast_info info;
+	size_t count = 99;
 	enum rzi_lorawan_region region;
 	bool bypass = true;
 	uint16_t active[RZI_LORAWAN_CHANNEL_MASK_WORDS];
 
+	zassert_equal(rzi_lorawan_list_multicast_sessions(&info, 1, &count), -RZI_ERR_NOT_READY);
+	zassert_equal(count, 99);
 	zassert_equal(rzi_lorawan_get_join_backoff_bypass(&bypass), -RZI_ERR_NOT_READY);
 	zassert_true(bypass);
 	zassert_equal(rzi_lorawan_get_active_channel_mask(active, ARRAY_SIZE(active)),
@@ -710,6 +714,245 @@ ZTEST(rzi_usp_platform, test_live_channel_mask)
 	zassert_equal(mask[0], 0x8001);
 }
 
+extern struct rzi_lorawan_multicast_session modem_groups[4];
+extern uint8_t modem_running;
+extern uint8_t modem_waiting;
+extern uint8_t fail_group_read_mask;
+extern unsigned int modem_group_status_reads;
+
+ZTEST(rzi_usp_platform, test_multicast_periodicity)
+{
+	struct rzi_lorawan_multicast_session session = {
+		.group_id = 2,
+		.device_class = RZI_LORAWAN_CLASS_B,
+		.dev_addr = 42,
+		.frequency_hz = 869525000,
+		.data_rate = RZI_LORAWAN_DR_3,
+	};
+	const uint16_t invalid[] = {8, UINT16_MAX};
+	const uint16_t valid[] = {0, 7};
+
+	zassert_ok(rzi_init());
+	modem_status = SMTC_MODEM_STATUS_JOINED;
+	modem_class = SMTC_MODEM_CLASS_B;
+	modem_groups[2].dev_addr = 99;
+	for (size_t i = 0; i < ARRAY_SIZE(invalid); i++) {
+		session.periodicity = invalid[i];
+		zassert_equal(rzi_lorawan_add_multicast_session(&session), -RZI_ERR_INVALID);
+		zassert_equal(modem_groups[2].dev_addr, 99);
+		zassert_equal(modem_running | modem_waiting, 0);
+	}
+	for (size_t i = 0; i < ARRAY_SIZE(valid); i++) {
+		session.periodicity = valid[i];
+		zassert_ok(rzi_lorawan_add_multicast_session(&session));
+		zassert_equal(modem_groups[2].periodicity, valid[i]);
+		zassert_ok(rzi_lorawan_remove_multicast_session(session.dev_addr));
+	}
+	modem_class = SMTC_MODEM_CLASS_C;
+	session.device_class = RZI_LORAWAN_CLASS_C;
+	session.periodicity = UINT16_MAX;
+	zassert_ok(rzi_lorawan_add_multicast_session(&session));
+	zassert_ok(rzi_lorawan_remove_multicast_session(session.dev_addr));
+	modem_status = 0;
+	modem_class = SMTC_MODEM_CLASS_A;
+}
+
+ZTEST(rzi_usp_platform, test_live_multicast_groups)
+{
+	const uint8_t zero[16] = {0};
+	struct rzi_lorawan_multicast_session session = {
+		.group_id = -1,
+		.device_class = RZI_LORAWAN_CLASS_C,
+		.dev_addr = 42,
+		.frequency_hz = 869525000,
+		.data_rate = RZI_LORAWAN_DR_3,
+		.application_session_key = {1},
+		.network_session_key = {2},
+	};
+	struct rzi_lorawan_multicast_session out;
+	size_t count;
+
+	zassert_ok(rzi_init());
+	modem_status = SMTC_MODEM_STATUS_JOINED;
+	modem_class = SMTC_MODEM_CLASS_C;
+	/* A group created outside the RZI API occupies its actual slot. */
+	modem_groups[0] = session;
+	modem_running = BIT(0);
+	zassert_equal(rzi_lorawan_add_multicast_session(&session), -RZI_ERR_ALREADY);
+	session.dev_addr = 43;
+	session.group_id = 0;
+	zassert_equal(rzi_lorawan_add_multicast_session(&session), -RZI_ERR_NO_RESOURCE);
+	session.group_id = -1;
+	zassert_ok(rzi_lorawan_add_multicast_session(&session));
+	zassert_equal(modem_groups[1].dev_addr, 43);
+	zassert_ok(rzi_lorawan_get_multicast_count(&count));
+	zassert_equal(count, 2);
+	modem_running = BIT(1);
+	modem_groups[1].frequency_hz = 868100000;
+	modem_groups[1].data_rate = RZI_LORAWAN_DR_5;
+	modem_groups[1].dev_addr = 44;
+	memset(&out, 0xff, sizeof(out));
+	zassert_ok(rzi_lorawan_get_multicast_session(0, &out));
+	zassert_equal(out.group_id, 1);
+	zassert_equal(out.device_class, RZI_LORAWAN_CLASS_C);
+	zassert_equal(out.dev_addr, 44);
+	zassert_equal(out.frequency_hz, 868100000);
+	zassert_equal(out.data_rate, RZI_LORAWAN_DR_5);
+	zassert_equal(out.periodicity, 0);
+	zassert_mem_equal(out.application_session_key, zero, sizeof(zero));
+	zassert_mem_equal(out.network_session_key, zero, sizeof(zero));
+	zassert_equal(rzi_lorawan_get_multicast_session(1, &out), -RZI_ERR_INVALID);
+	fail_group_read_mask = BIT(1);
+	out.dev_addr = 999;
+	zassert_equal(rzi_lorawan_get_multicast_session(0, &out), -RZI_ERR_IO);
+	zassert_equal(out.dev_addr, 999);
+	fail_group_read_mask = 0;
+	status_result = SMTC_MODEM_RC_BUSY;
+	zassert_equal(rzi_lorawan_get_multicast_count(&count), -RZI_ERR_BUSY);
+	zassert_equal(count, 2);
+	status_result = SMTC_MODEM_RC_OK;
+	zassert_ok(rzi_lorawan_remove_multicast_session(44));
+	zassert_equal(modem_running, 0);
+	modem_class = SMTC_MODEM_CLASS_B;
+	session.device_class = RZI_LORAWAN_CLASS_B;
+	session.periodicity = 4;
+	zassert_ok(rzi_lorawan_add_multicast_session(&session));
+	zassert_equal(modem_waiting, BIT(0));
+	zassert_ok(rzi_lorawan_get_multicast_count(&count));
+	zassert_equal(count, 1);
+	zassert_ok(rzi_lorawan_get_multicast_session(0, &out));
+	zassert_equal(out.device_class, RZI_LORAWAN_CLASS_B);
+	zassert_equal(out.periodicity, 4);
+	modem_running = modem_waiting;
+	modem_waiting = 0;
+	zassert_ok(rzi_lorawan_get_multicast_count(&count));
+	zassert_equal(count, 1);
+	modem_status = 0;
+	zassert_ok(rzi_lorawan_get_multicast_count(&count));
+	zassert_equal(count, 0);
+	modem_status = SMTC_MODEM_STATUS_JOINED;
+	zassert_ok(rzi_lorawan_clear_multicast_sessions());
+	zassert_equal(modem_running, 0);
+	modem_status = 0;
+	modem_class = SMTC_MODEM_CLASS_A;
+}
+
+ZTEST(rzi_usp_platform, test_list_multicast_snapshot)
+{
+	struct rzi_lorawan_multicast_info entries[RZI_LORAWAN_MAX_MULTICAST_SESSIONS];
+	struct rzi_lorawan_multicast_session session = {
+		.group_id = 1,
+		.device_class = RZI_LORAWAN_CLASS_B,
+		.dev_addr = 0x11223344,
+		.frequency_hz = 869525000,
+		.data_rate = RZI_LORAWAN_DR_3,
+		.periodicity = 7,
+	};
+	size_t count = 99;
+
+	zassert_ok(rzi_init());
+	zassert_equal(rzi_lorawan_list_multicast_sessions(NULL, 1, &count), -RZI_ERR_INVALID);
+	zassert_equal(rzi_lorawan_list_multicast_sessions(entries, 1, NULL), -RZI_ERR_INVALID);
+	zassert_equal(count, 99);
+	modem_status = 0;
+	zassert_ok(rzi_lorawan_list_multicast_sessions(entries, 0, &count));
+	zassert_equal(count, 0);
+	modem_status = SMTC_MODEM_STATUS_JOINED;
+	modem_class = SMTC_MODEM_CLASS_B;
+	zassert_ok(rzi_lorawan_clear_multicast_sessions());
+	zassert_ok(rzi_lorawan_add_multicast_session(&session));
+	/* A modem package such as FUOTA can occupy another slot without an RZI add. */
+	modem_groups[3] = session;
+	modem_groups[3].dev_addr = 0x55667788;
+	modem_groups[3].periodicity = 2;
+	modem_running = BIT(3);
+	modem_group_status_reads = 0;
+	entries[2].dev_addr = 123;
+	zassert_ok(rzi_lorawan_list_multicast_sessions(entries, ARRAY_SIZE(entries), &count));
+	zassert_equal(modem_group_status_reads, 4);
+	zassert_equal(count, 2);
+	zassert_equal(entries[0].group_id, 1);
+	zassert_equal(entries[0].device_class, RZI_LORAWAN_CLASS_B);
+	zassert_equal(entries[0].dev_addr, session.dev_addr);
+	zassert_equal(entries[0].frequency_hz, session.frequency_hz);
+	zassert_equal(entries[0].data_rate, session.data_rate);
+	zassert_equal(entries[0].periodicity, 7);
+	zassert_equal(entries[0].state, RZI_LORAWAN_MULTICAST_WAITING_BEACON);
+	zassert_equal(entries[1].group_id, 3);
+	zassert_equal(entries[1].dev_addr, 0x55667788);
+	zassert_equal(entries[1].periodicity, 2);
+	zassert_equal(entries[1].state, RZI_LORAWAN_MULTICAST_RUNNING);
+	zassert_equal(entries[2].dev_addr, 123);
+
+	modem_running |= modem_waiting;
+	modem_waiting = 0;
+	zassert_ok(rzi_lorawan_list_multicast_sessions(entries, 2, &count));
+	zassert_equal(entries[0].state, RZI_LORAWAN_MULTICAST_RUNNING);
+	zassert_ok(rzi_lorawan_remove_multicast_session(session.dev_addr));
+	zassert_ok(rzi_lorawan_list_multicast_sessions(entries, 1, &count));
+	zassert_equal(count, 1);
+	zassert_equal(entries[0].group_id, 3);
+	zassert_equal(entries[0].dev_addr, 0x55667788);
+
+	modem_class = SMTC_MODEM_CLASS_A;
+	zassert_ok(rzi_lorawan_list_multicast_sessions(entries, 1, &count));
+	zassert_equal(count, 0);
+	modem_class = SMTC_MODEM_CLASS_C;
+	zassert_ok(rzi_lorawan_list_multicast_sessions(entries, 1, &count));
+	zassert_equal(count, 1);
+	zassert_equal(entries[0].device_class, RZI_LORAWAN_CLASS_C);
+	zassert_equal(entries[0].state, RZI_LORAWAN_MULTICAST_RUNNING);
+	zassert_equal(entries[0].periodicity, 0);
+	zassert_ok(rzi_lorawan_clear_multicast_sessions());
+	zassert_ok(rzi_lorawan_list_multicast_sessions(entries, 1, &count));
+	zassert_equal(count, 0);
+	modem_status = 0;
+	modem_class = SMTC_MODEM_CLASS_A;
+}
+
+ZTEST(rzi_usp_platform, test_multicast_list_preserves_output_on_failure)
+{
+	struct rzi_lorawan_multicast_info entries[RZI_LORAWAN_MAX_MULTICAST_SESSIONS];
+	uint8_t original[sizeof(entries)];
+	size_t count = 99;
+
+	zassert_ok(rzi_init());
+	modem_status = SMTC_MODEM_STATUS_JOINED;
+	modem_class = SMTC_MODEM_CLASS_C;
+	modem_running = BIT_MASK(ARRAY_SIZE(entries));
+	for (size_t i = 0; i < ARRAY_SIZE(entries); ++i) {
+		modem_groups[i].dev_addr = 100 + i;
+	}
+	memset(entries, 0xa5, sizeof(entries));
+	memcpy(original, entries, sizeof(entries));
+	zassert_equal(rzi_lorawan_list_multicast_sessions(entries, 3, &count),
+		      -RZI_ERR_NO_RESOURCE);
+	zassert_equal(count, 4);
+	zassert_mem_equal(entries, original, sizeof(entries));
+
+	/* An error on the last group must not expose the first three entries. */
+	count = 99;
+	fail_group_read_mask = BIT(3);
+	zassert_equal(rzi_lorawan_list_multicast_sessions(entries, 4, &count), -RZI_ERR_IO);
+	fail_group_read_mask = 0;
+	zassert_equal(count, 99);
+	zassert_mem_equal(entries, original, sizeof(entries));
+	status_result = SMTC_MODEM_RC_BUSY;
+	zassert_equal(rzi_lorawan_list_multicast_sessions(entries, 4, &count), -RZI_ERR_BUSY);
+	status_result = SMTC_MODEM_RC_OK;
+	zassert_equal(count, 99);
+	zassert_mem_equal(entries, original, sizeof(entries));
+	zassert_ok(rzi_lorawan_list_multicast_sessions(entries, 4, &count));
+	zassert_equal(count, 4);
+	for (size_t i = 0; i < count; ++i) {
+		zassert_equal(entries[i].group_id, i);
+		zassert_equal(entries[i].dev_addr, 100 + i);
+	}
+	zassert_ok(rzi_lorawan_clear_multicast_sessions());
+	modem_status = 0;
+	modem_class = SMTC_MODEM_CLASS_A;
+}
+
 ZTEST(rzi_usp_platform, test_live_identity_and_region)
 {
 	const uint8_t saved[8] = {0x11};
@@ -865,7 +1108,12 @@ static int isr_result;
 
 static void init_from_isr(const void *unused)
 {
+	struct rzi_lorawan_multicast_info info;
+	size_t count = 99;
+
 	ARG_UNUSED(unused);
+	zassert_equal(rzi_lorawan_list_multicast_sessions(&info, 1, &count), -RZI_ERR_ISR);
+	zassert_equal(count, 99);
 	isr_result = rzi_init();
 }
 

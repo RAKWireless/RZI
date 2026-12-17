@@ -413,6 +413,7 @@ ZTEST(rzi_lorawan_service, test_lifecycle_and_multiple_subscribers)
 			.group_id = -1,
 		};
 		struct rzi_lorawan_multicast_session listed;
+		struct rzi_lorawan_multicast_info info = {.dev_addr = 42};
 		struct rzi_lorawan_network_time time;
 		enum rzi_lorawan_link_check_mode link_mode;
 
@@ -460,6 +461,11 @@ ZTEST(rzi_lorawan_service, test_lifecycle_and_multiple_subscribers)
 		zassert_equal(count, 1);
 		zassert_ok(rzi_lorawan_get_multicast_session(0, &listed));
 		zassert_equal(listed.dev_addr, 0x11223344);
+		/* A backend with only indexed reads cannot provide a consistent snapshot. */
+		zassert_equal(rzi_lorawan_list_multicast_sessions(&info, 1, &count),
+			      -RZI_ERR_NOT_SUPPORTED);
+		zassert_equal(info.dev_addr, 42);
+		zassert_equal(count, 1);
 		zassert_ok(rzi_lorawan_remove_multicast_session(0x11223344));
 		zassert_ok(rzi_lorawan_set_certification_mode(true));
 		zassert_ok(rzi_lorawan_get_certification_mode(&flag));

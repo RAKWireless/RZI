@@ -132,6 +132,7 @@ EXPORT_SYMBOL(rzi_lorawan_add_multicast_session);
 EXPORT_SYMBOL(rzi_lorawan_remove_multicast_session);
 EXPORT_SYMBOL(rzi_lorawan_get_multicast_count);
 EXPORT_SYMBOL(rzi_lorawan_get_multicast_session);
+EXPORT_SYMBOL(rzi_lorawan_list_multicast_sessions);
 EXPORT_SYMBOL(rzi_lorawan_clear_multicast_sessions);
 
 EXPORT_SYMBOL(rzi_lorawan_get_certification_mode);

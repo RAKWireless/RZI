@@ -11,6 +11,7 @@
 #include <rzi/init.h>
 #include <rzi/at/at.h>
 #include <rzi/lorawan/lorawan.h>
+#include <rzi/lorawan/multicast.h>
 #if defined(CONFIG_RZI_STORAGE)
 #include <rzi/storage/storage.h>
 #endif
@@ -393,6 +394,53 @@ static const struct rzi_lorawan_class_b_ops fake_class_b_ops = {
 	.get_beacon_frequency = fake_get_frequency,
 };
 
+static unsigned int multicast_adds;
+static uint32_t multicast_frequency;
+static enum rzi_lorawan_data_rate multicast_dr;
+static uint16_t multicast_periodicity;
+
+static int fake_multicast_add(const struct rzi_lorawan_multicast_session *session)
+{
+	multicast_adds++;
+	multicast_frequency = session->frequency_hz;
+	multicast_dr = session->data_rate;
+	multicast_periodicity = session->periodicity;
+	return 0;
+}
+
+static unsigned int multicast_lists;
+static bool multicast_empty;
+static int multicast_list_error;
+
+static int fake_multicast_list(struct rzi_lorawan_multicast_info *sessions, size_t capacity,
+			       size_t *count)
+{
+	multicast_lists++;
+	if (multicast_list_error != 0) {
+		return multicast_list_error;
+	}
+	zassert_equal(capacity, RZI_LORAWAN_MAX_MULTICAST_SESSIONS);
+	*count = multicast_empty ? 0 : 2;
+	for (size_t i = 0; i < *count; ++i) {
+		sessions[i] = (struct rzi_lorawan_multicast_info){
+			.group_id = i == 0 ? 1 : 3,
+			.device_class = RZI_LORAWAN_CLASS_B,
+			.dev_addr = i == 0 ? 0x01020304 : 0xABCDEF12,
+			.frequency_hz = 869525000,
+			.data_rate = RZI_LORAWAN_DR_3,
+			.periodicity = i == 0 ? 7 : 0,
+			.state = i == 0 ? RZI_LORAWAN_MULTICAST_WAITING_BEACON
+					: RZI_LORAWAN_MULTICAST_RUNNING,
+		};
+	}
+	return 0;
+}
+
+static const struct rzi_lorawan_multicast_ops fake_multicast_ops = {
+	.add = fake_multicast_add,
+	.list = fake_multicast_list,
+};
+
 static const struct rzi_lorawan_credentials_ops fake_credentials_ops = {
 	.get_dev_eui = fake_get_dev_eui,
 	.get_join_eui = fake_get_join_eui,
@@ -401,7 +449,8 @@ static const struct rzi_lorawan_credentials_ops fake_credentials_ops = {
 };
 
 const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
-	.capabilities = RZI_LORAWAN_CAP_CLASS_B | RZI_LORAWAN_CAP_CLASS_C,
+	.capabilities =
+		RZI_LORAWAN_CAP_CLASS_B | RZI_LORAWAN_CAP_CLASS_C | RZI_LORAWAN_CAP_MULTICAST,
 	.base.init = fake_init,
 	.base.set_region = fake_set_region,
 	.base.join = fake_join,
@@ -414,6 +463,7 @@ const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 	.credentials = &fake_credentials_ops,
 	.network = &fake_network_ops,
 	.class_b = &fake_class_b_ops,
+	.multicast = &fake_multicast_ops,
 };
 
 static void reset_output(void)
@@ -691,6 +741,81 @@ ZTEST(rzi_at_lorawan_command, test_at_owned_settings_keep_old_value_on_save_erro
 	send_command_until("AT+PWORD=?\r", "AT+PWORD=oldpass");
 }
 #endif
+
+#define ADDMULC_ARGS(cls, freq, dr, period)                                                        \
+	"AT+ADDMULC=" cls ":01020304:00112233445566778899AABBCCDDEEFF:"                            \
+	"FFEEDDCCBBAA99887766554433221100:" freq ":" dr ":" period "\r"
+#define ADDMULC(cls, period) ADDMULC_ARGS(cls, "869525000", "3", period)
+
+ZTEST(rzi_at_lorawan_command, test_multicast_list_uses_one_snapshot)
+{
+	multicast_lists = 0;
+	send_command_until("AT+LSTMULC=?\r", "\r\nMC1:B:01020304:869525000:3:7\r\n"
+					     "MC2:B:ABCDEF12:869525000:3:0\r\nOK\r\n");
+	zassert_equal(multicast_lists, 1);
+	multicast_empty = true;
+	send_command_until("AT+LSTMULC\r", "\r\n\r\nOK\r\n");
+	multicast_empty = false;
+	zassert_equal(multicast_lists, 2);
+	multicast_list_error = -RZI_ERR_BUSY;
+	send_command_until("AT+LSTMULC=?\r", "AT_BUSY_ERROR");
+	multicast_list_error = 0;
+	zassert_equal(multicast_lists, 3);
+}
+
+ZTEST(rzi_at_lorawan_command, test_multicast_invalid_frequency_and_dr)
+{
+	multicast_adds = 0;
+	/* Truncating to 32 bits would turn these fields into 869525000 and DR3. */
+	send_command_until(ADDMULC_ARGS("B", "5164492296", "3", "7"), "AT_PARAM_ERROR");
+	send_command_until(ADDMULC_ARGS("C", "869525000", "4294967299", "0"), "AT_PARAM_ERROR");
+	send_command_until(ADDMULC_ARGS("C", "4294967296", "3", "0"), "AT_PARAM_ERROR");
+	send_command_until(ADDMULC_ARGS("B", "18446744073709551616", "3", "7"), "AT_PARAM_ERROR");
+	send_command_until(ADDMULC_ARGS("B", "0", "3", "7"), "AT_PARAM_ERROR");
+	send_command_until(ADDMULC_ARGS("B", "-1", "3", "7"), "AT_PARAM_ERROR");
+	send_command_until(ADDMULC_ARGS("B", "+869525000", "3", "7"), "AT_PARAM_ERROR");
+	send_command_until(ADDMULC_ARGS("B", "869525000", "16", "7"), "AT_PARAM_ERROR");
+	send_command_until(ADDMULC_ARGS("B", "869525000", "-1", "7"), "AT_PARAM_ERROR");
+	send_command_until(ADDMULC_ARGS("B", "869525000", " 3", "7"), "AT_PARAM_ERROR");
+	send_command_until(ADDMULC_ARGS("B", "869525000", "", "7"), "AT_PARAM_ERROR");
+	send_command_until(ADDMULC_ARGS("B", "869525000", "3x", "7"), "AT_PARAM_ERROR");
+	zassert_equal(multicast_adds, 0);
+}
+
+ZTEST(rzi_at_lorawan_command, test_multicast_numeric_boundaries)
+{
+	/* The native backend has no band strap. Exercise the AT field limits only. */
+	multicast_adds = 0;
+	send_command_until(ADDMULC_ARGS("B", "4294967295", "15", "7"), "\r\nOK\r\n");
+	zassert_equal(multicast_frequency, UINT32_MAX);
+	zassert_equal(multicast_dr, RZI_LORAWAN_DR_15);
+	zassert_equal(multicast_periodicity, 7);
+	send_command_until(ADDMULC_ARGS("C", "869525000", "0", "9999999999"), "\r\nOK\r\n");
+	zassert_equal(multicast_frequency, 869525000U);
+	zassert_equal(multicast_dr, RZI_LORAWAN_DR_0);
+	zassert_equal(multicast_periodicity, 0);
+	zassert_equal(multicast_adds, 2);
+}
+
+ZTEST(rzi_at_lorawan_command, test_multicast_periodicity)
+{
+	multicast_adds = 0;
+	send_command_until(ADDMULC("B", "8"), "AT_PARAM_ERROR");
+	send_command_until(ADDMULC("B", "65535"), "AT_PARAM_ERROR");
+	send_command_until(ADDMULC("B", "65536"), "AT_PARAM_ERROR");
+	send_command_until(ADDMULC("B", "4294967296"), "AT_PARAM_ERROR");
+	send_command_until(ADDMULC("B", "-1"), "AT_PARAM_ERROR");
+	send_command_until(ADDMULC("B", "7x"), "AT_PARAM_ERROR");
+	send_command_until(ADDMULC("C", "7x"), "AT_PARAM_ERROR");
+	send_command_until(ADDMULC("C", "7:0"), "AT_PARAM_ERROR");
+	zassert_equal(multicast_adds, 0);
+	send_command_until(ADDMULC("B", "7"), "\r\nOK\r\n");
+	zassert_equal(multicast_periodicity, 7);
+	send_command_until(ADDMULC("B", "0"), "\r\nOK\r\n");
+	zassert_equal(multicast_periodicity, 0);
+	send_command_until(ADDMULC("C", "65535"), "\r\nOK\r\n");
+	zassert_equal(multicast_adds, 3);
+}
 
 ZTEST(rzi_at_lorawan_command, test_channel_commands)
 {

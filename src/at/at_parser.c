@@ -18,6 +18,29 @@ static size_t line_length;
 static bool line_overflow;
 static bool ignore_lf;
 
+int rzi_at_parse_uint32(const char *text, uint32_t limit, uint32_t *result)
+{
+	uint32_t value = 0;
+
+	if (text == NULL || *text == '\0' || result == NULL) {
+		return -RZI_ERR_INVALID;
+	}
+	for (; *text != '\0'; ++text) {
+		if (*text < '0' || *text > '9') {
+			return -RZI_ERR_INVALID;
+		}
+		uint32_t digit = (uint32_t)(*text - '0');
+
+		/* Check before arithmetic so even UINT32_MAX is a safe limit. */
+		if (value > limit / 10U || (value == limit / 10U && digit > limit % 10U)) {
+			return -RZI_ERR_INVALID;
+		}
+		value = value * 10U + digit;
+	}
+	*result = value;
+	return 0;
+}
+
 static void ignore_result(int result)
 {
 	ARG_UNUSED(result);

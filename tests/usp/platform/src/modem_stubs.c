@@ -242,6 +242,106 @@ smtc_se_return_code_t smtc_secure_element_get_key(smtc_se_key_identifier_t id,
 	return SMTC_SE_RC_ERROR;
 }
 
+/* Class B and C share the same four LBM groups. */
+struct rzi_lorawan_multicast_session modem_groups[4];
+uint8_t modem_running;
+uint8_t modem_waiting;
+uint8_t fail_group_read_mask;
+unsigned int modem_group_status_reads;
+
+smtc_modem_return_code_t
+smtc_modem_multicast_get_grp_config(uint8_t stack, smtc_modem_mc_grp_id_t group, uint32_t *addr)
+{
+	ARG_UNUSED(stack);
+	*addr = modem_groups[group].dev_addr;
+	return (fail_group_read_mask & BIT(group)) ? SMTC_MODEM_RC_FAIL : SMTC_MODEM_RC_OK;
+}
+
+smtc_modem_return_code_t
+smtc_modem_multicast_set_grp_config(uint8_t stack, smtc_modem_mc_grp_id_t group, uint32_t addr,
+				    const uint8_t nwk[SMTC_MODEM_KEY_LENGTH],
+				    const uint8_t app[SMTC_MODEM_KEY_LENGTH])
+{
+	ARG_UNUSED(stack);
+	ARG_UNUSED(nwk);
+	ARG_UNUSED(app);
+	modem_groups[group].dev_addr = addr;
+	return SMTC_MODEM_RC_OK;
+}
+
+smtc_modem_return_code_t
+smtc_modem_multicast_class_c_get_session_status(uint8_t stack, smtc_modem_mc_grp_id_t group,
+						bool *running, uint32_t *hz, uint8_t *dr)
+{
+	ARG_UNUSED(stack);
+	modem_group_status_reads++;
+	*running = (modem_running & BIT(group)) != 0;
+	*hz = modem_groups[group].frequency_hz;
+	*dr = modem_groups[group].data_rate;
+	return SMTC_MODEM_RC_OK;
+}
+
+smtc_modem_return_code_t smtc_modem_multicast_class_b_get_session_status(
+	uint8_t stack, smtc_modem_mc_grp_id_t group, bool *running, bool *waiting, uint32_t *hz,
+	uint8_t *dr, smtc_modem_class_b_ping_slot_periodicity_t *periodicity)
+{
+	*waiting = (modem_waiting & BIT(group)) != 0;
+	*periodicity = modem_groups[group].periodicity;
+	return smtc_modem_multicast_class_c_get_session_status(stack, group, running, hz, dr);
+}
+
+smtc_modem_return_code_t smtc_modem_multicast_class_c_start_session(uint8_t stack,
+								    smtc_modem_mc_grp_id_t group,
+								    uint32_t hz, uint8_t dr)
+{
+	ARG_UNUSED(stack);
+	modem_groups[group].frequency_hz = hz;
+	modem_groups[group].data_rate = dr;
+	modem_running |= BIT(group);
+	return SMTC_MODEM_RC_OK;
+}
+
+smtc_modem_return_code_t
+smtc_modem_multicast_class_b_start_session(uint8_t stack, smtc_modem_mc_grp_id_t group, uint32_t hz,
+					   uint8_t dr,
+					   smtc_modem_class_b_ping_slot_periodicity_t periodicity)
+{
+	ARG_UNUSED(stack);
+	modem_groups[group].frequency_hz = hz;
+	modem_groups[group].data_rate = dr;
+	modem_groups[group].periodicity = periodicity;
+	modem_waiting |= BIT(group);
+	return SMTC_MODEM_RC_OK;
+}
+
+smtc_modem_return_code_t smtc_modem_multicast_class_c_stop_session(uint8_t stack,
+								   smtc_modem_mc_grp_id_t group)
+{
+	ARG_UNUSED(stack);
+	modem_running &= ~BIT(group);
+	return SMTC_MODEM_RC_OK;
+}
+
+smtc_modem_return_code_t smtc_modem_multicast_class_b_stop_session(uint8_t stack,
+								   smtc_modem_mc_grp_id_t group)
+{
+	modem_waiting &= ~BIT(group);
+	return smtc_modem_multicast_class_c_stop_session(stack, group);
+}
+
+smtc_modem_return_code_t smtc_modem_multicast_class_c_stop_all_sessions(uint8_t stack)
+{
+	ARG_UNUSED(stack);
+	modem_running = 0;
+	return SMTC_MODEM_RC_OK;
+}
+
+smtc_modem_return_code_t smtc_modem_multicast_class_b_stop_all_sessions(uint8_t stack)
+{
+	modem_waiting = 0;
+	return smtc_modem_multicast_class_c_stop_all_sessions(stack);
+}
+
 uint8_t modem_dev_eui[8];
 uint8_t modem_join_eui[8];
 smtc_modem_region_t modem_read_region = SMTC_MODEM_REGION_EU_868;

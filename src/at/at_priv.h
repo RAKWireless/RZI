@@ -56,6 +56,8 @@ void rzi_at_registry_process_extensions(void);
 int rzi_at_registry_factory_reset(void);
 void rzi_at_wake(void);
 int rzi_at_dispatch(const char *name, enum rzi_at_operation operation, const char *argument);
+/** Parse a nonempty decimal field in [0, limit]. Leave the output unchanged on error. */
+int rzi_at_parse_uint32(const char *text, uint32_t limit, uint32_t *result);
 int rzi_at_parser_feed(uint8_t byte);
 void rzi_at_parser_reset(void);
 int rzi_at_write_raw(const char *text);
