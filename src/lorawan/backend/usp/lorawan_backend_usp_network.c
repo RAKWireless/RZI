@@ -275,128 +275,6 @@ static int usp_get_duty_cycle_status(int32_t *time_ms)
 		rzi_usp_result(smtc_modem_get_duty_cycle_status(STACK_ID, time_ms)));
 }
 
-static int usp_get_public_network(bool *enabled)
-{
-	int rc = rzi_lorawan_usp_lock();
-
-	if (rc != 0) {
-		return rc;
-	}
-	return rzi_lorawan_usp_unlock(
-		rzi_usp_result(smtc_modem_get_network_type(STACK_ID, enabled)));
-}
-
-static int usp_set_public_network(bool enabled)
-{
-	int rc = rzi_lorawan_usp_lock();
-
-	if (rc != 0) {
-		return rc;
-	}
-	return rzi_lorawan_usp_unlock(
-		rzi_usp_result(smtc_modem_set_network_type(STACK_ID, enabled)));
-}
-
-/* --- Listen before talk --------------------------------------------------- */
-
-#define LBT_DEFAULT_DURATION_MS 5U
-#define LBT_DEFAULT_THRESHOLD   (-80)
-#define LBT_DEFAULT_BW_HZ       200000U
-
-static int usp_get_lbt(bool *enabled)
-{
-	int rc = rzi_lorawan_usp_lock();
-
-	if (rc != 0) {
-		return rc;
-	}
-	return rzi_lorawan_usp_unlock(rzi_usp_result(smtc_modem_lbt_get_state(STACK_ID, enabled)));
-}
-
-static int usp_set_lbt(bool enabled)
-{
-	int rc = rzi_lorawan_usp_lock();
-
-	if (rc != 0) {
-		return rc;
-	}
-	if (enabled) {
-		rc = rzi_usp_result(smtc_modem_lbt_set_parameters(STACK_ID, LBT_DEFAULT_DURATION_MS,
-								  LBT_DEFAULT_THRESHOLD,
-								  LBT_DEFAULT_BW_HZ));
-		if (rc != 0) {
-			return rzi_lorawan_usp_unlock(rc);
-		}
-	}
-	return rzi_lorawan_usp_unlock(rzi_usp_result(smtc_modem_lbt_set_state(STACK_ID, enabled)));
-}
-
-static int usp_get_lbt_rssi(int16_t *rssi_dbm)
-{
-	uint32_t duration_ms;
-	uint32_t bw_hz;
-	int rc = rzi_lorawan_usp_lock();
-
-	if (rc != 0) {
-		return rc;
-	}
-	return rzi_lorawan_usp_unlock(rzi_usp_result(
-		smtc_modem_lbt_get_parameters(STACK_ID, &duration_ms, rssi_dbm, &bw_hz)));
-}
-
-static int usp_set_lbt_rssi(int16_t rssi_dbm)
-{
-	uint32_t duration_ms;
-	int16_t current;
-	uint32_t bw_hz;
-	int rc = rzi_lorawan_usp_lock();
-
-	if (rc != 0) {
-		return rc;
-	}
-	rc = rzi_usp_result(
-		smtc_modem_lbt_get_parameters(STACK_ID, &duration_ms, &current, &bw_hz));
-	if (rc != 0) {
-		duration_ms = LBT_DEFAULT_DURATION_MS;
-		bw_hz = LBT_DEFAULT_BW_HZ;
-	}
-	return rzi_lorawan_usp_unlock(rzi_usp_result(
-		smtc_modem_lbt_set_parameters(STACK_ID, duration_ms, rssi_dbm, bw_hz)));
-}
-
-static int usp_get_lbt_scan_time(uint32_t *time_ms)
-{
-	int16_t threshold;
-	uint32_t bw_hz;
-	int rc = rzi_lorawan_usp_lock();
-
-	if (rc != 0) {
-		return rc;
-	}
-	return rzi_lorawan_usp_unlock(rzi_usp_result(
-		smtc_modem_lbt_get_parameters(STACK_ID, time_ms, &threshold, &bw_hz)));
-}
-
-static int usp_set_lbt_scan_time(uint32_t time_ms)
-{
-	int16_t threshold;
-	uint32_t duration_ms;
-	uint32_t bw_hz;
-	int rc = rzi_lorawan_usp_lock();
-
-	if (rc != 0) {
-		return rc;
-	}
-	rc = rzi_usp_result(
-		smtc_modem_lbt_get_parameters(STACK_ID, &duration_ms, &threshold, &bw_hz));
-	if (rc != 0) {
-		threshold = LBT_DEFAULT_THRESHOLD;
-		bw_hz = LBT_DEFAULT_BW_HZ;
-	}
-	return rzi_lorawan_usp_unlock(
-		rzi_usp_result(smtc_modem_lbt_set_parameters(STACK_ID, time_ms, threshold, bw_hz)));
-}
-
 #ifdef CONFIG_LORA_BASICS_MODEM_CSMA
 /* --- Carrier sense multiple access ---------------------------------------- */
 
@@ -538,6 +416,11 @@ static int usp_query_tx_possible(size_t size)
 /* --- Network operation table ---------------------------------------------- */
 
 const struct rzi_lorawan_network_ops usp_network_ops = {
+	.get_active_channel_mask = usp_get_active_channel_mask,
+	.get_tx_power = usp_get_tx_power,
+	.get_rx_delay = usp_get_rx_delay,
+	.get_rx2_data_rate = usp_get_rx2_data_rate,
+	.get_rx2_frequency = usp_get_rx2_frequency,
 	.get_adr = usp_get_adr,
 	.set_adr = usp_set_adr,
 	.get_data_rate = usp_get_data_rate,
@@ -554,6 +437,8 @@ const struct rzi_lorawan_network_ops usp_network_ops = {
 	.set_duty_cycle = usp_set_duty_cycle,
 	.get_duty_cycle_status = usp_get_duty_cycle_status,
 	.get_join_backoff = usp_get_join_backoff,
+	.get_join_backoff_bypass = usp_get_join_backoff_bypass,
+	.set_join_backoff_bypass = usp_set_join_backoff_bypass,
 	.get_public_network = usp_get_public_network,
 	.set_public_network = usp_set_public_network,
 	.get_lbt = usp_get_lbt,

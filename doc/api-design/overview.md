@@ -30,7 +30,7 @@ The [RUI3 mapping](../compatibility/rui3-mapping.md#rui3-mapping) distinguishes 
 
 ## 1.3 Scope and evidence
 
-RZI 0.1.0 on USP / LBM and USP RAC has 165 declarations in 11 service/foundation headers. Counts include conditional functions and placeholders; declarations do not guarantee availability. See [Chapter 4](backend-coverage.md#coverage).
+RZI 0.1.0 on USP / LBM and USP RAC has 166 declarations in 10 service/foundation headers. Counts include conditional functions and placeholders; declarations do not guarantee availability. See [Chapter 4](backend-coverage.md#coverage).
 
 Call paths and support statements come from source inspection. Documentation builds do not validate firmware execution or hardware. Record test passes separately from the existence of test suites.
 
@@ -40,7 +40,7 @@ Call paths and support statements come from source inspection. Documentation bui
 | Baseline | Scope |
 | --- | --- |
 | SDK / backend | RZI 0.1.0; USP / LBM and USP RAC. Zephyr supplies the kernel and infrastructure. |
-| Public surface | 11 service/foundation headers, 165 declarations including conditional functions and placeholders. |
+| Public surface | 10 service/foundation headers, 166 declarations including conditional functions and placeholders. |
 | Source review | The original review used local HEAD `aee3710962502feb21438c65776e9ada6a5e833e` with working changes. This revision also reflects ABP simplification in `e3e0378`. These identifiers do not describe all uncommitted documentation. |
 | Historical digest | The original review recorded SHA-256 `538f7094ddffe50f57c6f1ec6ebad2ce03cd356fa7e25f79b2c10921a73ffc4f` over 65 selected headers, service/backend sources, and configurations. It is not a digest of the current tree. |
 | Dependencies | Revisions come from [west.yml](https://github.com/RAKWireless/RZI/blob/main/west.yml). Record board, region, final configuration, and patches with firmware builds. |
@@ -79,15 +79,14 @@ These boundaries are independent of call order.
 
 | Service | Owns | Dependencies and limits |
 | --- | --- | --- |
-| LoRaWAN | Lifecycle, credentials, region, channels. | The backend schedules join retries. Session ops read DevAddr/keys. Frame counters remain in the stack. USP lacks DevNonce/NetID reads; NetID uses the stored fallback. |
+| LoRaWAN | Lifecycle, credentials, region, channels. | The backend schedules join retries. Session ops read DevAddr/keys. Frame counters remain in the stack. USP reads the current DevNonce. OTAA uses the active NetID, with a stored fallback outside that session. |
 | Raw LoRa / FSK | Modulation, configuration, activity, callbacks. | USP RAC handles packets independently of the LoRaWAN dispatcher. |
-| Network Mode | Persistent working mode. | No service lifecycle or radio arbitration. |
 | Storage | Namespaced values, records, serialization. | Calling services own schemas/migration. Namespaces do not reserve capacity. |
 | Power | System-PM switch and constraint references. | Zephyr, SoC, drivers, constraints determine reachable states. |
 | FUOTA | Session snapshots, image access, installation control. | Backend packages, DFU/MCUboot. Server behavior, signatures, boot modes, and image health need separate validation. |
 
 Public headers expose C with C++ linkage guards, RZI types, and standard C types. Change configuration through its service API rather than bypassing the Storage cache.
 
-Sources: [sample](https://github.com/RAKWireless/RZI/blob/main/samples/lorawan/periodical_uplink/src/main.c), [core](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c), [LoRaWAN selection](https://github.com/RAKWireless/RZI/blob/main/zephyr/Kconfig.lorawan), [Raw LoRa selection](https://github.com/RAKWireless/RZI/blob/main/zephyr/Kconfig.lora), [USP](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp.c), [hooks](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan_service.h), [Network Mode](https://github.com/RAKWireless/RZI/blob/main/include/rzi/network_mode.h), [Storage](https://github.com/RAKWireless/RZI/blob/main/include/rzi/storage/storage.h), [Power](https://github.com/RAKWireless/RZI/blob/main/include/rzi/power/power.h).
+Sources: [sample](https://github.com/RAKWireless/RZI/blob/main/samples/lorawan/periodical_uplink/src/main.c), [core](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c), [LoRaWAN selection](https://github.com/RAKWireless/RZI/blob/main/zephyr/Kconfig.lorawan), [Raw LoRa selection](https://github.com/RAKWireless/RZI/blob/main/zephyr/Kconfig.lora), [USP](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp.c), [hooks](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan_service.h), [Storage](https://github.com/RAKWireless/RZI/blob/main/include/rzi/storage/storage.h), [Power](https://github.com/RAKWireless/RZI/blob/main/include/rzi/power/power.h).
 
 See also: [API design index](index.md).

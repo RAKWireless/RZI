@@ -12,7 +12,6 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
 
-#include "../at_network_mode.h"
 #include "at_lora_priv.h"
 #include "../../../lora/backend/lora_backend.h"
 
@@ -92,27 +91,6 @@ int rzi_at_lora_parse_bool(const char *argument, bool *value)
 	return -RZI_ERR_INVALID;
 }
 
-static enum rzi_lora_modulation mode_modulation(enum rzi_network_mode mode)
-{
-	return mode == RZI_NETWORK_MODE_P2P_FSK ? RZI_LORA_MOD_FSK : RZI_LORA_MOD_LORA;
-}
-
-int rzi_at_lora_on_network_mode(enum rzi_network_mode mode)
-{
-	/* A preference change ends the old RX even when both modes use LoRa. */
-	return rzi_lora_switch_modulation(mode_modulation(mode), true);
-}
-
-int rzi_at_lora_ensure_active(void)
-{
-	enum rzi_network_mode mode = rzi_at_get_network_mode();
-
-	if (mode == RZI_NETWORK_MODE_LORAWAN && !IS_ENABLED(CONFIG_RZI_AT_COMMAND_LORAWAN)) {
-		return -RZI_ERR_BUSY;
-	}
-	return rzi_lora_set_modulation(mode_modulation(mode));
-}
-
 static void at_lora_on_tx_done(int error, void *user_data)
 {
 	ARG_UNUSED(user_data);
@@ -146,7 +124,7 @@ static int extension_init(void)
 		return rc;
 	}
 	rzi_lora_set_poll_wakeup(rzi_at_wake);
-	return rzi_lora_set_modulation(mode_modulation(rzi_at_get_network_mode()));
+	return rzi_at_lora_restore_modulation();
 }
 
 static void extension_process(void)

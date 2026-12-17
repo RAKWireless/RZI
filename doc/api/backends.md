@@ -19,7 +19,7 @@ Reconfigure in a fresh build directory. Explicit USP selections remain valid.
 
 USP manages OTAA DevNonce in its own modem context. RZI has no importer
 for sessions or nonce state from the retired stack. After initialization,
-the DevNonce getter and setter return `-RZI_ERR_NOT_SUPPORTED`. For raw LoRa
+the read-only DevNonce getter returns the current LBM counter. For raw LoRa
 and FSK, service the completion callbacks by calling `rzi_lora_poll()`
 after an accepted request. See the [raw LoRa API](raw-lora.md).
 
@@ -103,10 +103,9 @@ USP / LoRa Basics Modem is the reference. The private contract in
   `smtc_modem_set_channel_mask()` from the `usp/0003` patch; LBM ANDs it into
   every default channel mask, and the ADR back-off re-enables every channel.
 
-The network ops table only carries controls LBM has (ADR profile, NbTrans,
-ADR ACK, join data rates, duty-cycle status, LBT, CSMA, lost-connection
-counter, no-downlink threshold, crystal error, empty uplink). RUI3 parameters
-LBM has no setter for are answered `-RZI_ERR_NOT_SUPPORTED` by the service
+The network ops table exposes LBM controls including LBT and optional CSMA.
+It also reads the next transmit power, current receive windows and regional
+join delays through private LBM interfaces. Their setters return `-RZI_ERR_NOT_SUPPORTED` by the service
 without a backend call.
 
 ### USP platform layer

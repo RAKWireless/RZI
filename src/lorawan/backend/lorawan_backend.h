@@ -11,6 +11,7 @@
 
 #include "ops/lorawan_certification_ops.h"
 #include "ops/lorawan_class_b_ops.h"
+#include "ops/lorawan_credentials_ops.h"
 #include "ops/lorawan_fuota_ops.h"
 #include "ops/lorawan_mac_ops.h"
 #include "ops/lorawan_multicast_ops.h"
@@ -114,11 +115,12 @@ struct rzi_lorawan_backend_event {
 typedef void (*rzi_lorawan_event_sink_t)(const struct rzi_lorawan_backend_event *event);
 
 /**
- * @brief Required lifecycle, uplink, and state operations.
+ * @brief Lifecycle, region, traffic, and state operations.
  *
- * Operation arguments must be consumed or copied before returning. A zero
- * return from join() or send() means accepted; completion is asynchronous
- * through the event sink. get_class() and send_tracked() may be NULL.
+ * Members are required unless marked optional or conditional below.
+ * Consume or copy arguments before returning. A zero return from join(),
+ * send() or send_tracked() means acceptance. Completion is asynchronous
+ * through the event sink.
  *
  * The contract follows LoRa Basics Modem semantics. join() starts an
  * activation sequence. The backend schedules retries and publishes JOINFAIL
@@ -129,23 +131,23 @@ struct rzi_lorawan_base_ops {
 	/**
 	 * Initialize the backend and retain the event sink while active.
 	 *
-	 * Blocks until the backend is configured and can accept a join, and returns
-	 * a negative RZI_ERR_* on failure. On success the service is READY; there is
-	 * no separate readiness event.
+	 * Return zero once the backend can accept configuration, or a negative
+	 * RZI_ERR_* on failure. The service then checks for an existing session
+	 * and restores settings before entering READY or JOINED.
 	 */
 	int (*init)(enum rzi_lorawan_region region, rzi_lorawan_event_sink_t event_sink);
-	/** Apply a region without changing the service lifetime. */
+	/** Optional. Change the region while the service is active. */
 	int (*set_region)(enum rzi_lorawan_region region);
-	/** Change the development-only join backoff override. */
-	int (*set_join_backoff_bypass)(bool enabled);
-	/** Request network activation using the supplied copied credentials. */
+	/** Optional. Without a reader the service reports the configured region. */
+	int (*get_region)(enum rzi_lorawan_region *region);
+	/** Request activation with the installed OTAA identity or supplied ABP credentials. */
 	int (*join)(const struct rzi_lorawan_join_config *config);
 	/** Stop activation and retries or leave an established session. */
 	int (*leave)(void);
 	/** Request an application uplink and copy data before returning. */
 	int (*send)(uint8_t port, const uint8_t *data, size_t size,
 		    enum rzi_lorawan_message_type type);
-	/** Like send(), with a nonzero request ID echoed in TXDONE. */
+	/** Optional. Like send(), with a nonzero request ID echoed in TXDONE. */
 	int (*send_tracked)(uint8_t port, const uint8_t *data, size_t size,
 			    enum rzi_lorawan_message_type type, uint32_t id);
 	/**
@@ -158,15 +160,13 @@ struct rzi_lorawan_base_ops {
 			    uint8_t *remaining);
 	/** Select a device class supported by capabilities. */
 	int (*set_class)(enum rzi_lorawan_class device_class);
-	/** Read the current device class from the stack, or NULL. */
+	/** Optional. Without a reader the service reports the configured class. */
 	int (*get_class)(enum rzi_lorawan_class *device_class);
 	/** Store the current network-session state in joined. */
 	int (*is_joined)(bool *joined);
 	/** Store whether the stack is still processing an uplink. */
 	int (*is_busy)(bool *busy);
-	/**
-	 * Store the backend's static version string. NULL when unsupported.
-	 */
+	/** Optional. Store the backend's static version string. */
 	int (*get_protocol_version)(const char **version);
 };
 
@@ -179,31 +179,36 @@ struct rzi_lorawan_prejoin_ops {
 /**
  * @brief Operations supplied by exactly one selected LoRaWAN backend.
  *
- * A NULL optional ops pointer means the whole group is unsupported. A NULL
- * optional member inside a table returns -RZI_ERR_NOT_SUPPORTED. Class B,
- * multicast, and FUOTA tables must be present exactly when their capability
- * bits are set; rzi_init() asserts this. Network, session, MAC, and
- * certification tables have no capability bit.
+ * A missing table or optional member yields -RZI_ERR_NOT_SUPPORTED unless
+ * the operation documents a fallback. Class B, multicast, and FUOTA tables
+ * must be present exactly when their capability bits are set. rzi_init()
+ * asserts this. Credentials, network, session, MAC, and certification tables
+ * have no capability bit.
  */
 struct rzi_lorawan_backend_api {
+	/** Bitwise OR of enum rzi_lorawan_capability values. */
+	uint32_t capabilities;
+	/** Embedded base operations. See rzi_lorawan_base_ops for required members. */
+	struct rzi_lorawan_base_ops base;
+
+	/** Identity and provisioning operations, or NULL. */
+	const struct rzi_lorawan_credentials_ops *credentials;
 	/**
 	 * Pre-join staging support, or NULL to apply settings immediately.
 	 * Backends that stage data rates or custom ADR also provide
 	 * network->get_enabled_data_rates.
 	 */
 	const struct rzi_lorawan_prejoin_ops *prejoin;
-	/** Bitwise OR of enum rzi_lorawan_capability values. */
-	uint32_t capabilities;
-	/** Base operations; get_class and get_protocol_version may be NULL. */
-	struct rzi_lorawan_base_ops base;
+
 	/** MAC-parameter table, or NULL. */
 	const struct rzi_lorawan_network_ops *network;
-	/** Class B table, or NULL. */
-	const struct rzi_lorawan_class_b_ops *class_b;
 	/** Session-identity table, or NULL. */
 	const struct rzi_lorawan_session_ops *session;
 	/** LinkCheckReq / DeviceTimeReq table, or NULL. */
 	const struct rzi_lorawan_mac_ops *mac;
+
+	/** Class B table, or NULL. */
+	const struct rzi_lorawan_class_b_ops *class_b;
 	/** Multicast-session table, or NULL. */
 	const struct rzi_lorawan_multicast_ops *multicast;
 	/** Certification-mode table, or NULL. */

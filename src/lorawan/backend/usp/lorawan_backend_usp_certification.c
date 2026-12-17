@@ -7,8 +7,6 @@
 
 #include "lorawan_backend_usp_priv.h"
 
-static bool cert_port_enabled = true;
-
 static int usp_get_cert_mode(bool *enabled)
 {
 	int rc = rzi_lorawan_usp_lock();
@@ -33,13 +31,18 @@ static int usp_set_cert_mode(bool enabled)
 
 static int usp_get_cert_port(bool *enabled)
 {
+	bool allowed;
 	int rc = rzi_lorawan_usp_lock();
 
 	if (rc != 0) {
 		return rc;
 	}
-	*enabled = cert_port_enabled;
-	return rzi_lorawan_usp_unlock(0);
+	rc = rzi_usp_result(
+		smtc_modem_get_certification_port_enabled(RZI_LORAWAN_USP_STACK_ID, &allowed));
+	if (rc == 0) {
+		*enabled = allowed;
+	}
+	return rzi_lorawan_usp_unlock(rc);
 }
 
 static int usp_set_cert_port(bool enabled)
@@ -49,8 +52,8 @@ static int usp_set_cert_port(bool enabled)
 	if (rc != 0) {
 		return rc;
 	}
-	cert_port_enabled = enabled;
-	return rzi_lorawan_usp_unlock(0);
+	return rzi_lorawan_usp_unlock(rzi_usp_result(
+		smtc_modem_set_certification_port_enabled(RZI_LORAWAN_USP_STACK_ID, enabled)));
 }
 
 const struct rzi_lorawan_certification_ops usp_cert_ops = {

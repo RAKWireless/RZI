@@ -10,11 +10,8 @@
 #include <rzi/boot.h>
 #include <rzi/err.h>
 #include <rzi/init.h>
-#include <rzi/network_mode.h>
 #include <rzi/version.h>
 
-EXPORT_SYMBOL(rzi_get_network_mode);
-EXPORT_SYMBOL(rzi_set_network_mode);
 EXPORT_SYMBOL(rzi_init);
 EXPORT_SYMBOL(rzi_err_str);
 EXPORT_SYMBOL(rzi_err_from_errno);
@@ -34,7 +31,7 @@ EXPORT_SYMBOL(rzi_lorawan_register_callbacks);
 EXPORT_SYMBOL(rzi_lorawan_unregister_callbacks);
 EXPORT_SYMBOL(rzi_lorawan_set_region);
 EXPORT_SYMBOL(rzi_lorawan_set_join_backoff_bypass);
-EXPORT_SYMBOL(rzi_lorawan_get_state);
+EXPORT_SYMBOL(rzi_lorawan_get_join_backoff_bypass);
 EXPORT_SYMBOL(rzi_lorawan_get_dev_eui);
 EXPORT_SYMBOL(rzi_lorawan_set_dev_eui);
 EXPORT_SYMBOL(rzi_lorawan_get_app_eui);
@@ -115,16 +112,11 @@ EXPORT_SYMBOL(rzi_lorawan_set_crystal_error);
 EXPORT_SYMBOL(rzi_lorawan_send_empty);
 EXPORT_SYMBOL(rzi_lorawan_get_channel_mask);
 EXPORT_SYMBOL(rzi_lorawan_set_channel_mask);
-EXPORT_SYMBOL(rzi_lorawan_get_sub_band);
-EXPORT_SYMBOL(rzi_lorawan_set_sub_band);
-EXPORT_SYMBOL(rzi_lorawan_get_fixed_channel);
-EXPORT_SYMBOL(rzi_lorawan_set_fixed_channel);
 EXPORT_SYMBOL(rzi_lorawan_get_last_rssi);
 EXPORT_SYMBOL(rzi_lorawan_get_last_snr);
 EXPORT_SYMBOL(rzi_lorawan_get_protocol_version);
 EXPORT_SYMBOL(rzi_lorawan_get_net_id);
 EXPORT_SYMBOL(rzi_lorawan_get_dev_nonce);
-EXPORT_SYMBOL(rzi_lorawan_set_dev_nonce);
 EXPORT_SYMBOL(rzi_lorawan_query_tx_possible);
 EXPORT_SYMBOL(rzi_lorawan_is_busy);
 EXPORT_SYMBOL(rzi_lorawan_get_ping_slot_periodicity);
@@ -140,6 +132,7 @@ EXPORT_SYMBOL(rzi_lorawan_add_multicast_session);
 EXPORT_SYMBOL(rzi_lorawan_remove_multicast_session);
 EXPORT_SYMBOL(rzi_lorawan_get_multicast_count);
 EXPORT_SYMBOL(rzi_lorawan_get_multicast_session);
+EXPORT_SYMBOL(rzi_lorawan_list_multicast_sessions);
 EXPORT_SYMBOL(rzi_lorawan_clear_multicast_sessions);
 
 EXPORT_SYMBOL(rzi_lorawan_get_certification_mode);

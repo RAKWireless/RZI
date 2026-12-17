@@ -133,6 +133,47 @@ int rzi_lorawan_usp_require_joined(void)
 
 /* --- LoRaWAN service lifecycle -------------------------------------------- */
 
+static int usp_get_region(enum rzi_lorawan_region *region)
+{
+	smtc_modem_region_t actual;
+	int rc = rzi_lorawan_usp_lock();
+
+	if (rc != 0) {
+		return rc;
+	}
+	rc = rzi_lorawan_usp_unlock(rzi_usp_result(smtc_modem_get_region(STACK_ID, &actual)));
+	if (rc != 0) {
+		return rc;
+	}
+	for (size_t i = 0; i < ARRAY_SIZE(regions); i++) {
+		if (regions[i] == actual) {
+			*region = (enum rzi_lorawan_region)i;
+			return 0;
+		}
+	}
+	return -RZI_ERR_NOT_SUPPORTED;
+}
+
+static int usp_get_dev_eui(uint8_t eui[8])
+{
+	int rc = rzi_lorawan_usp_lock();
+
+	if (rc != 0) {
+		return rc;
+	}
+	return rzi_lorawan_usp_unlock(rzi_usp_result(smtc_modem_get_deveui(STACK_ID, eui)));
+}
+
+static int usp_get_join_eui(uint8_t eui[8])
+{
+	int rc = rzi_lorawan_usp_lock();
+
+	if (rc != 0) {
+		return rc;
+	}
+	return rzi_lorawan_usp_unlock(rzi_usp_result(smtc_modem_get_joineui(STACK_ID, eui)));
+}
+
 static int usp_set_region(enum rzi_lorawan_region value)
 {
 	smtc_modem_region_t selected;
@@ -145,23 +186,16 @@ static int usp_set_region(enum rzi_lorawan_region value)
 	if (rc != 0) {
 		return rc;
 	}
-	return rzi_lorawan_usp_unlock(apply_region(selected));
-}
-
-static int usp_set_backoff(bool enabled)
-{
-	int rc = rzi_lorawan_usp_lock();
-
-	if (rc != 0) {
-		return rc;
+	rc = apply_region(selected);
+	if (rc == 0) {
+		rzi_lorawan_usp_reset_class();
 	}
-	rc = rzi_usp_result(smtc_modem_set_join_duty_cycle_backoff_bypass(STACK_ID, enabled));
 	return rzi_lorawan_usp_unlock(rc);
 }
 
 /*
  * rzi_init() starts the shared modem. Use the platform lock directly here
- * because this call establishes service readiness. Attach the event sink
+ * because this call establishes backend readiness. Attach the event sink
  * only after the region and join backoff settings have been applied.
  */
 static int usp_init(enum rzi_lorawan_region selected_region, rzi_lorawan_event_sink_t sink)
@@ -196,23 +230,23 @@ static int usp_init(enum rzi_lorawan_region selected_region, rzi_lorawan_event_s
 
 /* --- OTAA and ABP activation ---------------------------------------------- */
 
-static int configure_otaa_credentials(const struct rzi_lorawan_join_otaa *otaa)
+static int configure_otaa_credentials(const struct rzi_lorawan_join_otaa *otaa, uint8_t fields)
 {
-	int rc;
+	int rc = 0;
 
-	rc = rzi_usp_result(smtc_modem_set_deveui(STACK_ID, otaa->dev_eui));
-	if (rc != 0) {
-		return rc;
+	if (fields & RZI_OTAA_DEV_EUI) {
+		rc = rzi_usp_result(smtc_modem_set_deveui(STACK_ID, otaa->dev_eui));
 	}
-	rc = rzi_usp_result(smtc_modem_set_joineui(STACK_ID, otaa->join_eui));
-	if (rc != 0) {
-		return rc;
+	if (rc == 0 && (fields & RZI_OTAA_JOIN_EUI)) {
+		rc = rzi_usp_result(smtc_modem_set_joineui(STACK_ID, otaa->join_eui));
 	}
-	rc = rzi_usp_result(smtc_modem_set_appkey(STACK_ID, otaa->application_key));
-	if (rc != 0) {
-		return rc;
+	if (rc == 0 && (fields & RZI_OTAA_APPLICATION_KEY)) {
+		rc = rzi_usp_result(smtc_modem_set_appkey(STACK_ID, otaa->application_key));
 	}
-	return rzi_usp_result(smtc_modem_set_nwkkey(STACK_ID, otaa->network_key));
+	if (rc == 0 && (fields & RZI_OTAA_NETWORK_KEY)) {
+		rc = rzi_usp_result(smtc_modem_set_nwkkey(STACK_ID, otaa->network_key));
+	}
+	return rc;
 }
 
 /* usp/0003: LBM ANDs this mask into every default channel mask from the next join on. */
@@ -232,6 +266,31 @@ static int configure_channel_mask(const struct rzi_lorawan_join_config *config)
 	}
 	result = smtc_modem_set_channel_mask(STACK_ID, mask, sizeof(mask));
 	return result == SMTC_MODEM_RC_FAIL ? -RZI_ERR_NOT_SUPPORTED : rzi_usp_result(result);
+}
+
+static int usp_set_otaa_credentials(const struct rzi_lorawan_join_otaa *otaa, uint8_t fields)
+{
+	int rc = rzi_lorawan_usp_lock();
+
+	if (rc != 0) {
+		return rc;
+	}
+	return rzi_lorawan_usp_unlock(configure_otaa_credentials(otaa, fields));
+}
+
+static int usp_clear_credentials(void)
+{
+	static const struct rzi_lorawan_join_otaa empty;
+	int rc = rzi_lorawan_usp_lock();
+
+	if (rc != 0) {
+		return rc;
+	}
+	rc = configure_otaa_credentials(&empty, RZI_OTAA_ALL);
+	if (rc == 0 && !rzi_usp_lbm_clear_session(STACK_ID)) {
+		rc = -RZI_ERR_IO;
+	}
+	return rzi_lorawan_usp_unlock(rc);
 }
 
 static int usp_join(const struct rzi_lorawan_join_config *config)
@@ -256,10 +315,7 @@ static int usp_join(const struct rzi_lorawan_join_config *config)
 		return rzi_lorawan_usp_unlock(rzi_usp_result(result));
 	}
 
-	rc = configure_otaa_credentials(&config->otaa);
-	if (rc == 0) {
-		rc = configure_channel_mask(config);
-	}
+	rc = configure_channel_mask(config);
 	if (rc != 0) {
 		return rzi_lorawan_usp_unlock(rc);
 	}
@@ -358,16 +414,22 @@ static int usp_get_protocol_version(const char **version)
 
 /* --- Backend operation tables --------------------------------------------- */
 
+static const struct rzi_lorawan_credentials_ops usp_credentials_ops = {
+	.get_dev_eui = usp_get_dev_eui,
+	.get_join_eui = usp_get_join_eui,
+	.set_otaa_credentials = usp_set_otaa_credentials,
+	.clear_credentials = usp_clear_credentials,
+};
+
 static const struct rzi_lorawan_prejoin_ops usp_prejoin_ops = {
 	.get_region_data_rates = usp_get_region_data_rates,
 };
 
 const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
-	.prejoin = &usp_prejoin_ops,
 	.capabilities = USP_CAPABILITIES,
 	.base = {.init = usp_init,
 		 .set_region = usp_set_region,
-		 .set_join_backoff_bypass = usp_set_backoff,
+		 .get_region = usp_get_region,
 		 .join = usp_join,
 		 .leave = usp_leave,
 		 .send = usp_send,
@@ -378,12 +440,17 @@ const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 		 .is_joined = usp_is_joined,
 		 .is_busy = usp_is_busy,
 		 .get_protocol_version = usp_get_protocol_version},
+
+	.credentials = &usp_credentials_ops,
+	.prejoin = &usp_prejoin_ops,
+
 	.network = &usp_network_ops,
 	.session = &usp_session_ops,
+	.mac = &usp_mac_ops,
+
 #ifdef CONFIG_LORA_BASICS_MODEM_CLASS_B
 	.class_b = &usp_class_b_ops,
 #endif
-	.mac = &usp_mac_ops,
 #ifdef CONFIG_LORA_BASICS_MODEM_MULTICAST
 	.multicast = &usp_multicast_ops,
 #endif

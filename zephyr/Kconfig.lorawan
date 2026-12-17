@@ -16,6 +16,7 @@ choice RZI_LORAWAN_BACKEND
 config RZI_LORAWAN_BACKEND_USP
 	bool "Semtech USP and LoRa Basics Modem"
 	select RZI_USP
+	select CRC if LORA_BASICS_MODEM_CLASS_B
 	help
 	  Use the Semtech USP and LoRa Basics Modem implementation. RZI owns
 	  the modem; applications must not call Semtech APIs directly. Keep

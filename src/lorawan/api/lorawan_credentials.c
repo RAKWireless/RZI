@@ -42,8 +42,18 @@ struct credential_store {
 };
 
 static struct credential_store credentials;
+/* Guarded by lorawan_credentials_lock. Only a successful repair of each
+ * affected backend slot can unblock OTAA after a failed rollback.
+ */
+static uint8_t otaa_unsynced;
+static bool otaa_cleared;
+static bool backend_attached;
 
 K_MUTEX_DEFINE(lorawan_credentials_lock);
+
+/* A backend may omit the table or individual readers. */
+#define CREDENTIAL_OP(member)                                                                      \
+	(rzi_lorawan_backend.credentials != NULL ? rzi_lorawan_backend.credentials->member : NULL)
 
 static int persist(const char *key, const void *value, size_t len)
 {
@@ -128,6 +138,101 @@ static int ensure_loaded_locked(void)
 	return rc;
 }
 
+static int apply_otaa_locked(uint8_t fields)
+{
+	struct rzi_lorawan_join_otaa otaa;
+
+	memcpy(otaa.dev_eui, credentials.dev_eui, sizeof(otaa.dev_eui));
+	memcpy(otaa.join_eui, credentials.app_eui, sizeof(otaa.join_eui));
+	memcpy(otaa.network_key, credentials.app_key, sizeof(otaa.network_key));
+	memcpy(otaa.application_key,
+	       credentials.gen_app_key_set ? credentials.gen_app_key : credentials.app_key,
+	       sizeof(otaa.application_key));
+	return CREDENTIAL_OP(set_otaa_credentials)(&otaa, fields);
+}
+
+int rzi_lorawan_credentials_restore(void)
+{
+	int rc;
+
+	k_mutex_lock(&lorawan_credentials_lock, K_FOREVER);
+	backend_attached = true;
+	rc = ensure_loaded_locked();
+	if (rc == 0 && CREDENTIAL_OP(set_otaa_credentials) != NULL) {
+		rc = apply_otaa_locked(RZI_OTAA_ALL);
+	}
+	otaa_unsynced = rc == 0 ? 0 : RZI_OTAA_ALL;
+	otaa_cleared = false;
+	k_mutex_unlock(&lorawan_credentials_lock);
+	return rc;
+}
+
+/* Stage one field under the lock so the AppKey fallback is identical on
+ * startup, update and rollback. No reader can observe the staged value.
+ */
+static int set_otaa_credential(uint8_t fields, uint8_t *dst, bool *valid, const char *key,
+			       const uint8_t *src, size_t len, size_t expected)
+{
+	uint8_t previous[sizeof(credentials.app_key)];
+	bool was_set;
+	int rc = rzi_lorawan_check_thread();
+
+	if (rc != 0) {
+		return rc;
+	}
+	if (src == NULL || len != expected || expected > sizeof(previous)) {
+		return -RZI_ERR_INVALID;
+	}
+	rc = rzi_lorawan_check_ready();
+	if (rc != 0) {
+		return rc;
+	}
+	if (CREDENTIAL_OP(set_otaa_credentials) == NULL) {
+		return -RZI_ERR_NOT_SUPPORTED;
+	}
+
+	k_mutex_lock(&lorawan_credentials_lock, K_FOREVER);
+	if (credentials.join_active || rzi_lorawan_owns_session()) {
+		rc = -RZI_ERR_BUSY;
+		goto out;
+	}
+	rc = ensure_loaded_locked();
+	if (rc != 0) {
+		goto out;
+	}
+	/* In 1.0.4 AppKey supplies both slots until a GenAppKey is configured. */
+	if (fields == RZI_OTAA_NETWORK_KEY && !credentials.gen_app_key_set) {
+		fields |= RZI_OTAA_APPLICATION_KEY;
+	}
+	if ((otaa_unsynced & fields) == 0 && *valid && memcmp(dst, src, len) == 0) {
+		goto out;
+	}
+
+	was_set = *valid;
+	memcpy(previous, dst, len);
+	memcpy(dst, src, len);
+	*valid = true;
+	rc = apply_otaa_locked(fields);
+	if (rc == 0) {
+		rc = persist(key, dst, len);
+	}
+	if (rc == 0) {
+		otaa_unsynced &= ~fields;
+		otaa_cleared = false;
+	} else {
+		/* The backend can fail partway through installing the two keys. */
+		memcpy(dst, previous, len);
+		*valid = was_set;
+		if (apply_otaa_locked(fields) != 0) {
+			otaa_unsynced |= fields;
+			rc = -RZI_ERR_IO;
+		}
+	}
+out:
+	k_mutex_unlock(&lorawan_credentials_lock);
+	return rc;
+}
+
 static int set_bytes(uint8_t *dst, bool *valid, const char *key, const uint8_t *src, size_t len,
 		     size_t expected)
 {
@@ -209,14 +314,15 @@ static int read_otaa_key(int (*read)(uint8_t *key), uint8_t *key, size_t len)
 }
 
 static int get_bytes(const uint8_t *src, const bool *valid, uint8_t *dst, size_t len,
-		     size_t expected)
+		     size_t expected, int (*read_eui)(uint8_t *))
 {
+	uint8_t live[sizeof(credentials.dev_eui)];
 	int rc = rzi_lorawan_check_thread();
 
 	if (rc != 0) {
 		return rc;
 	}
-	if (dst == NULL || len != expected) {
+	if (dst == NULL || len != expected || (read_eui != NULL && len != sizeof(live))) {
 		return -RZI_ERR_INVALID;
 	}
 
@@ -224,6 +330,10 @@ static int get_bytes(const uint8_t *src, const bool *valid, uint8_t *dst, size_t
 	rc = ensure_loaded_locked();
 	if (rc == 0 && !*valid) {
 		rc = -RZI_ERR_NO_DATA;
+	}
+	if (rc == 0 && read_eui != NULL && rzi_lorawan_check_ready() == 0) {
+		rc = otaa_unsynced == 0 ? read_eui(live) : -RZI_ERR_NOT_READY;
+		src = live;
 	}
 	if (rc == 0) {
 		memcpy(dst, src, expected);
@@ -245,59 +355,81 @@ static bool activation_supported(enum rzi_lorawan_activation mode)
 int rzi_lorawan_get_dev_eui(uint8_t *eui, size_t len)
 {
 	return get_bytes(credentials.dev_eui, &credentials.dev_eui_set, eui, len,
-			 sizeof(credentials.dev_eui));
+			 sizeof(credentials.dev_eui), CREDENTIAL_OP(get_dev_eui));
 }
 
 int rzi_lorawan_set_dev_eui(const uint8_t *eui, size_t len)
 {
-	return set_bytes(credentials.dev_eui, &credentials.dev_eui_set, "deveui", eui, len,
-			 sizeof(credentials.dev_eui));
+	return set_otaa_credential(RZI_OTAA_DEV_EUI, credentials.dev_eui, &credentials.dev_eui_set,
+				   "deveui", eui, len, sizeof(credentials.dev_eui));
 }
 
 int rzi_lorawan_get_app_eui(uint8_t *eui, size_t len)
 {
 	return get_bytes(credentials.app_eui, &credentials.app_eui_set, eui, len,
-			 sizeof(credentials.app_eui));
+			 sizeof(credentials.app_eui), CREDENTIAL_OP(get_join_eui));
 }
 
 int rzi_lorawan_set_app_eui(const uint8_t *eui, size_t len)
 {
-	return set_bytes(credentials.app_eui, &credentials.app_eui_set, "joineui", eui, len,
-			 sizeof(credentials.app_eui));
+	return set_otaa_credential(RZI_OTAA_JOIN_EUI, credentials.app_eui, &credentials.app_eui_set,
+				   "joineui", eui, len, sizeof(credentials.app_eui));
 }
 
 int rzi_lorawan_get_app_key(uint8_t *key, size_t len)
 {
 	return get_bytes(credentials.app_key, &credentials.app_key_set, key, len,
-			 sizeof(credentials.app_key));
+			 sizeof(credentials.app_key), NULL);
 }
 
 int rzi_lorawan_set_app_key(const uint8_t *key, size_t len)
 {
-	return set_bytes(credentials.app_key, &credentials.app_key_set, "appkey", key, len,
-			 sizeof(credentials.app_key));
+	return set_otaa_credential(RZI_OTAA_NETWORK_KEY, credentials.app_key,
+				   &credentials.app_key_set, "appkey", key, len,
+				   sizeof(credentials.app_key));
 }
 
 int rzi_lorawan_get_nwk_key(uint8_t *key, size_t len)
 {
-	return rzi_lorawan_get_app_key(key, len);
+	int rc = rzi_lorawan_check_thread();
+
+	if (rc != 0) {
+		return rc;
+	}
+	if (key == NULL || len != 16U) {
+		return -RZI_ERR_INVALID;
+	}
+	return -RZI_ERR_NOT_SUPPORTED;
 }
 
 int rzi_lorawan_set_nwk_key(const uint8_t *key, size_t len)
 {
-	return rzi_lorawan_set_app_key(key, len);
+	int rc = rzi_lorawan_check_thread();
+
+	if (rc != 0) {
+		return rc;
+	}
+	if (key == NULL || len != 16U) {
+		return -RZI_ERR_INVALID;
+	}
+	rc = rzi_lorawan_check_ready();
+	if (rc != 0) {
+		return rc;
+	}
+	return -RZI_ERR_NOT_SUPPORTED;
 }
 
 int rzi_lorawan_get_gen_app_key(uint8_t *key, size_t len)
 {
 	return get_bytes(credentials.gen_app_key, &credentials.gen_app_key_set, key, len,
-			 sizeof(credentials.gen_app_key));
+			 sizeof(credentials.gen_app_key), NULL);
 }
 
 int rzi_lorawan_set_gen_app_key(const uint8_t *key, size_t len)
 {
-	return set_bytes(credentials.gen_app_key, &credentials.gen_app_key_set, "genappkey", key,
-			 len, sizeof(credentials.gen_app_key));
+	return set_otaa_credential(RZI_OTAA_APPLICATION_KEY, credentials.gen_app_key,
+				   &credentials.gen_app_key_set, "genappkey", key, len,
+				   sizeof(credentials.gen_app_key));
 }
 
 int rzi_lorawan_get_dev_addr(uint32_t *dev_addr)
@@ -547,17 +679,8 @@ int rzi_lorawan_credentials_build_config(enum rzi_lorawan_region region,
 			       sizeof(config->abp.network_session_key));
 			memcpy(config->abp.application_session_key, credentials.app_skey,
 			       sizeof(config->abp.application_session_key));
-		} else {
-			memcpy(config->otaa.dev_eui, credentials.dev_eui,
-			       sizeof(config->otaa.dev_eui));
-			memcpy(config->otaa.join_eui, credentials.app_eui,
-			       sizeof(config->otaa.join_eui));
-			memcpy(config->otaa.network_key, credentials.app_key,
-			       sizeof(config->otaa.network_key));
-			memcpy(config->otaa.application_key,
-			       credentials.gen_app_key_set ? credentials.gen_app_key
-							   : credentials.app_key,
-			       sizeof(config->otaa.application_key));
+		} else if (otaa_cleared || otaa_unsynced != 0) {
+			rc = -RZI_ERR_NOT_READY;
 		}
 	}
 	k_mutex_unlock(&lorawan_credentials_lock);
@@ -576,14 +699,36 @@ int rzi_lorawan_credentials_clear_settings(void)
 	int rc;
 
 	k_mutex_lock(&lorawan_credentials_lock, K_FOREVER);
-	if (credentials.join_active) {
+	if (credentials.join_active || rzi_lorawan_owns_session()) {
 		rc = -RZI_ERR_BUSY;
-	} else {
-		rc = rzi_lorawan_settings_clear();
-		if (rc == 0) {
-			memset(&credentials, 0, sizeof(credentials));
+		goto out;
+	}
+	if (backend_attached || rzi_lorawan_check_ready() == 0) {
+		/* A failed clear can leave partial keys. Check rollback support first. */
+		if (CREDENTIAL_OP(clear_credentials) == NULL ||
+		    CREDENTIAL_OP(set_otaa_credentials) == NULL) {
+			rc = -RZI_ERR_NOT_SUPPORTED;
+			goto out;
+		}
+		rc = CREDENTIAL_OP(clear_credentials)();
+		if (rc != 0) {
+			/* An interrupted backend update may have cleared only one key. */
+			if (credentials.loaded) {
+				if (apply_otaa_locked(RZI_OTAA_ALL) != 0) {
+					otaa_unsynced = RZI_OTAA_ALL;
+					rc = -RZI_ERR_IO;
+				}
+			}
+			goto out;
 		}
 	}
+
+	/* Drop the snapshot even on error. Settings blocks access until a retry succeeds. */
+	otaa_unsynced = 0;
+	otaa_cleared = true;
+	rc = rzi_lorawan_settings_clear();
+	memset(&credentials, 0, sizeof(credentials));
+out:
 	k_mutex_unlock(&lorawan_credentials_lock);
 	return rc;
 }

@@ -5,10 +5,7 @@
  * @brief LoRaWAN multicast AT commands.
  */
 
-#include <errno.h>
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 
 #include <zephyr/sys/util.h>
 
@@ -38,18 +35,35 @@ static int handle_addmulc(const struct rzi_at_request *request, void *user_data)
 	char dev_addr[9];
 	char nwk_skey[33];
 	char app_skey[33];
-	unsigned int frequency_hz;
-	unsigned int data_rate;
-	unsigned int periodicity;
+	char frequency[11];
+	char dr[11];
+	char periodicity[11];
+	char trailing;
+	uint32_t data_rate;
 	int rc;
 
 	ARG_UNUSED(user_data);
-	if (sscanf(request->argument, "%c:%8[0-9A-Fa-f]:%32[0-9A-Fa-f]:%32[0-9A-Fa-f]:%u:%u:%u",
-		   &class_letter, dev_addr, nwk_skey, app_skey, &frequency_hz, &data_rate,
-		   &periodicity) != 7) {
+	/* Scan decimal text only. A numeric scanf conversion can overflow before validation. */
+	if (sscanf(request->argument,
+		   "%c:%8[0-9A-Fa-f]:%32[0-9A-Fa-f]:%32[0-9A-Fa-f]:"
+		   "%10[0-9]:%10[0-9]:%10[0-9]%c",
+		   &class_letter, dev_addr, nwk_skey, app_skey, frequency, dr, periodicity,
+		   &trailing) != 7) {
 		return -RZI_ERR_INVALID;
 	}
+	if (rzi_at_parse_uint32(frequency, UINT32_MAX, &session.frequency_hz) != 0 ||
+	    session.frequency_hz == 0U ||
+	    rzi_at_parse_uint32(dr, RZI_LORAWAN_DR_15, &data_rate) != 0) {
+		return -RZI_ERR_INVALID;
+	}
+	session.data_rate = (enum rzi_lorawan_data_rate)data_rate;
 	if (class_letter == 'B') {
+		uint32_t period;
+
+		if (rzi_at_parse_uint32(periodicity, 7U, &period) != 0) {
+			return -RZI_ERR_INVALID;
+		}
+		session.periodicity = (uint16_t)period;
 		session.device_class = RZI_LORAWAN_CLASS_B;
 	} else if (class_letter == 'C') {
 		session.device_class = RZI_LORAWAN_CLASS_C;
@@ -65,12 +79,9 @@ static int handle_addmulc(const struct rzi_at_request *request, void *user_data)
 		rc = rzi_at_lorawan_hex_to_bin(app_skey, session.application_session_key,
 					       sizeof(session.application_session_key));
 	}
-	if (rc != 0 || frequency_hz == 0U || data_rate > 15U) {
+	if (rc != 0) {
 		return -RZI_ERR_INVALID;
 	}
-	session.frequency_hz = frequency_hz;
-	session.data_rate = (enum rzi_lorawan_data_rate)data_rate;
-	session.periodicity = (uint16_t)periodicity;
 	rc = rzi_lorawan_add_multicast_session(&session);
 	return rc != 0 ? rc : rzi_at_respond_status(RZI_AT_STATUS_OK);
 }
@@ -91,6 +102,7 @@ static int handle_rmvmulc(const struct rzi_at_request *request, void *user_data)
 
 static int handle_lstmulc(const struct rzi_at_request *request, void *user_data)
 {
+	struct rzi_lorawan_multicast_info sessions[RZI_LORAWAN_MAX_MULTICAST_SESSIONS];
 	char line[CONFIG_RZI_AT_TX_BUFFER_SIZE];
 	size_t count = 0;
 	size_t used = 0;
@@ -98,24 +110,21 @@ static int handle_lstmulc(const struct rzi_at_request *request, void *user_data)
 
 	ARG_UNUSED(request);
 	ARG_UNUSED(user_data);
-	rc = rzi_lorawan_get_multicast_count(&count);
+	rc = rzi_lorawan_list_multicast_sessions(sessions, ARRAY_SIZE(sessions), &count);
 	if (rc != 0) {
 		return rc;
 	}
 	line[0] = '\0';
 	for (size_t i = 0; i < count; ++i) {
-		struct rzi_lorawan_multicast_session session;
+		const struct rzi_lorawan_multicast_info *session = &sessions[i];
 		int written;
 
-		rc = rzi_lorawan_get_multicast_session(i, &session);
-		if (rc != 0) {
-			return rc;
-		}
+		/* The legacy MC number is the one-based row number, even for sparse groups. */
 		written = snprintf(line + used, sizeof(line) - used, "%sMC%u:%c:%08X:%u:%u:%u",
 				   used == 0U ? "" : "\r\n", (unsigned int)(i + 1U),
-				   session.device_class == RZI_LORAWAN_CLASS_B ? 'B' : 'C',
-				   session.dev_addr, session.frequency_hz,
-				   (unsigned int)session.data_rate, session.periodicity);
+				   session->device_class == RZI_LORAWAN_CLASS_B ? 'B' : 'C',
+				   session->dev_addr, session->frequency_hz,
+				   (unsigned int)session->data_rate, session->periodicity);
 		if (written < 0 || (size_t)written >= sizeof(line) - used) {
 			return -RZI_ERR_NO_RESOURCE;
 		}

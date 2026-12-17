@@ -26,6 +26,7 @@
 
 rzi_lorawan_event_sink_t fake_sink;
 int fake_set_class_error;
+int fake_get_class_error;
 uint32_t fake_join_backoff_s;
 int fake_join_backoff_error;
 /* Join attempts that fail before one succeeds; negative fails forever. */
@@ -48,6 +49,7 @@ static enum rzi_lorawan_adr_profile adr_profile = RZI_LORAWAN_ADR_NETWORK;
 static enum rzi_lorawan_data_rate data_rate = RZI_LORAWAN_DR_0;
 static uint8_t nb_trans = 1;
 static bool public_network = true;
+static bool join_backoff_bypass;
 static bool lbt_enabled;
 static int16_t lbt_rssi_dbm = -80;
 static uint32_t lbt_scan_time_ms = 5;
@@ -58,7 +60,6 @@ static enum rzi_lorawan_data_rate beacon_data_rate = RZI_LORAWAN_DR_3;
 static struct rzi_lorawan_beacon_gateway beacon_gateway;
 static enum rzi_lorawan_class_b_state class_b_state = RZI_LORAWAN_CLASS_B_IDLE;
 static uint32_t net_id;
-static uint16_t dev_nonce = 1;
 static struct rzi_lorawan_network_time network_time;
 static bool cert_mode;
 static bool cert_port = true;
@@ -112,12 +113,47 @@ void fake_complete_join(void)
 	join_attempt(NULL);
 }
 
+enum rzi_lorawan_region fake_region;
+unsigned int fake_network_sets;
+unsigned int fake_network_fail_at;
+
 static int fake_init(enum rzi_lorawan_region region, rzi_lorawan_event_sink_t event_sink)
 {
-	ARG_UNUSED(region);
+	fake_region = region;
+	public_network = true;
+	join_backoff_bypass = false;
 	fake_sink = event_sink;
 	session_joined = false;
 	return fake_start_error_event ? -RZI_ERR_IO : 0;
+}
+
+struct rzi_lorawan_join_otaa fake_otaa;
+unsigned int fake_otaa_calls;
+unsigned int fake_otaa_fail_at;
+
+static int fake_set_otaa(const struct rzi_lorawan_join_otaa *otaa, uint8_t fields)
+{
+	if (fields & RZI_OTAA_DEV_EUI) {
+		memcpy(fake_otaa.dev_eui, otaa->dev_eui, sizeof(fake_otaa.dev_eui));
+	}
+	if (fields & RZI_OTAA_JOIN_EUI) {
+		memcpy(fake_otaa.join_eui, otaa->join_eui, sizeof(fake_otaa.join_eui));
+	}
+	if (fields & RZI_OTAA_NETWORK_KEY) {
+		memcpy(fake_otaa.network_key, otaa->network_key, sizeof(fake_otaa.network_key));
+	}
+	if (fields & RZI_OTAA_APPLICATION_KEY) {
+		memcpy(fake_otaa.application_key, otaa->application_key,
+		       sizeof(fake_otaa.application_key));
+	}
+	return ++fake_otaa_calls == fake_otaa_fail_at ? -RZI_ERR_IO : 0;
+}
+
+static int fake_clear_credentials(void)
+{
+	const struct rzi_lorawan_join_otaa empty = {0};
+
+	return fake_set_otaa(&empty, RZI_OTAA_ALL);
 }
 
 static int fake_join(const struct rzi_lorawan_join_config *config)
@@ -133,7 +169,7 @@ static int fake_join(const struct rzi_lorawan_join_config *config)
 	}
 	k_mutex_lock(&lock, K_FOREVER);
 	if (joining || session_joined) {
-		/* smtc_modem_set_deveui() is refused while joining or joined. */
+		/* Another activation already owns this session. */
 		rc = -RZI_ERR_BUSY;
 	} else {
 		fake_last_join = *config;
@@ -161,17 +197,29 @@ static int fake_leave(void)
 	return 0;
 }
 
-enum rzi_lorawan_region fake_region;
+static int fake_get_region(enum rzi_lorawan_region *region)
+{
+	*region = fake_region;
+	return 0;
+}
 
 static int fake_set_region(enum rzi_lorawan_region region)
 {
 	fake_region = region;
+	/* Reconfiguring LBM's region restores the public sync word. */
+	public_network = true;
+	return 0;
+}
+
+static int fake_get_backoff_bypass(bool *enabled)
+{
+	*enabled = join_backoff_bypass;
 	return 0;
 }
 
 static int fake_set_backoff(bool enabled)
 {
-	ARG_UNUSED(enabled);
+	join_backoff_bypass = enabled;
 	return 0;
 }
 
@@ -308,7 +356,7 @@ static int fake_is_joined(bool *joined)
 static int fake_get_class(enum rzi_lorawan_class *value)
 {
 	*value = device_class;
-	return 0;
+	return fake_get_class_error;
 }
 
 static int require_joined(void)
@@ -415,6 +463,9 @@ static int fake_get_public_network(bool *enabled)
 
 static int fake_set_public_network(bool enabled)
 {
+	if (++fake_network_sets == fake_network_fail_at) {
+		return -RZI_ERR_IO;
+	}
 	public_network = enabled;
 	return 0;
 }
@@ -479,12 +530,54 @@ static int fake_get_join_backoff(uint32_t *remaining_s)
 	if (fake_join_backoff_error != 0) {
 		return fake_join_backoff_error;
 	}
-	*remaining_s = fake_join_backoff_s;
+	*remaining_s = join_backoff_bypass ? 0U : fake_join_backoff_s;
 	return 0;
 }
 
+#if defined(TEST_CSMA)
+static bool csma_enabled;
+static struct rzi_lorawan_csma_params csma_params = {6, true, 6};
+unsigned int fake_csma_sets;
+unsigned int fake_csma_fail_at;
+
+static int fake_get_csma(bool *enabled)
+{
+	*enabled = csma_enabled;
+	return 0;
+}
+
+static int fake_set_csma(bool enabled)
+{
+	csma_enabled = enabled;
+	return 0;
+}
+
+static int fake_get_csma_params(struct rzi_lorawan_csma_params *params)
+{
+	*params = csma_params;
+	return 0;
+}
+
+static int fake_set_csma_params(const struct rzi_lorawan_csma_params *params)
+{
+	if (++fake_csma_sets == fake_csma_fail_at) {
+		return -RZI_ERR_IO;
+	}
+	csma_params = *params;
+	return 0;
+}
+#endif
+
 static const struct rzi_lorawan_network_ops fake_network_ops = {
+#if defined(TEST_CSMA)
+	.get_csma = fake_get_csma,
+	.set_csma = fake_set_csma,
+	.get_csma_params = fake_get_csma_params,
+	.set_csma_params = fake_set_csma_params,
+#endif
 	.get_join_backoff = fake_get_join_backoff,
+	.get_join_backoff_bypass = fake_get_backoff_bypass,
+	.set_join_backoff_bypass = fake_set_backoff,
 	.get_adr = fake_get_adr,
 	.set_adr = fake_set_adr,
 	.get_data_rate = fake_get_data_rate,
@@ -579,13 +672,7 @@ static int fake_get_net_id(uint32_t *value)
 
 static int fake_get_dev_nonce(uint16_t *value)
 {
-	*value = dev_nonce;
-	return 0;
-}
-
-static int fake_set_dev_nonce(uint16_t value)
-{
-	dev_nonce = value;
+	*value = 1;
 	return 0;
 }
 
@@ -626,7 +713,6 @@ static int fake_get_app_skey(uint8_t *key)
 static const struct rzi_lorawan_session_ops fake_session_ops = {
 	.get_net_id = fake_get_net_id,
 	.get_dev_nonce = fake_get_dev_nonce,
-	.set_dev_nonce = fake_set_dev_nonce,
 	.get_dev_addr = fake_get_dev_addr,
 	.get_nwk_skey = fake_get_nwk_skey,
 	.get_app_skey = fake_get_app_skey,
@@ -804,16 +890,21 @@ static int fake_get_protocol_version(const char **version)
 	return 0;
 }
 
+/* Settings tests can remove the setter to exercise the clear precondition. */
+struct rzi_lorawan_credentials_ops fake_credentials_ops = {
+	.set_otaa_credentials = fake_set_otaa,
+	.clear_credentials = fake_clear_credentials,
+};
+
 static const struct rzi_lorawan_prejoin_ops fake_prejoin_ops = {
 	.get_region_data_rates = fake_region_rates,
 };
 
 const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
-	.prejoin = IS_ENABLED(CONFIG_TEST_LORAWAN_PREJOIN) ? &fake_prejoin_ops : NULL,
 	.capabilities = FAKE_CAPABILITIES,
 	.base.init = fake_init,
 	.base.set_region = fake_set_region,
-	.base.set_join_backoff_bypass = fake_set_backoff,
+	.base.get_region = fake_get_region,
 	.base.join = fake_join,
 	.base.leave = fake_leave,
 	.base.send = fake_send,
@@ -824,10 +915,15 @@ const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 	.base.is_joined = fake_is_joined,
 	.base.is_busy = fake_is_busy,
 	.base.get_protocol_version = fake_get_protocol_version,
+
+	.credentials = &fake_credentials_ops,
+	.prejoin = IS_ENABLED(CONFIG_TEST_LORAWAN_PREJOIN) ? &fake_prejoin_ops : NULL,
+
 	.network = &fake_network_ops,
-	.class_b = &fake_class_b_ops,
 	.session = &fake_session_ops,
 	.mac = &fake_mac_ops,
+
+	.class_b = &fake_class_b_ops,
 	.multicast = &fake_multicast_ops,
 	.certification = &fake_cert_ops,
 };

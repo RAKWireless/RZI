@@ -15,6 +15,8 @@ struct rzi_lorawan_multicast_ops {
 	int (*remove)(uint32_t dev_addr);
 	int (*get_count)(size_t *count);
 	int (*get)(size_t index, struct rzi_lorawan_multicast_session *session);
+	/** Read all groups together. Insufficient capacity updates only count. */
+	int (*list)(struct rzi_lorawan_multicast_info *sessions, size_t capacity, size_t *count);
 	int (*clear)(void);
 };
 

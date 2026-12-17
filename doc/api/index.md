@@ -10,7 +10,6 @@ Choose a focused document below.
 | [Raw LoRa / FSK](raw-lora.md) | P2P, tests, polling. |
 | [LoRaWAN backend](backends.md) | USP configuration and migration. |
 | [FUOTA](fuota.md) | Packages, capacity, installation. |
-| [Network Mode](network-mode.md) | Working-mode persistence. |
 | [Storage](storage.md) | Namespaced values, records, capacity. |
 | [Power API](power.md) | PM switch, references, sleep. |
 | [AT framework](at-framework.md) | Registry, transport, command ownership. |

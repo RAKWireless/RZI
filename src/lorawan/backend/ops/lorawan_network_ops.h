@@ -17,6 +17,12 @@
  * NULL members return -RZI_ERR_NOT_SUPPORTED.
  */
 struct rzi_lorawan_network_ops {
+	/** Fill the 72 live uplink bits in five host-order words. */
+	int (*get_active_channel_mask)(uint16_t *mask);
+	int (*get_tx_power)(uint8_t *tx_power);
+	int (*get_rx_delay)(bool join, bool second, uint32_t *delay_ms);
+	int (*get_rx2_data_rate)(enum rzi_lorawan_data_rate *data_rate);
+	int (*get_rx2_frequency)(uint32_t *frequency_hz);
 	int (*get_adr)(bool *enabled);
 	int (*set_adr)(bool enabled);
 	/** Data rate of the next uplink. */
@@ -38,6 +44,10 @@ struct rzi_lorawan_network_ops {
 	int (*set_duty_cycle)(bool enabled);
 	int (*get_duty_cycle_status)(int32_t *time_ms);
 	int (*get_join_backoff)(uint32_t *remaining_s);
+	/** Read the current override independently of the remaining backoff. */
+	int (*get_join_backoff_bypass)(bool *enabled);
+	/** Change the development-only join backoff override. */
+	int (*set_join_backoff_bypass)(bool enabled);
 	int (*get_public_network)(bool *enabled);
 	int (*set_public_network)(bool enabled);
 	int (*get_lbt)(bool *enabled);

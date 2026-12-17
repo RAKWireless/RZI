@@ -49,7 +49,7 @@ tools/sbom/generate-sbom.sh --allow-dirty
 |---|---|
 | `include/rzi/` | Public C ABI. Applications may only `#include <rzi/...>` |
 | `src/<service>/` | Implementation and private headers for that service |
-| `src/common/` | Implementations of module-level public headers (`err.h`, `version.h`, `network_mode.h`) only. Not a product service and not a place for shared helpers |
+| `src/common/` | Implementations of module-level public headers (`err.h`, `init.h`, `version.h`) only. Not a product service and not a place for shared helpers |
 | `samples/`, `tests/` | Samples and tests; mirror the service under test |
 | `doc/` | Standards and architecture. Lowercase kebab-case names; do not repeat `rzi` |
 
@@ -60,7 +60,6 @@ Public headers use one subdirectory per service, matching Zephyr
 include/rzi/
 ├── err.h
 ├── version.h
-├── network_mode.h
 ├── lorawan/lorawan.h
 ├── lorawan/fuota.h
 ├── lorawan/multicast.h
@@ -197,7 +196,7 @@ and configuration. The linker map shows where the target places each table.
 - Dependent public APIs hang under their owning service:
   `include/rzi/at/uart.h`.
 - Module-level headers may stay at `include/rzi/`: `err.h`, `init.h`,
-  `version.h`, `network_mode.h`.
+  `version.h`.
 - Backend implementations:
   `src/<service>/backend/<service>_backend_<backend>.c`.
 - Tests and samples start with the service name and then describe the behavior,
@@ -238,7 +237,7 @@ rzi_<service>_<operation>()
 ```
 
 Module-level operations without an owning service use `rzi_<operation>()`,
-for example `rzi_init()` and `rzi_get_network_mode()`. Do not invent a service
+for example `rzi_init()` and `rzi_err_str()`. Do not invent a service
 prefix just to fit the service-specific form.
 
 ```c

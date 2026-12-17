@@ -2,16 +2,15 @@
    :name: RZI AT
    :relevant-api: rzi_at rzi_lorawan rzi_lora
 
-   RAK RUI3-compatible AT command interface over USB CDC UART.
+   RAK RUI3-compatible AT commands over the board's selected UART.
 
 Overview
 ********
 
-This sample starts the RZI AT command service on the USB CDC serial port.
-The UART adapter feeds the I/O-independent AT framework. The command
-packages follow the command behaviors, status strings and asynchronous
-events of the RAK RUI3 AT Command Manual, so host software written for RUI3
-modules can drive it directly.
+This sample starts the RZI AT command service on a hardware UART or USB
+CDC serial port. It implements a subset of the RAK RUI3 command set.
+Check the command reference in ``doc/compatibility/at-commands.md``
+when migrating a host script.
 
 The sample enables both command packages:
 
@@ -25,11 +24,13 @@ The sample enables both command packages:
    ``AT+PRECV`` and the ``AT+P*`` parameters) and radio tests (``AT+TTX``,
    ``AT+TRX``, ``AT+TRSSI``, ``AT+CW`` and others).
 
-Both services share the radio. The default NWM preference (1) permits ordinary
-LoRa P2P alongside LoRaWAN. Select 0 for P2P LoRa or 2 for P2P FSK. A write
+Both services share the radio. The default ``AT+NWM=1`` permits ordinary
+LoRa P2P alongside LoRaWAN. Select ``AT+NWM=0`` for P2P LoRa or
+``AT+NWM=2`` for P2P FSK. A write
 takes effect on the current connection and preserves the LoRaWAN session.
 Hosts that previously waited for a boot event should wait for the command
 response. The configured preference survives reboot when AT NVM is enabled.
+Use ``AT+PNM`` separately for the LoRaWAN public/private sync word.
 
 Remove either package from ``prj.conf`` for a LoRaWAN-only or P2P-only
 modem; ``main.c`` does not change.
@@ -43,10 +44,13 @@ Persistence
 ***********
 
 With ``CONFIG_RZI_AT_NVM`` (enabled in this sample), AT-owned settings such as
-network mode, alias and password survive reboots. This also enables
-``CONFIG_RZI_STORAGE``: the public LoRaWAN API owns persistent credentials,
-band, confirm mode, uplink retry settings, configured NetID, and channel mask.
-AT and C API calls use the same values through Zephyr settings (NVS). ``ATR`` erases them and reboots, restoring the devicetree defaults.
+the NWM preference, alias and password survive reboots. This also enables
+``CONFIG_RZI_STORAGE``. AT and C share LoRaWAN credentials, activation,
+band, public/private sync word, LBT settings, confirmation default, retry
+setting, NetID fallback and saved channel mask through Zephyr settings (NVS).
+``AT+RETY`` saves a value from 0 to 7 without changing LBM retransmissions.
+For a factory reset, leave the network first, then issue ``ATR``. A successful
+reset reloads the configured defaults on reboot and preserves DevNonce.
 
 RZI does not hardcode any flash address. The storage area is board-defined
 through devicetree, following the standard Zephyr convention:
@@ -58,18 +62,19 @@ through devicetree, following the standard Zephyr convention:
 
 Boards without either definition fail at build time instead of writing to a
 wrong address at runtime. The sample calls ``rzi_init()`` before starting
-the AT worker. In LoRaWAN mode it initializes the stored
-region on the main thread before publishing the boot event. Wait for that
-event before sending ``AT+JOIN``. An early join returns ``AT_ERROR``.
-With both command packages enabled, set ``AT+BAND`` in P2P mode before
-switching back to LoRaWAN. A running LoRaWAN service rejects band writes.
+the AT worker and publishing the boot event. If you missed the boot line,
+send ``AT`` and wait for ``OK``.
 
-``AT+JOIN`` accepts the RUI3 format. Only ``start``
-affects the operation. The backend controls retries. OTAA and ABP are supported;
-select ABP with ``AT+NJM=0`` and provision DevAddr, NwkSKey and AppSKey.
+Write ``AT+BAND`` while the service is idle. There is no need to change
+``AT+NWM``. To cancel join retries or leave an active session, issue
+``AT+JOIN=0``. If it returns ``AT_BUSY_ERROR``, retry after the radio
+operation. Wait for ``OK`` before changing the band or OTAA credentials.
+Use ``AT+TOFF`` first if an exclusive radio test is running.
 
-See ``doc/compatibility/at-commands.md`` for the complete command reference and
-the precise compatibility limits compared with RUI3.
+Only the start flag of ``AT+JOIN=<start>:<auto_join>:<interval>:<attempts>``
+affects activation. LBM controls retries. For LoRaWAN 1.0.4 OTAA use
+``AT+APPKEY``. The former alias ``AT+NWKKEY`` returns ``AT_ERROR``.
+For ABP select ``AT+NJM=0`` and provision DevAddr, NwkSKey and AppSKey.
 
 Application command example
 ***************************
@@ -242,9 +247,10 @@ Example session
 ***************
 
 Open the USB CDC port (RAK4631), the base board serial port (RAK3362), or
-LPUART1 (PA2/PA3) on RAK3372 at 115200 baud. On RAK4631 the sample waits up to 10 s for the host to open the
-port, so the boot line is only seen if the port opens within that time. Then
-type:
+LPUART1 (PA2/PA3) on RAK3172 or RAK3372-F at 115200 baud. On RAK4631
+the sample waits up to 10 s for the host to open the port. The following
+OTAA exchange assumes an idle device on EU868. Replace band 4 and the
+example credentials with your network's values. Wait for each response.
 
 .. code-block:: text
 
@@ -252,6 +258,12 @@ type:
    OK
    AT+VER=?
    AT+VER=RZI_0.1.0_rak4631
+   OK
+   AT+BAND=4
+   OK
+   AT+NJM=1
+   OK
+   AT+CFM=0
    OK
    AT+DEVEUI=0011223344556677
    OK
@@ -265,6 +277,9 @@ type:
    AT+JOIN
    OK
    +EVT:JOINED
+   AT+NJS=?
+   AT+NJS=1
+   OK
    AT+SEND=2:112233
    OK
    +EVT:TX_DONE
@@ -295,8 +310,9 @@ No response to ``AT``
    console are disabled in this sample, so the port carries AT traffic only.
 
 ``+EVT:JOIN_FAILED_RX_TIMEOUT``
-   A join attempt failed, or backend startup or join submission failed.
-   For failed attempts on USP, LBM schedules retries.
+   One join attempt failed. LBM schedules retries. A rejected join request
+   returns an immediate command error. ``AT+NJS=?`` reports 0 while waiting
+   for a retry and while idle.
    Check the keys, ``AT+BAND`` and gateway coverage. See the troubleshooting
    section in ``samples/lorawan/periodical_uplink``.
 

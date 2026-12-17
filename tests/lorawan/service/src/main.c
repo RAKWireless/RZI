@@ -16,10 +16,10 @@
 #include <rzi/version.h>
 
 #include "backend/lorawan_backend.h"
+#include "lorawan_priv.h"
 #include "lorawan_settings.h"
 #if defined(CONFIG_RZI_POWER)
 #include <rzi/power/power.h>
-#include "lorawan_priv.h"
 #endif
 
 K_SEM_DEFINE(callback_sem, 0, 8);
@@ -30,6 +30,7 @@ BUILD_ASSERT(RZI_LORAWAN_EVENT_TXDONE_CONFIRMED == 2);
 
 extern rzi_lorawan_event_sink_t fake_sink;
 extern int fake_set_class_error;
+extern int fake_get_class_error;
 extern int fake_joined_query_error;
 extern int fake_period_error;
 extern uint8_t fake_frames_read;
@@ -228,19 +229,14 @@ static void wait_for_callbacks(unsigned int count)
 	}
 }
 
-static void wait_for_service_state(enum rzi_lorawan_state expected)
+static void wait_for_service_joined(bool expected)
 {
 	int64_t deadline = k_uptime_get() + 1000;
-	enum rzi_lorawan_state state = RZI_LORAWAN_STATE_NOT_READY;
 
-	do {
-		zassert_ok(rzi_lorawan_get_state(&state));
-		if (state == expected) {
-			return;
-		}
+	while (rzi_lorawan_service_joined() != expected && k_uptime_get() < deadline) {
 		k_sleep(K_MSEC(1));
-	} while (k_uptime_get() < deadline);
-	zassert_equal(state, expected);
+	}
+	zassert_equal(rzi_lorawan_service_joined(), expected);
 }
 
 ZTEST(rzi_lorawan_service, test_sdk_metadata_and_feature_discovery)
@@ -261,12 +257,11 @@ ZTEST(rzi_lorawan_service, test_lifecycle_and_multiple_subscribers)
 	struct rzi_lorawan_callbacks first_callbacks = callbacks;
 	struct rzi_lorawan_callbacks second_callbacks = callbacks;
 	const uint8_t payload[] = {0x12, 0x34};
-	enum rzi_lorawan_state state;
 	bool joined = false;
 
 	zassert_ok(rzi_init());
 	zassert_ok(rzi_lorawan_leave());
-	zassert_equal(rzi_lorawan_get_state(NULL), -RZI_ERR_INVALID);
+	zassert_equal(rzi_lorawan_is_joined(NULL), -RZI_ERR_INVALID);
 	first_callbacks.user_data = &first;
 	second_callbacks.user_data = &second;
 	zassert_ok(rzi_lorawan_register_callbacks(&first_callbacks));
@@ -276,8 +271,7 @@ ZTEST(rzi_lorawan_service, test_lifecycle_and_multiple_subscribers)
 
 	zassert_ok(rzi_lorawan_set_join_backoff_bypass(true));
 	zassert_ok(rzi_lorawan_set_region(RZI_LORAWAN_REGION_US_915));
-	zassert_ok(rzi_lorawan_get_state(&state));
-	zassert_equal(state, RZI_LORAWAN_STATE_NOT_JOINED);
+	zassert_false(rzi_lorawan_service_joined());
 	zassert_ok(rzi_init());
 	zassert_equal(rzi_lorawan_send(10, payload, sizeof(payload), RZI_LORAWAN_MSG_CONFIRMED),
 		      -RZI_ERR_NOT_JOINED);
@@ -307,11 +301,9 @@ ZTEST(rzi_lorawan_service, test_lifecycle_and_multiple_subscribers)
 		zassert_mem_equal(fake_last_join.abp.network_session_key, stored, sizeof(stored));
 		zassert_mem_equal(fake_last_join.abp.application_session_key, stored,
 				  sizeof(stored));
-		zassert_ok(rzi_lorawan_get_state(&state));
-		zassert_equal(state, RZI_LORAWAN_STATE_JOINED);
+		zassert_true(rzi_lorawan_service_joined());
 		zassert_ok(rzi_lorawan_leave());
-		zassert_ok(rzi_lorawan_get_state(&state));
-		zassert_equal(state, RZI_LORAWAN_STATE_NOT_JOINED);
+		zassert_false(rzi_lorawan_service_joined());
 		zassert_ok(rzi_lorawan_set_activation(RZI_LORAWAN_ACTIVATION_OTAA));
 	}
 	zassert_ok(rzi_lorawan_join());
@@ -329,8 +321,7 @@ ZTEST(rzi_lorawan_service, test_lifecycle_and_multiple_subscribers)
 		zassert_ok(rzi_lorawan_get_app_skey(key, sizeof(key)));
 		zassert_mem_equal(key, fake_otaa_app_skey, sizeof(key));
 	}
-	zassert_ok(rzi_lorawan_get_state(&state));
-	zassert_equal(state, RZI_LORAWAN_STATE_JOINED);
+	zassert_true(rzi_lorawan_service_joined());
 
 	zassert_ok(rzi_lorawan_unregister_callbacks(&first_callbacks));
 	zassert_ok(rzi_lorawan_send(10, payload, sizeof(payload), RZI_LORAWAN_MSG_CONFIRMED));
@@ -422,6 +413,7 @@ ZTEST(rzi_lorawan_service, test_lifecycle_and_multiple_subscribers)
 			.group_id = -1,
 		};
 		struct rzi_lorawan_multicast_session listed;
+		struct rzi_lorawan_multicast_info info = {.dev_addr = 42};
 		struct rzi_lorawan_network_time time;
 		enum rzi_lorawan_link_check_mode link_mode;
 
@@ -469,6 +461,11 @@ ZTEST(rzi_lorawan_service, test_lifecycle_and_multiple_subscribers)
 		zassert_equal(count, 1);
 		zassert_ok(rzi_lorawan_get_multicast_session(0, &listed));
 		zassert_equal(listed.dev_addr, 0x11223344);
+		/* A backend with only indexed reads cannot provide a consistent snapshot. */
+		zassert_equal(rzi_lorawan_list_multicast_sessions(&info, 1, &count),
+			      -RZI_ERR_NOT_SUPPORTED);
+		zassert_equal(info.dev_addr, 42);
+		zassert_equal(count, 1);
 		zassert_ok(rzi_lorawan_remove_multicast_session(0x11223344));
 		zassert_ok(rzi_lorawan_set_certification_mode(true));
 		zassert_ok(rzi_lorawan_get_certification_mode(&flag));
@@ -595,7 +592,6 @@ static void ensure_ready_and_left(void)
 ZTEST(rzi_lorawan_service, test_rejected_rejoin_preserves_joined_state)
 {
 	struct callback_stats *stats;
-	enum rzi_lorawan_state state;
 	bool joined = false;
 
 	ensure_ready_and_left();
@@ -603,8 +599,7 @@ ZTEST(rzi_lorawan_service, test_rejected_rejoin_preserves_joined_state)
 	zassert_ok(rzi_lorawan_join());
 	wait_for_count(&stats->joined, 1);
 	zassert_equal(rzi_lorawan_join(), -RZI_ERR_BUSY);
-	zassert_ok(rzi_lorawan_get_state(&state));
-	zassert_equal(state, RZI_LORAWAN_STATE_JOINED);
+	zassert_true(rzi_lorawan_service_joined());
 	zassert_ok(rzi_lorawan_is_joined(&joined));
 	zassert_true(joined);
 }
@@ -612,19 +607,16 @@ ZTEST(rzi_lorawan_service, test_rejected_rejoin_preserves_joined_state)
 ZTEST(rzi_lorawan_service, test_rejected_join_can_be_retried)
 {
 	struct callback_stats *stats;
-	enum rzi_lorawan_state state;
 
 	ensure_ready_and_left();
 	stats = subscribe();
 	fake_join_error = -RZI_ERR_IO;
 	zassert_equal(rzi_lorawan_join(), -RZI_ERR_IO);
-	zassert_ok(rzi_lorawan_get_state(&state));
-	zassert_equal(state, RZI_LORAWAN_STATE_NOT_JOINED);
+	zassert_false(rzi_lorawan_service_joined());
 	fake_join_error = 0;
 	zassert_ok(rzi_lorawan_join());
 	wait_for_count(&stats->joined, 1);
-	zassert_ok(rzi_lorawan_get_state(&state));
-	zassert_equal(state, RZI_LORAWAN_STATE_JOINED);
+	zassert_true(rzi_lorawan_service_joined());
 }
 
 ZTEST(rzi_lorawan_service, test_usp_leave_aborts_pending_attempt_and_is_idempotent)
@@ -683,10 +675,12 @@ ZTEST(rzi_lorawan_service, test_usp_join_retries_run_in_the_stack)
 	zassert_ok(rzi_lorawan_join());
 	wait_for_count(&stats->join_attempt_failed, 7);
 	zassert_equal(fake_leave_calls, 0);
-	wait_for_service_state(RZI_LORAWAN_STATE_NOT_JOINED);
+	zassert_false(rzi_lorawan_service_joined());
+	zassert_true(rzi_lorawan_owns_session());
 	zassert_ok(rzi_lorawan_leave());
+	zassert_false(rzi_lorawan_owns_session());
 	zassert_equal(fake_leave_calls, 1);
-	wait_for_service_state(RZI_LORAWAN_STATE_NOT_JOINED);
+	wait_for_service_joined(false);
 	/* A successful cancellation removes any work scheduled for later attempts. */
 	attempts_at_cancel = fake_join_attempts;
 
@@ -709,7 +703,7 @@ ZTEST(rzi_lorawan_service, test_usp_leave_from_attempt_failure_callback)
 
 	zassert_ok(rzi_lorawan_join());
 	wait_for_count(&stats->join_attempt_failed, 1);
-	wait_for_service_state(RZI_LORAWAN_STATE_NOT_JOINED);
+	wait_for_service_joined(false);
 	zassert_equal(atomic_get(&stats->join_attempt_failed), 1);
 	zassert_equal(fake_leave_calls, 1);
 	/* A following event proves the second subscriber passed the cancelled attempt. */
@@ -785,8 +779,10 @@ static void fill_dispatcher_queue(void)
 static void prejoin_isr(const void *unused)
 {
 	struct rzi_lorawan_prejoin_result snapshot = {.requested = UINT32_MAX};
+	bool bypass;
 
 	ARG_UNUSED(unused);
+	zassert_equal(rzi_lorawan_get_join_backoff_bypass(&bypass), -RZI_ERR_ISR);
 	zassert_equal(rzi_lorawan_get_prejoin_result(&snapshot), -RZI_ERR_ISR);
 	zassert_equal(snapshot.requested, UINT32_MAX);
 	zassert_equal(rzi_lorawan_set_adr(false), -RZI_ERR_ISR);
@@ -822,7 +818,7 @@ ZTEST(rzi_lorawan_service, test_prejoin_first_uplink_and_one_shot)
 	zassert_ok(rzi_lorawan_set_nb_trans(2));
 	zassert_ok(rzi_lorawan_set_class(RZI_LORAWAN_CLASS_B));
 	zassert_ok(rzi_lorawan_join());
-	wait_for_service_state(RZI_LORAWAN_STATE_NOT_JOINED);
+	wait_for_service_joined(false);
 	zassert_equal(rzi_lorawan_join(), -RZI_ERR_BUSY);
 	zassert_equal(rzi_lorawan_set_adr(false), -RZI_ERR_BUSY);
 	zassert_ok(rzi_lorawan_leave());
@@ -924,6 +920,8 @@ ZTEST(rzi_lorawan_service, test_prejoin_retry_leave_and_independent_class)
 	zassert_ok(rzi_lorawan_set_ping_slot_periodicity(7));
 	zassert_ok(rzi_lorawan_set_class(RZI_LORAWAN_CLASS_B));
 	zassert_ok(rzi_lorawan_set_class(RZI_LORAWAN_CLASS_C));
+	zassert_ok(rzi_lorawan_get_class(&dev_class));
+	zassert_equal(dev_class, RZI_LORAWAN_CLASS_C);
 	fake_join_error = -RZI_ERR_BUSY;
 	zassert_equal(rzi_lorawan_join(), -RZI_ERR_BUSY);
 	fake_join_error = 0;
@@ -938,8 +936,15 @@ ZTEST(rzi_lorawan_service, test_prejoin_retry_leave_and_independent_class)
 	zassert_equal(result.errors[RZI_LORAWAN_PREJOIN_CLASS], 0);
 	zassert_ok(rzi_lorawan_get_class(&dev_class));
 	zassert_equal(dev_class, RZI_LORAWAN_CLASS_C);
+	fake_get_class_error = -RZI_ERR_IO;
+	dev_class = RZI_LORAWAN_CLASS_A;
+	zassert_equal(rzi_lorawan_get_class(&dev_class), -RZI_ERR_IO);
+	zassert_equal(dev_class, RZI_LORAWAN_CLASS_A);
+	fake_get_class_error = 0;
 	fake_period_error = 0;
 	zassert_ok(rzi_lorawan_leave());
+	zassert_ok(rzi_lorawan_get_class(&dev_class));
+	zassert_equal(dev_class, RZI_LORAWAN_CLASS_A);
 	zassert_ok(rzi_lorawan_set_class(RZI_LORAWAN_CLASS_A));
 	zassert_equal(rzi_lorawan_get_prejoin_result(&result), -RZI_ERR_NO_DATA);
 	zassert_ok(rzi_lorawan_set_region(RZI_LORAWAN_REGION_US_915));
@@ -952,10 +957,12 @@ ZTEST(rzi_lorawan_service, test_prejoin_retry_leave_and_independent_class)
 ZTEST(rzi_lorawan_service, test_queued_joined_applies_prejoin_settings_once)
 {
 	struct rzi_lorawan_prejoin_result result;
+	enum rzi_lorawan_class dev_class;
 	unsigned int period_calls = fake_period_calls;
 	unsigned int adr_calls = fake_setting_calls[RZI_LORAWAN_PREJOIN_ADR];
 	enum rzi_lorawan_data_rate before, after;
 	bool adr;
+	bool joined;
 
 	ensure_ready_and_left();
 	subscribe();
@@ -966,10 +973,16 @@ ZTEST(rzi_lorawan_service, test_queued_joined_applies_prejoin_settings_once)
 	zassert_ok(rzi_lorawan_set_class(RZI_LORAWAN_CLASS_B));
 	fake_join_hold = true;
 	zassert_ok(rzi_lorawan_join());
+	zassert_ok(rzi_lorawan_get_class(&dev_class));
+	zassert_equal(dev_class, RZI_LORAWAN_CLASS_B);
 	hold_dispatcher();
 	fake_complete_join();
+	/* The backend can be joined before the service applies prejoin settings. */
+	zassert_ok(rzi_lorawan_is_joined(&joined));
+	zassert_true(joined);
+	zassert_false(rzi_lorawan_service_joined());
 	k_sem_give(&overflow_callback_release);
-	wait_for_service_state(RZI_LORAWAN_STATE_JOINED);
+	wait_for_service_joined(true);
 	zassert_ok(rzi_lorawan_get_prejoin_result(&result));
 	zassert_equal(result.requested, BIT(RZI_LORAWAN_PREJOIN_ADR) |
 						BIT(RZI_LORAWAN_PREJOIN_PING_SLOT_PERIODICITY) |
@@ -1006,7 +1019,7 @@ ZTEST(rzi_lorawan_service, test_prejoin_waits_for_confirmed_session)
 	zassert_equal(atomic_get(&stats->joined), 0);
 	zassert_equal(fake_period_calls, calls);
 	fake_complete_join();
-	wait_for_service_state(RZI_LORAWAN_STATE_JOINED);
+	wait_for_service_joined(true);
 	zassert_equal(fake_period_calls, calls + 1);
 	zassert_ok(rzi_lorawan_get_prejoin_result(&result));
 	zassert_ok(rzi_lorawan_leave());
@@ -1158,7 +1171,6 @@ ZTEST(rzi_lorawan_service, test_full_queue_retains_txdone_and_first_test_mode_re
 ZTEST(rzi_lorawan_service, test_usp_pending_join_keeps_credentials_locked)
 {
 	struct callback_stats *stats;
-	enum rzi_lorawan_state state;
 	const uint8_t dev_eui[8] = {0x12};
 
 	ensure_ready_and_left();
@@ -1169,8 +1181,8 @@ ZTEST(rzi_lorawan_service, test_usp_pending_join_keeps_credentials_locked)
 	k_sem_give(&overflow_callback_release);
 	notify_test_mode();
 	wait_for_count(&stats->test_mode_statuses, 1);
-	zassert_ok(rzi_lorawan_get_state(&state));
-	zassert_equal(state, RZI_LORAWAN_STATE_NOT_JOINED);
+	zassert_false(rzi_lorawan_service_joined());
+	zassert_equal(rzi_lorawan_clear_settings(), -RZI_ERR_BUSY);
 	zassert_equal(rzi_lorawan_set_dev_eui(dev_eui, sizeof(dev_eui)), -RZI_ERR_BUSY);
 	zassert_ok(rzi_lorawan_leave());
 	zassert_equal(fake_leave_calls, 1);
@@ -1179,7 +1191,6 @@ ZTEST(rzi_lorawan_service, test_usp_pending_join_keeps_credentials_locked)
 ZTEST(rzi_lorawan_service, test_usp_joined_survives_full_callback_queue)
 {
 	struct callback_stats *stats;
-	enum rzi_lorawan_state state;
 	const uint8_t dev_eui[8] = {0x12};
 
 	ensure_ready_and_left();
@@ -1192,8 +1203,10 @@ ZTEST(rzi_lorawan_service, test_usp_joined_survives_full_callback_queue)
 	k_sem_give(&overflow_callback_release);
 
 	wait_for_count(&stats->joined, 1);
-	zassert_ok(rzi_lorawan_get_state(&state));
-	zassert_equal(state, RZI_LORAWAN_STATE_JOINED);
+	zassert_true(rzi_lorawan_service_joined());
+	zassert_equal(rzi_lorawan_clear_settings(), -RZI_ERR_BUSY);
+	zassert_equal(rzi_lorawan_set_dev_eui(dev_eui, sizeof(dev_eui)), -RZI_ERR_BUSY);
+	zassert_ok(rzi_lorawan_leave());
 	zassert_ok(rzi_lorawan_set_dev_eui(dev_eui, sizeof(dev_eui)));
 }
 
@@ -1222,7 +1235,6 @@ ZTEST(rzi_lorawan_service, test_queued_joinfail_is_discarded_after_leave_and_rej
 ZTEST(rzi_lorawan_service, test_usp_stale_joined_is_discarded_after_leave_and_rejoin)
 {
 	struct callback_stats *stats;
-	enum rzi_lorawan_state state;
 
 	ensure_ready_and_left();
 	stats = subscribe();
@@ -1238,8 +1250,7 @@ ZTEST(rzi_lorawan_service, test_usp_stale_joined_is_discarded_after_leave_and_re
 	zassert_equal(fake_leave_calls, 1);
 	k_sleep(K_MSEC(20));
 	zassert_equal(atomic_get(&stats->joined), 1);
-	zassert_ok(rzi_lorawan_get_state(&state));
-	zassert_equal(state, RZI_LORAWAN_STATE_JOINED);
+	zassert_true(rzi_lorawan_service_joined());
 }
 
 ZTEST(rzi_lorawan_service, test_usp_busy_and_empty_uplink)
@@ -1285,15 +1296,23 @@ ZTEST(rzi_lorawan_service, test_usp_busy_and_empty_uplink)
 ZTEST(rzi_lorawan_service, test_usp_join_backoff_query_contract)
 {
 	uint32_t remaining_s = UINT32_MAX;
+	bool bypass;
 
 	ensure_ready_and_left();
 	zassert_equal(rzi_lorawan_get_join_backoff(NULL), -RZI_ERR_INVALID);
 
-	/* Querying before join is valid; zero and nonzero values pass through. */
+	/* A zero delay alone cannot tell whether the override is enabled. */
 	fake_join_backoff_s = 123;
+	zassert_ok(rzi_lorawan_get_join_backoff_bypass(&bypass));
+	zassert_true(bypass);
+	zassert_ok(rzi_lorawan_get_join_backoff(&remaining_s));
+	zassert_equal(remaining_s, 0U);
+	zassert_ok(rzi_lorawan_set_join_backoff_bypass(false));
 	zassert_ok(rzi_lorawan_get_join_backoff(&remaining_s));
 	zassert_equal(remaining_s, 123U);
 	fake_join_backoff_s = 0;
+	zassert_ok(rzi_lorawan_get_join_backoff_bypass(&bypass));
+	zassert_false(bypass);
 	zassert_ok(rzi_lorawan_get_join_backoff(&remaining_s));
 	zassert_equal(remaining_s, 0U);
 
@@ -1423,26 +1442,51 @@ static void assert_all_channels(void)
 
 static void join_and_stop(void)
 {
+	const uint16_t mask[] = {0x00ff, 0, 0, 0, 0x0001};
+
 	fake_join_failures = -1;
 	zassert_ok(rzi_lorawan_join());
-	zassert_equal(rzi_lorawan_set_sub_band(1), -RZI_ERR_BUSY);
+	zassert_equal(rzi_lorawan_set_channel_mask(mask, ARRAY_SIZE(mask)), -RZI_ERR_BUSY);
 	zassert_ok(rzi_lorawan_leave());
 	fake_join_failures = 0;
+}
+
+ZTEST(rzi_lorawan_service, test_channel_group_masks)
+{
+	uint16_t mask[RZI_LORAWAN_CHANNEL_MASK_WORDS];
+
+	for (uint16_t groups = 0; groups <= 0x01ff; ++groups) {
+		zassert_ok(rzi_lorawan_channel_mask_from_groups(groups, mask));
+		for (size_t ch = 0; ch < ARRAY_SIZE(mask) * 16U; ++ch) {
+			bool enabled = (mask[ch / 16U] & BIT(ch % 16U)) != 0U;
+			bool expected = false;
+
+			if (ch < 64U) {
+				expected = groups == 0U || (groups & BIT(ch / 8U)) != 0U;
+			} else if (ch < 72U) {
+				expected =
+					groups == 0U || (groups & (BIT(8) | BIT(ch - 64U))) != 0U;
+			}
+			zassert_equal(enabled, expected, "groups %x, channel %zu", groups, ch);
+		}
+		/* Selecting every block also enables the complete 500 kHz group. */
+		uint16_t summary = groups == 0U || groups == 0x00ffU ? 0x01ffU : groups;
+
+		zassert_equal(rzi_lorawan_channel_mask_to_groups(mask), summary);
+	}
+	zassert_equal(rzi_lorawan_channel_mask_from_groups(0x0200, mask), -RZI_ERR_INVALID);
+	zassert_equal(rzi_lorawan_channel_mask_from_groups(1, NULL), -RZI_ERR_INVALID);
 }
 
 ZTEST(rzi_lorawan_service, test_usp_channel_mask_reaches_the_join)
 {
 	const uint16_t fsb2[RZI_LORAWAN_CHANNEL_MASK_WORDS] = {0xff00, 0, 0, 0, 0x0002, 0};
+	const uint16_t custom[RZI_LORAWAN_CHANNEL_MASK_WORDS] = {0x0300, 0, 0, 0, 0, 0};
+	const uint16_t all[] = {0xffff, 0xffff, 0xffff, 0xffff, 0x00ff};
 	uint16_t mask[RZI_LORAWAN_CHANNEL_MASK_WORDS] = {0};
-	uint32_t frequency_hz = 1;
-	uint8_t sub_band = 9;
 
 	ensure_ready_and_left();
 	assert_all_channels();
-	zassert_ok(rzi_lorawan_get_sub_band(&sub_band));
-	zassert_equal(sub_band, 0);
-	zassert_ok(rzi_lorawan_get_fixed_channel(&frequency_hz));
-	zassert_equal(frequency_hz, 0);
 
 	zassert_equal(rzi_lorawan_set_channel_mask(mask, ARRAY_SIZE(mask)), -RZI_ERR_INVALID);
 	mask[4] = BIT(8); /* channel 72 does not exist */
@@ -1450,40 +1494,27 @@ ZTEST(rzi_lorawan_service, test_usp_channel_mask_reaches_the_join)
 	mask[4] = 0x0001;
 	zassert_equal(rzi_lorawan_set_channel_mask(mask, 4), -RZI_ERR_INVALID);
 	zassert_equal(rzi_lorawan_get_channel_mask(mask, 4), -RZI_ERR_INVALID);
-	zassert_equal(rzi_lorawan_set_sub_band(9), -RZI_ERR_INVALID);
-	zassert_equal(rzi_lorawan_set_fixed_channel(902400000U), -RZI_ERR_INVALID);
 
 	/* FSB 2: channels 8-15 and 65. */
-	zassert_ok(rzi_lorawan_set_sub_band(2));
+	zassert_ok(rzi_lorawan_set_channel_mask(fsb2, ARRAY_SIZE(fsb2)));
 	zassert_ok(rzi_lorawan_get_channel_mask(mask, ARRAY_SIZE(mask)));
 	zassert_mem_equal(mask, fsb2, sizeof(fsb2));
-	zassert_ok(rzi_lorawan_get_sub_band(&sub_band));
-	zassert_equal(sub_band, 2);
 	join_and_stop();
 	zassert_true(fake_last_join.channel_mask_set);
 	zassert_mem_equal(fake_last_join.channel_mask, fsb2, sizeof(fsb2));
 
-	zassert_ok(rzi_lorawan_set_fixed_channel(902300000U + 10U * 200000U));
-	zassert_ok(rzi_lorawan_get_fixed_channel(&frequency_hz));
-	zassert_equal(frequency_hz, 904300000U);
-	zassert_equal(rzi_lorawan_get_sub_band(&sub_band), -RZI_ERR_NO_DATA);
-	zassert_ok(rzi_lorawan_set_fixed_channel(903000000U + 3U * 1600000U));
+	/* A direct C mask must not expand a partial group or add its 500 kHz channel. */
+	zassert_ok(rzi_lorawan_set_channel_mask(custom, ARRAY_SIZE(custom)));
 	zassert_ok(rzi_lorawan_get_channel_mask(mask, ARRAY_SIZE(mask)));
-	zassert_equal(mask[0], 0);
-	zassert_equal(mask[4], BIT(3));
-	zassert_ok(rzi_lorawan_get_fixed_channel(&frequency_hz));
-	zassert_equal(frequency_hz, 907800000U);
-
-	/* Zero, or a mask with every channel, lifts the restriction. */
-	zassert_ok(rzi_lorawan_set_fixed_channel(0));
-	assert_all_channels();
+	zassert_equal(rzi_lorawan_channel_mask_to_groups(mask), BIT(1));
+	zassert_mem_equal(mask, custom, sizeof(custom));
 	join_and_stop();
-	zassert_false(fake_last_join.channel_mask_set);
-	zassert_ok(rzi_lorawan_set_sub_band(5));
-	zassert_ok(rzi_lorawan_get_channel_mask(mask, ARRAY_SIZE(mask)));
-	memset(mask, 0xff, 8);
-	mask[4] = 0x00ff;
-	zassert_ok(rzi_lorawan_set_channel_mask(mask, 5));
+	zassert_true(fake_last_join.channel_mask_set);
+	zassert_mem_equal(fake_last_join.channel_mask, custom, sizeof(custom));
+
+	/* Enabling all channels removes the stored restriction. */
+	zassert_ok(rzi_lorawan_set_channel_mask(all, ARRAY_SIZE(all)));
+	assert_all_channels();
 	join_and_stop();
 	zassert_false(fake_last_join.channel_mask_set);
 }

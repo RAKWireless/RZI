@@ -213,7 +213,6 @@ include/rzi/
 ├── err.h                      Closed public error catalog
 ├── init.h                     Shared infrastructure initialization
 ├── version.h                  SDK version and compatibility queries
-├── network_mode.h             Network working-mode persistence
 ├── lorawan/lorawan.h          Backend-independent LoRaWAN service
 ├── lorawan/multicast.h        Multicast-session facade
 ├── lorawan/certification.h    Certification-mode facade
@@ -225,7 +224,7 @@ include/rzi/
 └── diagnostics/diagnostics.h  Stable counters and health data (planned)
 ```
 
-`err.h`, `init.h`, `version.h`, `network_mode.h`, and the lorawan, at, storage,
+`err.h`, `init.h`, `version.h`, and the lorawan, at, storage,
 and power headers are implemented. `rzi_init()` prepares storage and the
 shared USP engine when enabled. USP radio applications must call it before
 starting either service.
@@ -305,11 +304,11 @@ The dispatcher thread delivers that event serially to every registered
 subscriber. Product code therefore runs outside the modem callback and
 outside any backend mutex.
 
-The service core owns the authoritative LoRaWAN lifecycle state. Backend
-events request transitions; they do not expose a second public state source.
-The state is updated before `STATE_CHANGED` is dispatched, and
-`rzi_lorawan_get_state()` maps the internal idle and joining phases to the public `NOT_JOINED` state. Backend-specific
-`active` or `joined` fields remain private implementation details.
+The LoRaWAN service keeps idle, joining and joined phases private. It uses
+these phases to guard configuration changes and apply pending settings before
+delivering `JOINED`. The public `rzi_lorawan_is_joined()` query reads the
+modem's live session status. AT checks service readiness as well, so
+`AT+NJS` can remain zero while the service processes a successful join.
 
 The application calls `rzi_init()` once. Enabled radio services stay
 attached until reset. Leaving a session or ending reception preserves the
@@ -433,7 +432,7 @@ Persistent state has separate owners:
 
 | State | Owner | Examples |
 |---|---|---|
-| Network working mode | Module-level network-mode persistence API | LoRa / LoRaWAN / FSK selection |
+| `AT+NWM` preference | AT command handler | P2P modulation and AT mode readback |
 | Service configuration | Owning RZI service | region, join mode, product settings |
 | Secrets | Provisioning/security layer | DevEUI, JoinEUI, AppKey/NwkKey |
 | LoRaWAN protocol context | Backend | frame counters, DevNonce, session, ADR |
@@ -457,12 +456,10 @@ not compiled into DTS, logged, or returned by diagnostics. Sample overlays use
 zero credentials only as build placeholders.
 
 AT, BLE, Shell, and applications do not own Storage keys for shared
-configuration. They call the typed API of the owning service. For example,
-`AT+NWM` calls `rzi_get_network_mode()` and
-`rzi_set_network_mode()`; only the network-mode persistence API owns that value's
-namespace, record version, representation, and validation. Its implementation
-lives in `src/common/network_mode_store.c` and uses the `rzi/network_mode`
-storage path.
+configuration. They call the typed API of the owning service. The AT-only
+`AT+NWM` preference belongs to `src/at/commands/at_network_mode.c`. With
+`CONFIG_RZI_AT_NVM` enabled, it reads and writes the existing one-byte,
+version 1 record at `rzi/network_mode` through RZI Storage.
 
 ## 11. Power management
 

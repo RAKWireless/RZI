@@ -17,6 +17,10 @@ Initial release of RZI, a C SDK for RAKWireless devices running Zephyr.
   command during the 500 ms startup window. Install matching MCUboot
   and application images over SWD. RAK3372-F also accepts `AT+BOOT`.
 
+Applications and LLEXT extensions built from earlier development snapshots
+can follow the [SDK migration guide](doc/compatibility/sdk-migration.md)
+for removed functions, replacement queries and AT compatibility.
+
 ### Fixed
 
 - RAK4631 counts USB enumeration toward the startup window. A bootable

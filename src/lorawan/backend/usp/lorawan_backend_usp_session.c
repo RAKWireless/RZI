@@ -10,6 +10,18 @@
 #include "lorawan_backend_usp_priv.h"
 #include "lorawan_backend_usp_lbm.h"
 
+static int usp_get_net_id(uint32_t *net_id)
+{
+	int rc = rzi_lorawan_usp_lock();
+
+	if (rc != 0) {
+		return rc;
+	}
+	bool available = rzi_usp_lbm_otaa_net_id(RZI_LORAWAN_USP_STACK_ID, net_id);
+
+	return rzi_lorawan_usp_unlock(available ? 0 : -RZI_ERR_NO_DATA);
+}
+
 static int usp_get_dev_addr(uint32_t *dev_addr)
 {
 	int rc = rzi_lorawan_usp_lock();
@@ -50,6 +62,8 @@ static int usp_get_app_skey(uint8_t *key)
 }
 
 const struct rzi_lorawan_session_ops usp_session_ops = {
+	.get_net_id = usp_get_net_id,
+	.get_dev_nonce = usp_get_dev_nonce,
 	.get_dev_addr = usp_get_dev_addr,
 	.get_nwk_skey = usp_get_nwk_skey,
 	.get_app_skey = usp_get_app_skey,

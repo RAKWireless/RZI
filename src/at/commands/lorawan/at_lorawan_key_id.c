@@ -202,7 +202,7 @@ static const struct rzi_at_command commands[] = {
 	},
 	{
 		.name = RZI_ATCMD_NWKKEY,
-		.help = "get or set the network root key (alias of APPKEY)",
+		.help = "network root key (unsupported in LoRaWAN 1.0.4)",
 		.allowed_operations = RZI_AT_ALLOW_READ | RZI_AT_ALLOW_WRITE,
 		.handler = handle_key,
 		.user_data = &nwk_key,

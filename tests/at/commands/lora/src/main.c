@@ -10,7 +10,6 @@
 #include <rzi/init.h>
 #include <rzi/at/at.h>
 #include <rzi/lora/lora.h>
-#include <rzi/network_mode.h>
 
 static atomic_t switch_error;
 static enum rzi_lora_modulation active_modulation;
@@ -31,7 +30,28 @@ int __wrap_rzi_lora_switch_modulation(enum rzi_lora_modulation modulation, bool 
 }
 
 #if defined(CONFIG_RZI_AT_NVM)
+#include <rzi/storage/storage.h>
+
 #include "at_priv.h"
+
+/* Pin the on-flash format used by devices programmed before AT owned this record. */
+static void seed_mode(uint16_t version, uint8_t mode)
+{
+	zassert_ok(rzi_storage_write_record("rzi", "network_mode", version, &mode, sizeof(mode)));
+}
+
+static void assert_saved_mode(uint8_t expected)
+{
+	uint8_t stored;
+	uint16_t version;
+	size_t size;
+
+	zassert_ok(rzi_storage_read_record("rzi", "network_mode", &version, &stored, sizeof(stored),
+					   &size));
+	zassert_equal(version, 1U);
+	zassert_equal(size, sizeof(stored));
+	zassert_equal(stored, expected);
+}
 
 static atomic_t write_error;
 int __real_rzi_storage_write_record(const char *ns, const char *key, uint16_t version,
@@ -63,6 +83,20 @@ static int fake_init(enum rzi_lorawan_region region, rzi_lorawan_event_sink_t si
 	ARG_UNUSED(region);
 	wan_sink = sink;
 	return 0;
+}
+
+static int fake_set_otaa(const struct rzi_lorawan_join_otaa *otaa, uint8_t fields)
+{
+	ARG_UNUSED(otaa);
+	ARG_UNUSED(fields);
+	return atomic_get(&joined) ? -RZI_ERR_BUSY : 0;
+}
+
+static int fake_clear_credentials(void)
+{
+	const struct rzi_lorawan_join_otaa empty = {0};
+
+	return fake_set_otaa(&empty, RZI_OTAA_ALL);
 }
 
 static int fake_join(const struct rzi_lorawan_join_config *config)
@@ -120,6 +154,11 @@ static int fake_false(bool *value)
 	return 0;
 }
 
+static const struct rzi_lorawan_credentials_ops fake_credentials_ops = {
+	.set_otaa_credentials = fake_set_otaa,
+	.clear_credentials = fake_clear_credentials,
+};
+
 const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 	.base.init = fake_init,
 	.base.join = fake_join,
@@ -128,6 +167,7 @@ const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 	.base.set_class = fake_set_class,
 	.base.is_joined = fake_is_joined,
 	.base.is_busy = fake_false,
+	.credentials = &fake_credentials_ops,
 };
 #endif
 
@@ -179,7 +219,13 @@ static void *setup(void)
 	const struct rzi_at_io io = {.write = io_write};
 
 	zassert_ok(rzi_init());
+#if defined(CONFIG_RZI_AT_NVM)
+	seed_mode(1U, 2U);
+#endif
 	zassert_ok(rzi_at_init(&io, NULL, 0));
+#if defined(CONFIG_RZI_AT_NVM)
+	send_command("AT+NWM=?\r", "AT+NWM=2\r\nOK\r\n");
+#endif
 	return NULL;
 }
 
@@ -304,37 +350,47 @@ ZTEST(rzi_at_lora_command, test_default_mode_stops_old_rx_and_allows_p2p)
 #endif
 
 #if defined(CONFIG_RZI_AT_NVM)
+ZTEST(rzi_at_lora_command, test_nwm_record_round_trip)
+{
+	assert_saved_mode(0U);
+	send_command("AT+NWM=2\r", "\r\nOK\r\n");
+	assert_saved_mode(2U);
+	send_command("AT+NWM=1\r", "\r\nOK\r\n");
+	assert_saved_mode(1U);
+}
+
+ZTEST(rzi_at_lora_command, test_nwm_rejects_invalid_record)
+{
+	seed_mode(1U, 3U);
+	zassert_equal(rzi_at_network_mode_extension.init(), -RZI_ERR_INVALID);
+	seed_mode(2U, 2U);
+	zassert_equal(rzi_at_network_mode_extension.init(), -RZI_ERR_INVALID);
+	assert_lora_restored();
+	seed_mode(1U, 0U);
+}
+
 ZTEST(rzi_at_lora_command, test_factory_reset_sets_default_network_mode)
 {
-	enum rzi_network_mode stored;
-
 	zassert_ok(rzi_at_registry_factory_reset());
-	zassert_ok(rzi_get_network_mode(&stored));
-	zassert_equal(stored, RZI_NETWORK_MODE_LORAWAN);
+	assert_saved_mode(1U);
 	/* The production reset flow reboots; restore the fixture for later tests. */
-	zassert_ok(rzi_set_network_mode(RZI_NETWORK_MODE_P2P_LORA));
+	seed_mode(1U, 0U);
 }
 
 ZTEST(rzi_at_lora_command, test_factory_reset_reports_mode_write_failure)
 {
-	enum rzi_network_mode stored;
-
 	atomic_set(&write_error, -RZI_ERR_IO);
 	zassert_equal(rzi_at_registry_factory_reset(), -RZI_ERR_IO);
-	zassert_ok(rzi_get_network_mode(&stored));
-	zassert_equal(stored, RZI_NETWORK_MODE_P2P_LORA);
+	assert_saved_mode(0U);
 	assert_lora_restored();
 }
 
 ZTEST(rzi_at_lora_command, test_write_failure_restores_radio_and_saved_mode)
 {
-	enum rzi_network_mode stored;
-
 	atomic_set(&write_error, -RZI_ERR_IO);
 	send_command("AT+NWM=2\r", "\r\nAT_ERROR\r\n");
 	assert_lora_restored();
-	zassert_ok(rzi_get_network_mode(&stored));
-	zassert_equal(stored, RZI_NETWORK_MODE_P2P_LORA);
+	assert_saved_mode(0U);
 }
 #endif
 

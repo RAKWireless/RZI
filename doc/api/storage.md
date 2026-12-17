@@ -8,7 +8,7 @@ NVS, or flash APIs directly.
 
 See also: [error-codes.md](error-codes.md),
 [at-command-compatibility.md](../compatibility/at-commands.md),
-[architecture.md](../architecture/overview.md) §10.
+[architecture.md](../architecture/overview.md) `10.
 
 The Zephyr adapter is `src/storage/storage_settings.c`.
 `CONFIG_RZI_STORAGE` enables the service; the application still selects
@@ -105,6 +105,12 @@ cache state, and the factory-reset manifest.
 | Key | Content |
 |---|---|
 | `region` | One-byte public region enum |
+| `pnm` | One byte, 1 for public or 0 for private sync word |
+| `lbt` | One byte, 1 for enabled or 0 for disabled |
+| `lbtrssi` | Signed 16-bit threshold in dBm, host byte order |
+| `lbtscan` | Positive 32-bit duration in ms, host byte order |
+| `csma` | One byte, 1 for enabled or 0 for disabled |
+| `csmap` | Three bytes in order, max channel changes (1–6), backoff enabled (0 or 1), max backoffs (1–6) |
 | `cfm` | One-byte confirmed-uplink default |
 | `rety` | One-byte retry policy, 0–7 |
 | `netid` | Four-byte configured NetID fallback, host byte order |
@@ -113,8 +119,13 @@ cache state, and the factory-reset manifest.
 The backend controls join retries. The AT parser accepts the RUI3 policy
 fields for syntax compatibility and does not store them.
 
-Setters publish RAM changes only after a successful save. Getters load once
-and use RAM thereafter. Use the LoRaWAN APIs for service-owned keys.
+On upgrade, missing network, LBT and CSMA keys preserve the modem defaults.
+CSMA parameters are restored before the switch. A build without CSMA skips
+both records. Clearing LoRaWAN settings deletes them in either build.
+Startup restores explicit settings without writing them back. After startup,
+USP reads the current region, configured EUIs, public/private sync word, LBT and supported CSMA values
+from the modem. The RZI cache tracks committed settings for startup and
+recovery. Use the LoRaWAN APIs for service-owned keys.
 
 ## Versioned customer records
 
@@ -201,8 +212,21 @@ The storage service does not encrypt secret values. Credentials remain readable
 through the documented interfaces. Protocol-stack context storage is managed by
 the selected backend and is independent of this settings service.
 
-`rzi_lorawan_clear_settings()` deletes the registered keys in `lorawan`
-and clears caches only after success. Retry after any partial failure;
-this multi-key reset is not atomic. The AT adapter additionally clears its own
-system keys and reboots. Customer namespaces are preserved. A reset during an
-active join returns BUSY; reboot after success to discard the radio session.
+`rzi_lorawan_clear_settings()` clears credentials in the idle backend first,
+then deletes registered `lorawan` settings. Leave before resetting a joining
+or joined device. A backend failure prevents deletion.
+
+With storage enabled, RZI writes the one-byte value 1 to `lorawan/clearing`
+before deleting the first setting. If writing the marker fails, the saved
+settings remain intact. Once the marker is stored, RZI deletes the registered
+keys, invalidates the cache and removes the marker last. A storage failure
+blocks access to saved settings in this boot until the caller retries the clear.
+
+After a restart, the first settings read or write checks the marker, even
+before `rzi_init()`. When the marker is present, RZI finishes the deletion
+first. Already absent keys are harmless. If recovery fails, the operation
+returns an error and the next access retries recovery. An absent marker
+preserves existing installations without a migration.
+
+The AT adapter separately clears its own system keys and reboots. Customer
+namespaces and protocol-stack NVM, including DevNonce, are preserved.

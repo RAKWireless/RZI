@@ -4,13 +4,19 @@ Status: normative
 
 <a id="rui3-mapping"></a>
 
-Migration reference only: RZI parameters, events, states, and support boundaries remain the contract.
+For existing RZI integrations, see the [SDK migration guide](sdk-migration.md).
+For serial commands, see the [AT reference](at-commands.md). This table maps
+RUI3 service calls to the current RZI public API.
 
 The original local RUI3 review covered 183 application functions in seven component/service/lora/service_lora*.h headers. Stack internals, package callbacks, timers, and internal init were excluded. Conditional declarations were retained; duplicates were removed. This is not the whole SDK or all historical versions.
 
 RZI columns use public parameter types/names and omit returns. Multiple targets are listed separately. A dash means no public destination.
 
-Feature mapping does not promise signature, error, or timing compatibility. Mapped means a public API/event supplies the feature; Partial requires additional caller policy or covers less behavior; Unmapped has no equivalent public control; Declared, unavailable has a declaration without usable USP implementation. Categories are not a roadmap. Notes describe conditions and differences; original RUI3 spellings remain.
+**Mapped** identifies a public API or event for the feature. **Partial**
+covers a subset or requires application policy. **Unmapped** and
+**Unsupported** indicate no equivalent public control. **Declared, unavailable**
+identifies a public function that the current USP backend cannot perform.
+Check the RZI signature, timing and errors before migrating.
 
 <a id="rui3-map-0"></a>
 
@@ -23,78 +29,78 @@ Feature mapping does not promise signature, error, or timing compatibility. Mapp
 | --- | --- | --- | --- |
 | `service_lora_init(SERVICE_LORA_BAND band)` | `rzi_lorawan_set_region(enum rzi_lorawan_region region)` | Mapped | Select a region after `rzi_init()`. |
 | `service_lora_schedule_auto_join(void)` | `rzi_lorawan_join(void)` | Partial | The caller chooses when to start. The backend schedules subsequent attempts. |
-| `service_lora_get_band(void)` | `rzi_lorawan_get_region(enum rzi_lorawan_region *region)` | Mapped | RZI region enum; no EU433/LA915. Set only while inactive. |
-| `service_lora_set_band(SERVICE_LORA_BAND band)` | `rzi_lorawan_set_region(enum rzi_lorawan_region region)` | Mapped | RZI region enum; no EU433/LA915. Set only while inactive. |
+| `service_lora_get_band(void)` | `rzi_lorawan_get_region(enum rzi_lorawan_region *region)` | Mapped | Reads the saved region before initialization and the actual modem region after startup. EU433 and LA915 have no RZI enum. |
+| `service_lora_set_band(SERVICE_LORA_BAND band)` | `rzi_lorawan_set_region(enum rzi_lorawan_region region)` | Mapped | Call after `rzi_init()` while idle. Leave a pending join or active session before switching. No implicit join. |
 | `service_lora_get_mask(uint16_t *mask)` | `rzi_lorawan_get_channel_mask(uint16_t *mask, size_t words)` | Partial | Explicit word count; US915/AU915 only. Stored for the next join; no commit argument. |
 | `service_lora_set_mask(uint16_t *mask, bool commit)` | `rzi_lorawan_set_channel_mask(const uint16_t *mask, size_t words)` | Partial | Explicit word count; US915/AU915 only. Stored for the next join; no commit argument. |
-| `service_lora_get_app_eui(uint8_t *buff, uint32_t len)` | `rzi_lorawan_get_app_eui(uint8_t *eui, size_t len)` | Mapped | Types/returns follow RZI declarations; see Chapter 4 for USP limits. |
-| `service_lora_set_app_eui(uint8_t *buff, uint32_t len)` | `rzi_lorawan_set_app_eui(const uint8_t *eui, size_t len)` | Mapped | Types/returns follow RZI declarations; see Chapter 4 for USP limits. |
-| `service_lora_get_app_key(uint8_t *buff, uint32_t len)` | `rzi_lorawan_get_app_key(uint8_t *key, size_t len)` | Mapped | Types/returns follow RZI declarations; see Chapter 4 for USP limits. |
-| `service_lora_set_app_key(uint8_t *buff, uint32_t len)` | `rzi_lorawan_set_app_key(const uint8_t *key, size_t len)` | Mapped | Types/returns follow RZI declarations; see Chapter 4 for USP limits. |
+| `service_lora_get_app_eui(uint8_t *buff, uint32_t len)` | `rzi_lorawan_get_app_eui(uint8_t *eui, size_t len)` | Mapped | Eight-byte JoinEUI. Read saved bytes before startup and modem bytes once ready. An unconfigured identifier returns `-RZI_ERR_NO_DATA`. |
+| `service_lora_set_app_eui(uint8_t *buff, uint32_t len)` | `rzi_lorawan_set_app_eui(const uint8_t *eui, size_t len)` | Mapped | Set the eight-byte JoinEUI after initialization while idle. A pending join or active session returns `-RZI_ERR_BUSY`. |
+| `service_lora_get_app_key(uint8_t *buff, uint32_t len)` | `rzi_lorawan_get_app_key(uint8_t *key, size_t len)` | Mapped | Read the 16-byte root key from committed RZI settings. |
+| `service_lora_set_app_key(uint8_t *buff, uint32_t len)` | `rzi_lorawan_set_app_key(const uint8_t *key, size_t len)` | Mapped | Provision the 16-byte LoRaWAN 1.0.4 root key after initialization while idle. Independent NwkKey operations return `-RZI_ERR_NOT_SUPPORTED`. |
 | `service_lora_get_app_skey(uint8_t *buff, uint32_t len)` | `rzi_lorawan_get_app_skey(uint8_t *key, size_t len)` | Mapped | Types/returns follow RZI declarations; see Chapter 4 for USP limits. |
 | `service_lora_set_app_skey(uint8_t *buff, uint32_t len)` | `rzi_lorawan_set_app_skey(const uint8_t *key, size_t len)` | Mapped | Types/returns follow RZI declarations; see Chapter 4 for USP limits. |
 | `service_lora_get_dev_addr(uint8_t *buff, uint32_t len)` | `rzi_lorawan_get_dev_addr(uint32_t *dev_addr)` | Mapped | A host-order uint32_t replaces the four-byte buffer. Reads the active address after OTAA join. |
 | `service_lora_set_dev_addr(uint8_t *buff, uint32_t len)` | `rzi_lorawan_set_dev_addr(uint32_t dev_addr)` | Mapped | Host-order uint32_t replaces the four-byte buffer; saved for the next ABP activation. |
-| `service_lora_get_dev_eui(uint8_t *buff, uint32_t len)` | `rzi_lorawan_get_dev_eui(uint8_t *eui, size_t len)` | Mapped | Types/returns follow RZI declarations; see Chapter 4 for USP limits. |
-| `service_lora_set_dev_eui(uint8_t *buff, uint32_t len)` | `rzi_lorawan_set_dev_eui(const uint8_t *eui, size_t len)` | Mapped | Types/returns follow RZI declarations; see Chapter 4 for USP limits. |
-| `service_lora_get_net_id(uint8_t *buff, uint32_t len)` | `rzi_lorawan_get_net_id(uint32_t *net_id)` | Partial | 24-bit NetID in uint32_t. Setter stores a fallback; getter prefers the active session where supported. |
-| `service_lora_set_nwk_id(uint8_t *buff, uint32_t len)` | `rzi_lorawan_set_net_id(uint32_t net_id)` | Partial | 24-bit NetID in uint32_t. Setter stores a fallback; getter prefers the active session where supported. |
+| `service_lora_get_dev_eui(uint8_t *buff, uint32_t len)` | `rzi_lorawan_get_dev_eui(uint8_t *eui, size_t len)` | Mapped | Eight-byte DevEUI. An unconfigured identifier returns `-RZI_ERR_NO_DATA`. |
+| `service_lora_set_dev_eui(uint8_t *buff, uint32_t len)` | `rzi_lorawan_set_dev_eui(const uint8_t *eui, size_t len)` | Mapped | After initialization, set the eight-byte DevEUI while idle and check the result before joining. |
+| `service_lora_get_net_id(uint8_t *buff, uint32_t len)` | `rzi_lorawan_get_net_id(uint32_t *net_id)` | Partial | 24-bit NetID in uint32_t. Setter stores a fallback. Getter reads the active OTAA NetID and uses the fallback for ABP or no session. |
+| `service_lora_set_nwk_id(uint8_t *buff, uint32_t len)` | `rzi_lorawan_set_net_id(uint32_t net_id)` | Partial | 24-bit NetID in uint32_t. Setter stores a fallback. Getter reads the active OTAA NetID and uses the fallback for ABP or no session. |
 | `service_lora_get_nwk_skey(uint8_t *buff, uint32_t len)` | `rzi_lorawan_get_nwk_skey(uint8_t *key, size_t len)` | Mapped | Types/returns follow RZI declarations; see Chapter 4 for USP limits. |
 | `service_lora_set_nwk_skey(uint8_t *buff, uint32_t len)` | `rzi_lorawan_set_nwk_skey(const uint8_t *key, size_t len)` | Mapped | Types/returns follow RZI declarations; see Chapter 4 for USP limits. |
-| `service_lora_get_McRoot_key(uint8_t *buff)` | — | Unmapped | No public McRootKey getter. GenAppKey does not replace this derived key. |
-| `service_lora_set_lora_default(void)` | `rzi_lorawan_clear_settings(void)` | Partial | Clears service settings across keys without transaction guarantees. Reboot after success; not an immediate stack reset. |
+| `service_lora_get_McRoot_key(uint8_t *buff)` | — | Unmapped | No derived McRootKey getter. The AT compatibility read `AT+MCROOTKEY=?` returns AppKey. |
+| `service_lora_set_lora_default(void)` | `rzi_lorawan_clear_settings(void)` | Partial | Leave first. Clear application credentials and settings, then reboot after success. Retry a failed clear. [Interrupted deletion recovery](../api/storage.md#security-and-reset-limits) preserves protocol context. |
 | `service_lora_get_retry(void)` | `rzi_lorawan_get_retries(uint8_t *count)` | Partial | Stores policy 0-7; does not implement send retries or replace NbTrans. |
 | `service_lora_set_retry(uint8_t retry)` | `rzi_lorawan_set_retries(uint8_t count)` | Partial | Stores policy 0-7; does not implement send retries or replace NbTrans. |
 | `service_lora_get_cfm(void)` | `rzi_lorawan_get_confirmed(bool *enabled)` | Mapped | Stores the confirmation default; send still takes an explicit message type. |
 | `service_lora_set_cfm(SERVICE_LORA_CONFIRM_MODE cfm)` | `rzi_lorawan_set_confirmed(bool enabled)` | Mapped | Stores the confirmation default; send still takes an explicit message type. |
 | `service_lora_get_cfs(void)` | `rzi_lorawan_register_callbacks(const struct rzi_lorawan_callbacks *callbacks)` | Partial | No last-confirmation getter. Consume TXDONE status/error and retain results in the application. |
 | `service_lora_join(int32_t param1, int32_t param2, int32_t param3, int32_t param4)` | `rzi_lorawan_join(void)` / `rzi_lorawan_leave(void)` | Partial | Leave stops retries or ends the session. The backend owns the retry policy. |
-| `service_lora_get_nwm(void)` | `rzi_get_network_mode(enum rzi_network_mode *mode)` | Mapped | Persists mode only; no implicit service start/stop or radio arbitration. |
-| `service_lora_set_nwm(SERVICE_LORA_WORK_MODE nwm)` | `rzi_set_network_mode(enum rzi_network_mode mode)` | Mapped | Persists mode only; no implicit service start/stop or radio arbitration. |
+| `service_lora_get_nwm(void)` | — | Unmapped | `AT+NWM` is an AT preference. C applications choose P2P modulation with `rzi_lora_set_modulation()`. |
+| `service_lora_set_nwm(SERVICE_LORA_WORK_MODE nwm)` | — | Unmapped | `AT+NWM` is an AT preference. C applications choose P2P modulation with `rzi_lora_set_modulation()`. |
 | `service_lora_get_njm(void)` | `rzi_lorawan_get_activation(enum rzi_lorawan_activation *mode)` | Mapped | OTAA/ABP enum; no separate commit argument. |
 | `service_lora_set_njm(SERVICE_LORA_JOIN_MODE njm, bool commit)` | `rzi_lorawan_set_activation(enum rzi_lorawan_activation mode)` | Mapped | OTAA/ABP enum; no separate commit argument. |
-| `service_lora_get_njs(void)` | `rzi_lorawan_is_joined(bool *joined)` | Mapped | bool output separates the queried value from errors. |
+| `service_lora_get_njs(void)` | `rzi_lorawan_is_joined(bool *joined)` | Mapped | Read the modem flag in thread context. For a new session, wait for JOINED before the first uplink. See [activation timing](sdk-migration.md#activation-timing). |
 | `service_lora_send(uint8_t *buff, uint32_t len, SERVICE_LORA_SEND_INFO info, bool blocking)` | `rzi_lorawan_send(uint8_t port, const uint8_t *data, size_t size, enum rzi_lorawan_message_type type)` | Mapped | Explicit port/data/size/type. No blocking argument; TXDONE reports completion. |
 | `service_lora_get_adr(void)` | `rzi_lorawan_get_adr(bool *enabled)` | Mapped | Types/returns follow RZI declarations; see Chapter 4 for USP limits. |
 | `service_lora_set_adr(bool adr, bool commit)` | `rzi_lorawan_set_adr(bool enabled)` | Mapped | Types/returns follow RZI declarations; see Chapter 4 for USP limits. |
-| `service_lora_get_class(void)` | `rzi_lorawan_get_class(enum rzi_lorawan_class *device_class)` | Mapped | Class B/C require capabilities. Runtime settings do not promise RUI3 commit persistence. |
-| `service_lora_get_real_class_from_stack(void)` | `rzi_lorawan_get_class(enum rzi_lorawan_class *device_class)` | Partial | Backend class read; no separate requested-class and actual-class query contract. |
-| `service_lora_set_class(SERVICE_LORA_CLASS device_class, bool commit)` | `rzi_lorawan_set_class(enum rzi_lorawan_class device_class)` | Mapped | Class B/C require capabilities. Runtime settings do not promise RUI3 commit persistence. |
+| `service_lora_get_class(void)` | `rzi_lorawan_get_class(enum rzi_lorawan_class *device_class)` | Mapped | Before and during activation, USP returns the pending class or A. After activation it queries the modem. |
+| `service_lora_get_real_class_from_stack(void)` | `rzi_lorawan_get_class(enum rzi_lorawan_class *device_class)` | Partial | The getter reads the modem after activation. Before activation it reports the pending class or A. |
+| `service_lora_set_class(SERVICE_LORA_CLASS device_class, bool commit)` | `rzi_lorawan_set_class(enum rzi_lorawan_class device_class)` | Mapped | Stage the next class before joining. A pending join returns `-RZI_ERR_BUSY`. Once joined, apply immediately. B and C require the corresponding capability. |
 | `service_lora_get_dcs(void)` | `rzi_lorawan_get_duty_cycle(bool *enabled)` | Mapped | Implemented on USP, subject to state/region prerequisites. |
 | `service_lora_set_dcs(uint8_t dutycycle, bool commit)` | `rzi_lorawan_set_duty_cycle(bool enabled)` | Mapped | Implemented on USP, subject to state/region prerequisites. |
 | `service_lora_get_dr(void)` | `rzi_lorawan_get_data_rate(enum rzi_lorawan_data_rate *data_rate)` | Mapped | RZI data-rate enum; valid rates depend on region/backend. |
 | `service_lora_set_dr(SERVICE_LORA_DATA_RATE dr, bool commit)` | `rzi_lorawan_set_data_rate(enum rzi_lorawan_data_rate data_rate)` | Mapped | RZI data-rate enum; valid rates depend on region/backend. |
-| `service_lora_get_jn1dl(void)` | `rzi_lorawan_get_join_accept_delay1(uint32_t *delay_ms)` | Declared, unavailable | Declared, but the current facade returns NOT_SUPPORTED; readiness checks can fail first. |
+| `service_lora_get_jn1dl(void)` | `rzi_lorawan_get_join_accept_delay1(uint32_t *delay_ms)` | Mapped | Regional first join delay in ms. |
 | `service_lora_set_jn1dl(uint32_t jn1dl, bool commit)` | `rzi_lorawan_set_join_accept_delay1(uint32_t delay_ms)` | Declared, unavailable | Declared, but the current facade returns NOT_SUPPORTED; readiness checks can fail first. |
-| `service_lora_get_jn2dl(void)` | `rzi_lorawan_get_join_accept_delay2(uint32_t *delay_ms)` | Declared, unavailable | Declared, but the current facade returns NOT_SUPPORTED; readiness checks can fail first. |
+| `service_lora_get_jn2dl(void)` | `rzi_lorawan_get_join_accept_delay2(uint32_t *delay_ms)` | Mapped | First join delay plus 1000 ms. |
 | `service_lora_set_jn2dl(uint32_t jn2dl, bool commit)` | `rzi_lorawan_set_join_accept_delay2(uint32_t delay_ms)` | Declared, unavailable | Declared, but the current facade returns NOT_SUPPORTED; readiness checks can fail first. |
 | `service_lora_get_pub_nwk_mode(void)` | `rzi_lorawan_get_public_network(bool *enabled)` | Mapped | Corresponding USP network operation is assigned. |
 | `service_lora_set_pub_nwk_mode(bool pnm, bool commit)` | `rzi_lorawan_set_public_network(bool enabled)` | Mapped | Corresponding USP network operation is assigned. |
-| `service_lora_get_rx1dl(void)` | `rzi_lorawan_get_rx1_delay(uint32_t *delay_ms)` | Declared, unavailable | Declared, but the current facade returns NOT_SUPPORTED; readiness checks can fail first. |
+| `service_lora_get_rx1dl(void)` | `rzi_lorawan_get_rx1_delay(uint32_t *delay_ms)` | Mapped | Current RX1 delay in ms. |
 | `service_lora_set_rx1dl(uint32_t rx1dl, bool commit)` | `rzi_lorawan_set_rx1_delay(uint32_t delay_ms)` | Declared, unavailable | Declared, but the current facade returns NOT_SUPPORTED; readiness checks can fail first. |
-| `service_lora_get_rx2dl(void)` | `rzi_lorawan_get_rx2_delay(uint32_t *delay_ms)` | Declared, unavailable | Declared, but the current facade returns NOT_SUPPORTED; readiness checks can fail first. |
+| `service_lora_get_rx2dl(void)` | `rzi_lorawan_get_rx2_delay(uint32_t *delay_ms)` | Mapped | RX1 delay plus 1000 ms. |
 | `service_lora_set_rx2dl(uint32_t rx2dl, bool commit)` | `rzi_lorawan_set_rx2_delay(uint32_t delay_ms)` | Declared, unavailable | Declared, but the current facade returns NOT_SUPPORTED; readiness checks can fail first. |
-| `service_lora_get_txpower(void)` | `rzi_lorawan_get_tx_power(uint8_t *tx_power)` | Declared, unavailable | Declared, but the current facade returns NOT_SUPPORTED; readiness checks can fail first. |
+| `service_lora_get_txpower(void)` | `rzi_lorawan_get_tx_power(uint8_t *tx_power)` | Partial | Cast the raw LBM byte to int8_t to obtain signed dBm. |
 | `service_lora_set_txpower(uint8_t txp, bool commit)` | `rzi_lorawan_set_tx_power(uint8_t tx_power)` | Declared, unavailable | Declared, but the current facade returns NOT_SUPPORTED; readiness checks can fail first. |
 | `service_lora_get_ping_slot_periodicity(void)` | `rzi_lorawan_get_ping_slot_periodicity(uint8_t *periodicity)` | Mapped | Types/returns follow RZI declarations; see Chapter 4 for USP limits. |
 | `service_lora_set_ping_slot_periodicity(uint8_t periodicity)` | `rzi_lorawan_set_ping_slot_periodicity(uint8_t periodicity)` | Mapped | Types/returns follow RZI declarations; see Chapter 4 for USP limits. |
 | `service_lora_set_ping_slot_channel(uint32_t frequency, uint8_t datarate)` | — | Unmapped | No ping-slot frequency/data-rate control; periodicity is not a substitute. |
 | `service_lora_get_ping_slot_channel(uint32_t *frequency, uint8_t *datarate)` | — | Unmapped | No ping-slot frequency/data-rate control; periodicity is not a substitute. |
-| `service_lora_get_beacon_freq(void)` | `rzi_lorawan_get_beacon_frequency(uint32_t *frequency_hz)` | Declared, unavailable | USP class_b does not supply this query. |
+| `service_lora_get_beacon_freq(void)` | `rzi_lorawan_get_beacon_frequency(uint32_t *frequency_hz)` | Mapped | Class B receive frequency in Hz. Hopping requires timing information. |
 | `service_lora_set_beacon_freq(uint32_t frequency)` | — | Unmapped | No public beacon-frequency setter. |
-| `service_lora_get_beacon_time(void)` | `rzi_lorawan_get_beacon_time(uint32_t *gps_time)` | Declared, unavailable | No current USP beacon-time query. |
+| `service_lora_get_beacon_time(void)` | `rzi_lorawan_get_beacon_time(uint32_t *gps_time)` | Mapped | GPS seconds from the available Class B beacon. |
 | `service_lora_get_rssi(void)` | `rzi_lorawan_get_last_rssi(int16_t *rssi_dbm)` | Mapped | RSSI of the latest application downlink, in dBm. |
 | `service_lora_get_snr(void)` | `rzi_lorawan_get_last_snr(int8_t *snr_db)` | Mapped | Whole dB, truncated toward zero. |
 | `service_lora_get_local_time(char *local_time)` | `rzi_lorawan_get_network_time(struct rzi_lorawan_network_time *time)` | Mapped | GPS seconds/subseconds structure, not a formatted UTC string. |
 | `service_lora_get_lorawan_version(char **version)` | `rzi_lorawan_get_protocol_version(const char **version)` | Mapped | Backend-owned static version string; no LmHandler types. |
-| `service_lora_get_rx2freq(void)` | `rzi_lorawan_get_rx2_frequency(uint32_t *frequency_hz)` | Declared, unavailable | Declared, but the current facade returns NOT_SUPPORTED; readiness checks can fail first. |
+| `service_lora_get_rx2freq(void)` | `rzi_lorawan_get_rx2_frequency(uint32_t *frequency_hz)` | Mapped | Current RX2 frequency in Hz. |
 | `service_lora_set_rx2freq(uint32_t freq,bool commit)` | `rzi_lorawan_set_rx2_frequency(uint32_t frequency_hz)` | Declared, unavailable | Declared, but the current facade returns NOT_SUPPORTED; readiness checks can fail first. |
 | `service_lora_set_rx2dr(SERVICE_LORA_DATA_RATE datarate, bool commit)` | `rzi_lorawan_set_rx2_data_rate(enum rzi_lorawan_data_rate data_rate)` | Declared, unavailable | Declared, but the current facade returns NOT_SUPPORTED; readiness checks can fail first. |
-| `service_lora_get_rx2dr(void)` | `rzi_lorawan_get_rx2_data_rate(enum rzi_lorawan_data_rate *data_rate)` | Declared, unavailable | Declared, but the current facade returns NOT_SUPPORTED; readiness checks can fail first. |
-| `service_lora_set_linkcheck(uint8_t mode)` | `rzi_lorawan_request_link_check(enum rzi_lorawan_link_check_mode mode)` | Mapped | Explicit mode with LINK_CHECK events. |
+| `service_lora_get_rx2dr(void)` | `rzi_lorawan_get_rx2_data_rate(enum rzi_lorawan_data_rate *data_rate)` | Mapped | Current RX2 data-rate index. |
+| `service_lora_set_linkcheck(uint8_t mode)` | `rzi_lorawan_request_link_check(enum rzi_lorawan_link_check_mode mode)` | Mapped | A rejected request leaves the old policy intact. An accepted one-shot request clears the automatic policy. |
 | `service_lora_get_linkcheck(void)` | `rzi_lorawan_get_link_check_mode(enum rzi_lorawan_link_check_mode *mode)` | Mapped | Explicit mode with LINK_CHECK events. |
 | `service_lora_lptp_send(uint8_t port, bool ack, uint8_t *p_data, uint16_t len)` | — | Unmapped | No public LPTP fragmentation or dedicated completion callback; single-frame send is not equivalent. |
-| `service_lora_get_join_start(void)` | `rzi_lorawan_get_state(enum rzi_lorawan_state *state)` | Partial | Track an accepted join request in the application. The state query reports NOT_JOINED until activation succeeds. |
+| `service_lora_get_join_start(void)` | `rzi_lorawan_is_joined(bool *joined)` | Partial | Track an accepted join request in the application. Both idle and pending activation can return false. |
 | `service_lora_set_join_start(bool join_start)` | `rzi_lorawan_join(void)` / `rzi_lorawan_leave(void)` | Mapped | Use join to start and leave to stop. |
 | `service_lora_get_auto_join(void)` | — | Unsupported | Applications start the join explicitly. The backend owns retries. |
 | `service_lora_set_auto_join(bool auto_join)` | — | Unsupported | Applications start the join explicitly. The backend owns retries. |
@@ -103,23 +109,23 @@ Feature mapping does not promise signature, error, or timing compatibility. Mapp
 | `service_lora_get_auto_join_max_cnt(void)` | — | Unsupported | Applications start the join explicitly. The backend owns retries. |
 | `service_lora_set_auto_join_max_cnt(uint32_t auto_join_period)` | — | Unsupported | Applications start the join explicitly. The backend owns retries. |
 | `service_lora_get_last_recv(uint8_t *port, uint8_t *buff, uint32_t len)` | `rzi_lorawan_register_callbacks(const struct rzi_lorawan_callbacks *callbacks)` | Partial | No last-payload getter. DOWNDATA supplies port/data; copy in the callback for later reads. |
-| `service_lora_set_che(uint8_t sub_band)` | `rzi_lorawan_set_sub_band(uint8_t sub_band)` | Partial | US915/AU915 only: zero selects all; 1-8 select eight narrowband channels and the associated wideband channel. The historical RUI3 review found no implementation of this declaration in service_lora*.c. |
-| `service_lora_get_che(void)` | `rzi_lorawan_get_sub_band(uint8_t *sub_band)` | Partial | US915/AU915 only: zero selects all; 1-8 select eight narrowband channels and the associated wideband channel. The historical RUI3 review found no implementation of this declaration in service_lora*.c. |
-| `service_lora_get_beacon_gwspecific(void)` | `rzi_lorawan_get_beacon_gateway(struct rzi_lorawan_beacon_gateway *gateway)` | Declared, unavailable | Public structure exists, but USP does not supply a beacon-gateway query. |
-| `service_lora_get_chs(void)` | `rzi_lorawan_get_fixed_channel(uint32_t *frequency_hz)` | Partial | Fixed channel in Hz, expressed as a view of the stored channel mask. |
-| `service_lora_set_chs(uint32_t frequency)` | `rzi_lorawan_set_fixed_channel(uint32_t frequency_hz)` | Partial | Fixed channel in Hz, expressed as a view of the stored channel mask. |
+| `service_lora_set_che(uint8_t sub_band)` | `rzi_lorawan_set_channel_mask(const uint16_t *mask, size_t words)` | Partial | US915/AU915 only. Select channels with a [72-channel mask](../api/lorawan.md#channel-selection). The historical RUI3 review found no implementation of this declaration in service_lora*.c. |
+| `service_lora_get_che(void)` | `rzi_lorawan_get_channel_mask(uint16_t *mask, size_t words)` | Partial | US915/AU915 only. Compare the saved mask with the required channel set. The historical RUI3 review found no implementation of this declaration in service_lora*.c. |
+| `service_lora_get_beacon_gwspecific(void)` | `rzi_lorawan_get_beacon_gateway(struct rzi_lorawan_beacon_gateway *gateway)` | Mapped | Class B beacon coordinates or network and gateway IDs after CRC validation. |
+| `service_lora_get_chs(void)` | — | Unsupported | Fixed-frequency uplink selection is unavailable. Read the saved channel mask to inspect the selection. |
+| `service_lora_set_chs(uint32_t frequency)` | — | Unsupported | Select a channel group with the [channel mask](../api/lorawan.md#channel-selection). |
 | `service_lora_register_recv_cb(service_lora_recv_cb callback)` | `rzi_lorawan_register_callbacks(const struct rzi_lorawan_callbacks *callbacks)` | Mapped | Unified on_event subscription; select DOWNDATA. Event types define data/error semantics. |
 | `service_lora_register_join_cb(service_lora_join_cb callback)` | `rzi_lorawan_register_callbacks(const struct rzi_lorawan_callbacks *callbacks)` | Mapped | Unified on_event subscription; select JOINED/JOINFAIL. |
 | `service_lora_register_send_cb(service_lora_send_cb callback)` | `rzi_lorawan_register_callbacks(const struct rzi_lorawan_callbacks *callbacks)` | Mapped | Unified on_event subscription; select TXDONE. |
 | `service_lora_register_linkcheck_cb(service_lora_linkcheck_cb callback)` | `rzi_lorawan_register_callbacks(const struct rzi_lorawan_callbacks *callbacks)` | Mapped | Unified on_event subscription; select LINK_CHECK. |
 | `service_lora_register_timereq_cb(service_lora_timereq_cb callback)` | `rzi_lorawan_register_callbacks(const struct rzi_lorawan_callbacks *callbacks)` | Mapped | Unified on_event subscription; select LORAWAN_MAC_TIME. |
-| `service_lora_get_beacon_dr(void)` | `rzi_lorawan_get_beacon_data_rate(enum rzi_lorawan_data_rate *data_rate)` | Declared, unavailable | No current USP beacon-data-rate query. |
+| `service_lora_get_beacon_dr(void)` | `rzi_lorawan_get_beacon_data_rate(enum rzi_lorawan_data_rate *data_rate)` | Mapped | Class B regional data-rate index. |
 | `service_lora_get_class_b_state(void)` | `rzi_lorawan_get_class_b_state(enum rzi_lorawan_class_b_state *state)` | Mapped | Types/returns follow RZI declarations; see Chapter 4 for USP limits. |
 | `service_lora_query_txPossible(int16_t len)` | `rzi_lorawan_query_tx_possible(size_t size)` | Mapped | Zero means the size fits the current data rate, not that a send was accepted. |
 | `service_lora_suspend(void)` | — | Unmapped | RUI3 directly sleeps/wakes Radio. RZI delegates to service lifecycle/backend behavior; thread sleep and PM switches are not equivalent. |
 | `service_lora_resume(void)` | — | Unmapped | RUI3 directly sleeps/wakes Radio. RZI delegates to service lifecycle/backend behavior; thread sleep and PM switches are not equivalent. |
 | `service_lora_get_timereq(void)` | `rzi_lorawan_get_device_time_enabled(bool *enabled)` | Mapped | Enable/request DeviceTime; completion is LORAWAN_MAC_TIME. |
-| `service_lora_set_timereq(uint8_t mode)` | `rzi_lorawan_request_device_time(bool enabled)` | Mapped | Enable/request DeviceTime; completion is LORAWAN_MAC_TIME. |
+| `service_lora_set_timereq(uint8_t mode)` | `rzi_lorawan_request_device_time(bool enabled)` | Mapped | Enabling requests time immediately and on subsequent uplinks. Rejection keeps the previous policy. Completion arrives as LORAWAN_MAC_TIME. |
 | `service_lora_systemMaxRxError(void)` | — | Unmapped | No public equivalent RX-window maximum-clock-error control; crystal_error has a different contract. |
 | `service_lora_get_lbt()` | `rzi_lorawan_get_lbt(bool *enabled)` | Mapped | Corresponding USP network operation is assigned. |
 | `service_lora_set_lbt(uint8_t enable)` | `rzi_lorawan_set_lbt(bool enabled)` | Mapped | Corresponding USP network operation is assigned. |
@@ -127,10 +133,10 @@ Feature mapping does not promise signature, error, or timing compatibility. Mapp
 | `service_lora_set_lbt_rssi(int16_t rssi)` | `rzi_lorawan_set_lbt_rssi(int16_t rssi_dbm)` | Mapped | Corresponding USP network operation is assigned. |
 | `service_lora_get_lbt_scantime()` | `rzi_lorawan_get_lbt_scan_time(uint32_t *time_ms)` | Mapped | Milliseconds; corresponding USP network operation is assigned. |
 | `service_lora_set_lbt_scantime(uint32_t time)` | `rzi_lorawan_set_lbt_scan_time(uint32_t time_ms)` | Mapped | Milliseconds; corresponding USP network operation is assigned. |
-| `service_lora_get_DevNonce(void)` | `rzi_lorawan_get_dev_nonce(uint16_t *dev_nonce)` | Declared, unavailable | Conditional LORA_STACK_104 declaration in RUI3. USP session ops do not supply it; public calls return NOT_SUPPORTED. |
-| `service_lora_set_DevNonce(uint16_t devnonce)` | `rzi_lorawan_set_dev_nonce(uint16_t dev_nonce)` | Declared, unavailable | Conditional LORA_STACK_104 declaration in RUI3. USP session ops do not supply it; public calls return NOT_SUPPORTED. |
-| `service_lora_set_IsCertPortOn(bool IsCertPortOn)` | `rzi_lorawan_set_certification_port_enabled(bool enabled)` | Mapped | Conditional LORA_STACK_104 declaration in RUI3. RZI USP maintains local certification-port state. |
-| `service_lora_get_IsCertPortOn(void)` | `rzi_lorawan_get_certification_port_enabled(bool *enabled)` | Mapped | Conditional LORA_STACK_104 declaration in RUI3. RZI USP maintains local certification-port state. |
+| `service_lora_get_DevNonce(void)` | `rzi_lorawan_get_dev_nonce(uint16_t *dev_nonce)` | Partial | Current counter from LBM, unchanged by reads. |
+| `service_lora_set_DevNonce(uint16_t devnonce)` | — | Unmapped | LBM owns DevNonce. Remove write calls and rebuild any affected application or LLEXT extension. |
+| `service_lora_set_IsCertPortOn(bool IsCertPortOn)` | `rzi_lorawan_set_certification_port_enabled(bool enabled)` | Mapped | Conditional LORA_STACK_104 declaration in RUI3. USP uses the modem’s FPort 224 permission independently of certification mode. |
+| `service_lora_get_IsCertPortOn(void)` | `rzi_lorawan_get_certification_port_enabled(bool *enabled)` | Mapped | Conditional LORA_STACK_104 declaration in RUI3. USP uses the modem’s FPort 224 permission independently of certification mode. |
 | `service_lora_isbusy(void)` | `rzi_lorawan_is_busy(bool *busy)` | Mapped | bool output; queries backend busy state only. |
 | `service_lora_region_isActive(SERVICE_LORA_BAND band)` | — | Unmapped | No public compiled-region availability probe. |
 | `service_lora_classb_force_stop(void)` | `rzi_lorawan_stop_class_b(void)` | Mapped | Requires USP Class B; switches to Class A and reports state. |
@@ -146,8 +152,8 @@ Feature mapping does not promise signature, error, or timing compatibility. Mapp
 
 | RUI3 C declaration | RZI public API / destination | Mapping | Differences and limits |
 | --- | --- | --- | --- |
-| `service_lora_p2p_get_nwm(void)` | `rzi_get_network_mode(enum rzi_network_mode *mode)` | Mapped | Persists mode; caller coordinates service lifecycle. |
-| `service_lora_p2p_set_nwm(SERVICE_LORA_WORK_MODE nwm)` | `rzi_set_network_mode(enum rzi_network_mode mode)` | Mapped | Persists mode; caller coordinates service lifecycle. |
+| `service_lora_p2p_get_nwm(void)` | — | Unmapped | `AT+NWM` is an AT preference. C applications choose P2P modulation with `rzi_lora_set_modulation()`. |
+| `service_lora_p2p_set_nwm(SERVICE_LORA_WORK_MODE nwm)` | — | Unmapped | `AT+NWM` is an AT preference. C applications choose P2P modulation with `rzi_lora_set_modulation()`. |
 | `service_lora_p2p_init(void)` | `rzi_lora_set_modulation(enum rzi_lora_modulation modulation)` | Mapped | Explicit LoRa/FSK modulation. |
 | `service_lora_p2p_config(void)` | `rzi_lora_set_config(const struct rzi_lora_config *config)` | Mapped | Complete configuration replaces applying scattered settings. |
 | `service_lora_p2p_send(uint8_t *p_data, uint8_t len, bool cad_enable)` | `rzi_lora_send(const uint8_t *data, size_t size)` | Mapped | No cad_enable argument; CAD uses config.cad. |
@@ -210,9 +216,9 @@ Feature mapping does not promise signature, error, or timing compatibility. Mapp
 
 | RUI3 C declaration | RZI public API / destination | Mapping | Differences and limits |
 | --- | --- | --- | --- |
-| `service_lora_addmulc(McSession_t McSession)` | `rzi_lorawan_add_multicast_session(const struct rzi_lorawan_multicast_session *session)` | Mapped | RZI session type replaces McSession_t; requires multicast capability. |
+| `service_lora_addmulc(McSession_t McSession)` | `rzi_lorawan_add_multicast_session(const struct rzi_lorawan_multicast_session *session)` | Mapped | Requires multicast capability. Class B periodicity must be 0 through 7. Class C ignores it. |
 | `service_lora_rmvmulc(uint32_t devaddr)` | `rzi_lorawan_remove_multicast_session(uint32_t dev_addr)` | Mapped | Remove by DevAddr; requires multicast capability. |
-| `service_lora_lstmulc(McSession_t *iterator)` | `rzi_lorawan_get_multicast_count(size_t *count)` `rzi_lorawan_get_multicast_session(size_t index, struct rzi_lorawan_multicast_session *session)` | Mapped | Count/index replaces iterator; enumeration omits keys. |
+| `service_lora_lstmulc(McSession_t *iterator)` | `rzi_lorawan_list_multicast_sessions(struct rzi_lorawan_multicast_info *sessions, size_t capacity, size_t *count)` | Mapped | One snapshot in group ID order. Reports running and waiting-for-beacon sessions without keys. Count and indexed queries remain available. |
 | `service_lora_clear_multicast(void)` | `rzi_lorawan_clear_multicast_sessions(void)` | Mapped | Clear sessions; requires multicast capability. |
 
 </details>

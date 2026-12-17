@@ -17,7 +17,7 @@
 #include <rzi/at/at.h>
 #include <rzi/lorawan/lorawan.h>
 
-#include "../at_network_mode.h"
+#include "../../../lorawan/lorawan_priv.h"
 #include "at_lorawan_priv.h"
 
 #define USER_NODE DT_PATH(zephyr_user)
@@ -185,20 +185,11 @@ static atomic_t at_join_completion_pending;
 static bool has_class_selection;
 static enum rzi_lorawan_class selected_class = RZI_LORAWAN_CLASS_A;
 
-static enum rzi_lorawan_state get_service_state(void)
-{
-	enum rzi_lorawan_state state;
-
-	ignore_result(rzi_lorawan_get_state(&state));
-	return state;
-}
-
 bool rzi_at_lorawan_is_joined(void)
 {
 	bool joined = false;
 
-	return get_service_state() == RZI_LORAWAN_STATE_JOINED &&
-	       rzi_lorawan_is_joined(&joined) == 0 && joined &&
+	return rzi_lorawan_service_joined() && rzi_lorawan_is_joined(&joined) == 0 && joined &&
 	       !atomic_get(&at_join_completion_pending);
 }
 
@@ -219,7 +210,7 @@ int rzi_at_lorawan_get_class(enum rzi_lorawan_class *device_class)
 	int rc = 0;
 
 	k_mutex_lock(&at_join_lock, K_FOREVER);
-	if (get_service_state() == RZI_LORAWAN_STATE_JOINED) {
+	if (rzi_lorawan_service_joined()) {
 		rc = rzi_lorawan_get_class(device_class);
 	} else {
 		*device_class = selected_class;
@@ -233,7 +224,7 @@ int rzi_at_lorawan_set_class(enum rzi_lorawan_class device_class)
 	int rc = 0;
 
 	k_mutex_lock(&at_join_lock, K_FOREVER);
-	if (get_service_state() == RZI_LORAWAN_STATE_JOINED) {
+	if (rzi_lorawan_service_joined()) {
 		rc = rzi_lorawan_set_class(device_class);
 	}
 	if (rc == 0) {
@@ -294,7 +285,7 @@ static void at_lorawan_on_event(const struct rzi_lorawan_event *event, void *use
 
 		/* The modem must be joined before it accepts a class change. */
 		k_mutex_lock(&at_join_lock, K_FOREVER);
-		if (get_service_state() != RZI_LORAWAN_STATE_JOINED) {
+		if (!rzi_lorawan_service_joined()) {
 			k_mutex_unlock(&at_join_lock);
 			break;
 		}

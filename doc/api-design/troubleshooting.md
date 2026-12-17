@@ -45,7 +45,7 @@ Bound retries by count/time. Select deadlines using region, data rate, and stack
 
 Service contracts:
 [LoRaWAN](../api/lorawan.md) · [Raw LoRa / FSK](../api/raw-lora.md) ·
-[Network Mode](../api/network-mode.md) · [Storage](../api/storage.md) ·
+[Storage](../api/storage.md) ·
 [Power](../api/power.md) · [FUOTA](../api/fuota.md) ·
 [Board Architecture](../architecture/board-design.md)
 

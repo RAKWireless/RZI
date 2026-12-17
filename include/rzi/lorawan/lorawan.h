@@ -214,21 +214,6 @@ enum rzi_lorawan_capability {
 	RZI_LORAWAN_CAP_FUOTA = (1U << 3),
 };
 
-/**
- * Authoritative LoRaWAN service lifecycle states.
- *
- * Use rzi_lorawan_get_state() to read the current value. Transitions are not
- * delivered as callback events.
- */
-enum rzi_lorawan_state {
-	/** Service is stopped or starting. */
-	RZI_LORAWAN_STATE_NOT_READY = 0,
-	/** Initialized without an active session, including while joining. */
-	RZI_LORAWAN_STATE_NOT_JOINED = 2,
-	/** A network session is active. */
-	RZI_LORAWAN_STATE_JOINED = 4,
-};
-
 /** Result of a completed uplink request. */
 enum rzi_lorawan_event_txdone_status {
 	/** SMTC_MODEM_EVENT_TXDONE_NOT_SENT. Uplink did not complete successfully. */
@@ -521,21 +506,24 @@ __must_check int rzi_lorawan_set_region(enum rzi_lorawan_region region);
 __must_check int rzi_lorawan_set_join_backoff_bypass(bool enabled);
 
 /**
- * @brief Read the authoritative LoRaWAN service state.
+ * @brief Read the current join backoff bypass switch from the backend.
  *
- * The value is updated before the callback for the operation that caused the
- * transition is delivered. A stopped or starting service reports NOT_READY.
- * An available backend reports NOT_JOINED until it has an active session,
- * including while a join request is pending. An active session reports JOINED.
+ * USP resets the switch to false during initialization. Changing certification
+ * mode can also change it. A zero remaining backoff does not imply a bypass.
  *
- * @param[out] state Destination for the current lifecycle state.
+ * @param[out] enabled True if the bypass switch is enabled.
  *
- * @retval 0 State stored.
- * @retval -RZI_ERR_INVALID state is NULL.
+ * @retval 0 Switch value stored.
+ * @retval -RZI_ERR_INVALID enabled is NULL.
+ * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
+ * @retval -RZI_ERR_BUSY The modem is in test mode.
+ * @retval -RZI_ERR_NOT_SUPPORTED Backend cannot read this switch.
+ * @retval -RZI_ERR_IO The backend query failed.
+ * @retval -RZI_ERR_ISR Called from an ISR.
  *
- * @note May be called from any context.
+ * @note Thread context only.
  */
-__must_check int rzi_lorawan_get_state(enum rzi_lorawan_state *state);
+__must_check int rzi_lorawan_get_join_backoff_bypass(bool *enabled);
 
 /** @} */
 
@@ -609,15 +597,19 @@ __must_check int rzi_lorawan_set_retries(uint8_t count);
 __must_check int rzi_lorawan_set_net_id(uint32_t net_id);
 
 /**
- * Delete registered credentials and settings in the lorawan namespace.
- * Clears the service configuration caches on success. Reboot to discard the
- * active backend session and reload application defaults.
- * Does not erase protocol-stack contexts (including DevNonce) or AT system keys.
- * A storage error on partial failure is returned to the caller; safe to retry.
- * Reset is not a multi-key transaction.
+ * Clear the idle backend's EUIs, root keys, unicast session keys and DevAddr,
+ * then delete registered settings in the lorawan namespace. Before backend
+ * startup only storage and caches need clearing. Leave an active session first.
+ * Protocol-stack NVM (including DevNonce), multicast and AT system keys remain.
  *
- * @retval 0 Settings deleted.
- * @retval -RZI_ERR_BUSY A join sequence is in progress.
+ * A backend error prevents deletion. Retry storage failures in this boot.
+ * After a restart, the first settings access finishes any marked deletion.
+ * After success, reconfigure OTAA or reboot before another OTAA join.
+ *
+ * @retval 0 Credentials cleared and settings deleted.
+ * @retval -RZI_ERR_BUSY Joining or joined. Call rzi_lorawan_leave() first.
+ * @retval -RZI_ERR_NOT_SUPPORTED The backend cannot clear credentials.
+ * @retval -RZI_ERR_IO Backend or storage failure. Retry the reset.
  * @retval -RZI_ERR_ISR Called from an ISR.
  */
 __must_check int rzi_lorawan_clear_settings(void);
@@ -629,7 +621,10 @@ __must_check int rzi_lorawan_clear_settings(void);
  */
 
 /**
- * @brief Read the stored DevEUI.
+ * @brief Read the provisioned DevEUI.
+ *
+ * Before initialization, read the saved value. Once ready, USP reads the
+ * modem. An unconfigured identifier still returns -RZI_ERR_NO_DATA.
  *
  * @param[out] eui Destination for the 8-byte identifier.
  * @param len Size of eui. Must be 8.
@@ -638,7 +633,9 @@ __must_check int rzi_lorawan_clear_settings(void);
  * @retval -RZI_ERR_INVALID eui is NULL or len is not 8.
  * @retval -RZI_ERR_NO_DATA No DevEUI has been stored.
  * @retval -RZI_ERR_ISR Called from an ISR.
- * @retval -RZI_ERR_IO Stored credentials could not be loaded.
+ * @retval -RZI_ERR_IO The stored credentials or modem could not be read.
+ * @retval -RZI_ERR_NOT_READY The previous credential rollback failed.
+ * @retval -RZI_ERR_BUSY The modem is busy.
  *
  * @note Thread context only.
  */
@@ -652,16 +649,22 @@ __must_check int rzi_lorawan_get_dev_eui(uint8_t *eui, size_t len);
  *
  * @retval 0 Identifier stored.
  * @retval -RZI_ERR_INVALID eui is NULL or len is not 8.
- * @retval -RZI_ERR_BUSY A join sequence is in progress.
+ * @retval -RZI_ERR_BUSY Joining or joined. Call rzi_lorawan_leave() first.
+ * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
+ * @retval -RZI_ERR_NOT_SUPPORTED The backend cannot install OTAA credentials.
  * @retval -RZI_ERR_ISR Called from an ISR.
- * @retval -RZI_ERR_IO The identifier could not be persisted.
+ * @retval -RZI_ERR_IO Applying, saving or restoring credentials failed.
  *
- * @note Thread context only. The value is applied on the next join.
+ * @note Thread context only. Applies immediately. With CONFIG_RZI_STORAGE,
+ *       persists the change before returning success.
  */
 __must_check int rzi_lorawan_set_dev_eui(const uint8_t *eui, size_t len);
 
 /**
- * @brief Read the stored AppEUI.
+ * @brief Read the provisioned AppEUI.
+ *
+ * Before initialization, read the saved value. Once ready, USP reads the
+ * modem. An unconfigured identifier still returns -RZI_ERR_NO_DATA.
  *
  * AppEUI is the RUI3 name for the LoRaWAN JoinEUI.
  *
@@ -672,7 +675,9 @@ __must_check int rzi_lorawan_set_dev_eui(const uint8_t *eui, size_t len);
  * @retval -RZI_ERR_INVALID eui is NULL or len is not 8.
  * @retval -RZI_ERR_NO_DATA No AppEUI has been stored.
  * @retval -RZI_ERR_ISR Called from an ISR.
- * @retval -RZI_ERR_IO Stored credentials could not be loaded.
+ * @retval -RZI_ERR_IO The stored credentials or modem could not be read.
+ * @retval -RZI_ERR_NOT_READY The previous credential rollback failed.
+ * @retval -RZI_ERR_BUSY The modem is busy.
  *
  * @note Thread context only.
  */
@@ -688,11 +693,14 @@ __must_check int rzi_lorawan_get_app_eui(uint8_t *eui, size_t len);
  *
  * @retval 0 Identifier stored.
  * @retval -RZI_ERR_INVALID eui is NULL or len is not 8.
- * @retval -RZI_ERR_BUSY A join sequence is in progress.
+ * @retval -RZI_ERR_BUSY Joining or joined. Call rzi_lorawan_leave() first.
+ * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
+ * @retval -RZI_ERR_NOT_SUPPORTED The backend cannot install OTAA credentials.
  * @retval -RZI_ERR_ISR Called from an ISR.
- * @retval -RZI_ERR_IO The identifier could not be persisted.
+ * @retval -RZI_ERR_IO Applying, saving or restoring credentials failed.
  *
- * @note Thread context only. The value is applied on the next join.
+ * @note Thread context only. Applies immediately. With CONFIG_RZI_STORAGE,
+ *       persists the change before returning success.
  */
 __must_check int rzi_lorawan_set_app_eui(const uint8_t *eui, size_t len);
 
@@ -715,31 +723,51 @@ __must_check int rzi_lorawan_get_app_key(uint8_t *key, size_t len);
 /**
  * @brief Store the AppKey used by the next join.
  *
- * The value is the LoRaWAN 1.0.x AppKey and the 1.1 NwkKey. When no GenAppKey
- * is stored, join also uses this value as the application key.
+ * LoRaWAN 1.0.4 uses this value for join authentication. When no GenAppKey
+ * is stored, the backend also uses it as the application key.
  *
  * @param key 16-byte key copied before this function returns.
  * @param len Size of key. Must be 16.
  *
  * @retval 0 Key stored.
  * @retval -RZI_ERR_INVALID key is NULL or len is not 16.
- * @retval -RZI_ERR_BUSY A join sequence is in progress.
+ * @retval -RZI_ERR_BUSY Joining or joined. Call rzi_lorawan_leave() first.
+ * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
+ * @retval -RZI_ERR_NOT_SUPPORTED The backend cannot install OTAA credentials.
  * @retval -RZI_ERR_ISR Called from an ISR.
- * @retval -RZI_ERR_IO The key could not be persisted.
+ * @retval -RZI_ERR_IO Applying, saving or restoring credentials failed.
  *
- * @note Thread context only. The value is applied on the next join.
+ * @note Thread context only. Applies immediately. With CONFIG_RZI_STORAGE,
+ *       persists the change before returning success.
  */
 __must_check int rzi_lorawan_set_app_key(const uint8_t *key, size_t len);
 
 /**
- * @copydoc rzi_lorawan_get_app_key
- * @note Reads the network root key from the same slot as @ref rzi_lorawan_get_app_key.
+ * @brief Read the independent network root key.
+ *
+ * @param[out] key Output buffer, unchanged on failure.
+ * @param len Buffer size, exactly 16 bytes.
+ *
+ * @retval -RZI_ERR_NOT_SUPPORTED LoRaWAN 1.0.4 has no independent NwkKey.
+ * @retval -RZI_ERR_INVALID Invalid buffer or length.
+ * @retval -RZI_ERR_ISR Called from an ISR.
+ *
+ * @note Use @ref rzi_lorawan_get_app_key for LoRaWAN 1.0.4.
  */
 __must_check int rzi_lorawan_get_nwk_key(uint8_t *key, size_t len);
 
 /**
- * @copydoc rzi_lorawan_set_app_key
- * @note Stores the network root key in the same slot as @ref rzi_lorawan_set_app_key.
+ * @brief Set the independent network root key.
+ *
+ * @param key Network root key. This call never changes AppKey.
+ * @param len Key size, exactly 16 bytes.
+ *
+ * @retval -RZI_ERR_NOT_SUPPORTED LoRaWAN 1.0.4 has no independent NwkKey.
+ * @retval -RZI_ERR_INVALID Invalid buffer or length.
+ * @retval -RZI_ERR_NOT_READY Service not initialized.
+ * @retval -RZI_ERR_ISR Called from an ISR.
+ *
+ * @note Use @ref rzi_lorawan_set_app_key for LoRaWAN 1.0.4.
  */
 __must_check int rzi_lorawan_set_nwk_key(const uint8_t *key, size_t len);
 
@@ -769,11 +797,14 @@ __must_check int rzi_lorawan_get_gen_app_key(uint8_t *key, size_t len);
  *
  * @retval 0 Key stored.
  * @retval -RZI_ERR_INVALID key is NULL or len is not 16.
- * @retval -RZI_ERR_BUSY A join sequence is in progress.
+ * @retval -RZI_ERR_BUSY Joining or joined. Call rzi_lorawan_leave() first.
+ * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
+ * @retval -RZI_ERR_NOT_SUPPORTED The backend cannot install OTAA credentials.
  * @retval -RZI_ERR_ISR Called from an ISR.
- * @retval -RZI_ERR_IO The key could not be persisted.
+ * @retval -RZI_ERR_IO Applying, saving or restoring credentials failed.
  *
- * @note Thread context only. The value is applied on the next join.
+ * @note Thread context only. Applies immediately. With CONFIG_RZI_STORAGE,
+ *       persists the change before returning success.
  */
 __must_check int rzi_lorawan_set_gen_app_key(const uint8_t *key, size_t len);
 
@@ -953,7 +984,8 @@ __must_check int rzi_lorawan_get_join_backoff(uint32_t *remaining_s);
  * until activation succeeds or the application calls rzi_lorawan_leave().
  *
  * @retval 0 Request accepted.
- * @retval -RZI_ERR_NOT_READY The service or backend is not ready.
+ * @retval -RZI_ERR_NOT_READY Service unavailable, OTAA cleared, or credentials,
+ *         region, network mode, LBT or CSMA need recovery after a failed rollback.
  * @retval -RZI_ERR_BUSY A join or network session is already active.
  * @retval -RZI_ERR_NOT_SUPPORTED The stored activation mode is unsupported.
  * @retval -RZI_ERR_IO Credentials could not be loaded or the backend failed.
@@ -1011,7 +1043,7 @@ __must_check int rzi_lorawan_leave(void);
  * @retval -RZI_ERR_INVALID The port, payload pointer, or message type is invalid.
  * @retval -RZI_ERR_TOO_LARGE The payload exceeds RZI_LORAWAN_MAX_PAYLOAD or
  *         the current data rate.
- * @retval -RZI_ERR_NOT_READY The service or backend is not ready.
+ * @retval -RZI_ERR_NOT_READY Service unavailable or network mode, LBT or CSMA needs recovery.
  * @retval -RZI_ERR_NOT_JOINED No network session is active.
  * @retval -RZI_ERR_BUSY Another uplink is outstanding.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend cannot send.
@@ -1075,10 +1107,13 @@ __must_check int rzi_lorawan_get_link_check_mode(enum rzi_lorawan_link_check_mod
  * ONCE and EVERY_UPLINK trigger a request immediately. On successful
  * submission, ONCE returns to DISABLED. EVERY_UPLINK also schedules a
  * request for each subsequent uplink accepted by the backend.
+ * A rejected immediate request leaves the previous scheduling policy intact.
  *
  * @param mode Scheduling policy.
  *
  * @retval 0 Mode applied or the immediate request was accepted.
+ * @retval -RZI_ERR_BUSY The modem is busy.
+ * @retval -RZI_ERR_IO The modem rejected the request.
  * @retval -RZI_ERR_INVALID mode is invalid.
  * @retval -RZI_ERR_NOT_READY The service is not active.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not support LinkCheckReq.
@@ -1125,7 +1160,8 @@ __must_check int rzi_lorawan_get_device_time_enabled(bool *enabled);
 /**
  * @brief Enable or disable DeviceTimeReq on subsequent accepted uplinks.
  *
- * Enabling also requests the time immediately.
+ * Enabling requests the time immediately. If submission fails, the previous
+ * automatic request policy remains in force. Disabling sends no request.
  * Completion is reported through on_event() as RZI_LORAWAN_EVENT_LORAWAN_MAC_TIME.
  * Read lorawan_mac_time.status to check whether the network answered.
  *
@@ -1134,6 +1170,8 @@ __must_check int rzi_lorawan_get_device_time_enabled(bool *enabled);
  * @retval 0 Setting stored.
  * @retval -RZI_ERR_NOT_READY The service is not active.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not support DeviceTimeReq.
+ * @retval -RZI_ERR_BUSY The modem is busy.
+ * @retval -RZI_ERR_IO The modem rejected the request.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
  * @note Thread context only.
@@ -1183,6 +1221,9 @@ __must_check int rzi_lorawan_set_class(enum rzi_lorawan_class device_class);
 /**
  * @brief Query whether stack 0 has an active network session.
  *
+ * The backend can report true while the service is still applying prejoin
+ * settings. Wait for RZI_LORAWAN_EVENT_JOINED before the first uplink.
+ *
  * @param[out] joined Set to true when the stack is joined.
  *
  * @retval 0 State returned.
@@ -1209,11 +1250,15 @@ uint32_t rzi_lorawan_get_capabilities(void);
  */
 
 /**
- * @brief Return the effective region selected at startup or by rzi_lorawan_set_region().
+ * @brief Read the current modem region or the selected region before startup.
  *
- * @param[out] region Stored region.
+ * @param[out] region Effective region, unchanged on error.
  *
- * @retval 0 Region stored.
+ * @retval 0 Region copied.
+ * @retval -RZI_ERR_NOT_READY Region setup or recovery is incomplete.
+ * @retval -RZI_ERR_NOT_SUPPORTED No public region matches the modem value.
+ * @retval -RZI_ERR_BUSY The modem is busy.
+ * @retval -RZI_ERR_IO A storage or modem read failed.
  * @retval -RZI_ERR_INVALID region is NULL.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
@@ -1222,11 +1267,18 @@ uint32_t rzi_lorawan_get_capabilities(void);
 __must_check int rzi_lorawan_get_region(enum rzi_lorawan_region *region);
 
 /**
- * @brief Return the currently requested device class.
+ * @brief Read the pending class before activation or the current session class.
  *
- * @param[out] device_class Stored class.
+ * Backends with pre-join settings return the pending value, or Class A by
+ * default, before and during join. Reading does not consume the setting.
+ * After activation the backend reports the class. If the backend cannot
+ * query it, RZI returns the last successfully applied class.
+ *
+ * @param[out] device_class Class on success.
  *
  * @retval 0 Class stored.
+ * @retval -RZI_ERR_BUSY The modem is busy.
+ * @retval -RZI_ERR_IO The class query failed.
  * @retval -RZI_ERR_INVALID device_class is NULL.
  * @retval -RZI_ERR_NOT_READY The service is not active.
  * @retval -RZI_ERR_ISR Called from an ISR.
@@ -1299,9 +1351,9 @@ __must_check int rzi_lorawan_get_data_rate(enum rzi_lorawan_data_rate *data_rate
 __must_check int rzi_lorawan_set_data_rate(enum rzi_lorawan_data_rate data_rate);
 
 /**
- * @brief Read the LoRaWAN transmit-power index.
+ * @brief Read the next transmit power in LBM format.
  *
- * @param[out] tx_power Stored power index.
+ * @param[out] tx_power Raw LBM byte. Cast to int8_t for signed dBm.
  *
  * @retval 0 Value stored.
  * @retval -RZI_ERR_INVALID tx_power is NULL.
@@ -1309,10 +1361,7 @@ __must_check int rzi_lorawan_set_data_rate(enum rzi_lorawan_data_rate data_rate)
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not support this query.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
- * @note Thread context only. The value is a LoRaWAN power index, not dBm.
- * @note Reserved for RUI3 compatibility. Every current backend returns
- *       -RZI_ERR_NOT_SUPPORTED: LoRa Basics Modem takes this parameter from
- *       the regional parameters and network MAC commands.
+ * @note Thread context only.
  */
 __must_check int rzi_lorawan_get_tx_power(uint8_t *tx_power);
 
@@ -1379,9 +1428,6 @@ __must_check int rzi_lorawan_set_duty_cycle(bool enabled);
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
  * @note Thread context only.
- * @note Reserved for RUI3 compatibility. Every current backend returns
- *       -RZI_ERR_NOT_SUPPORTED: LoRa Basics Modem takes this parameter from
- *       the regional parameters and network MAC commands.
  */
 __must_check int rzi_lorawan_get_rx1_delay(uint32_t *delay_ms);
 
@@ -1415,9 +1461,6 @@ __must_check int rzi_lorawan_set_rx1_delay(uint32_t delay_ms);
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
  * @note Thread context only.
- * @note Reserved for RUI3 compatibility. Every current backend returns
- *       -RZI_ERR_NOT_SUPPORTED: LoRa Basics Modem takes this parameter from
- *       the regional parameters and network MAC commands.
  */
 __must_check int rzi_lorawan_get_rx2_delay(uint32_t *delay_ms);
 
@@ -1451,9 +1494,6 @@ __must_check int rzi_lorawan_set_rx2_delay(uint32_t delay_ms);
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
  * @note Thread context only.
- * @note Reserved for RUI3 compatibility. Every current backend returns
- *       -RZI_ERR_NOT_SUPPORTED: LoRa Basics Modem takes this parameter from
- *       the regional parameters and network MAC commands.
  */
 __must_check int rzi_lorawan_get_rx2_data_rate(enum rzi_lorawan_data_rate *data_rate);
 
@@ -1484,9 +1524,6 @@ __must_check int rzi_lorawan_set_rx2_data_rate(enum rzi_lorawan_data_rate data_r
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
  * @note Thread context only.
- * @note Reserved for RUI3 compatibility. Every current backend returns
- *       -RZI_ERR_NOT_SUPPORTED: LoRa Basics Modem takes this parameter from
- *       the regional parameters and network MAC commands.
  */
 __must_check int rzi_lorawan_get_rx2_frequency(uint32_t *frequency_hz);
 
@@ -1520,9 +1557,6 @@ __must_check int rzi_lorawan_set_rx2_frequency(uint32_t frequency_hz);
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
  * @note Thread context only.
- * @note Reserved for RUI3 compatibility. Every current backend returns
- *       -RZI_ERR_NOT_SUPPORTED: LoRa Basics Modem takes this parameter from
- *       the regional parameters and network MAC commands.
  */
 __must_check int rzi_lorawan_get_join_accept_delay1(uint32_t *delay_ms);
 
@@ -1556,9 +1590,6 @@ __must_check int rzi_lorawan_set_join_accept_delay1(uint32_t delay_ms);
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
  * @note Thread context only.
- * @note Reserved for RUI3 compatibility. Every current backend returns
- *       -RZI_ERR_NOT_SUPPORTED: LoRa Basics Modem takes this parameter from
- *       the regional parameters and network MAC commands.
  */
 __must_check int rzi_lorawan_get_join_accept_delay2(uint32_t *delay_ms);
 
@@ -1598,9 +1629,15 @@ __must_check int rzi_lorawan_get_public_network(bool *enabled);
 /**
  * @brief Select public or private network mode.
  *
+ * A region change reapplies the saved network selection.
+ * With CONFIG_RZI_STORAGE, a failed save triggers rollback. If rollback
+ * fails, retry this setting before joining or sending.
+ *
  * @param enabled True for public-network sync words.
  *
- * @retval 0 Setting applied.
+ * @retval 0 Applied and saved when storage is enabled.
+ * @retval -RZI_ERR_BUSY The modem is busy.
+ * @retval -RZI_ERR_IO Modem operation, save or rollback failed.
  * @retval -RZI_ERR_NOT_READY The service is not active.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not support this setting.
  * @retval -RZI_ERR_ISR Called from an ISR.
@@ -1627,9 +1664,15 @@ __must_check int rzi_lorawan_get_lbt(bool *enabled);
 /**
  * @brief Enable or disable LBT.
  *
+ * Toggling LBT preserves the threshold, scan time and bandwidth.
+ * With CONFIG_RZI_STORAGE, a failed save triggers rollback. If rollback
+ * fails, retry this setting before joining or sending.
+ *
  * @param enabled True to enable listen-before-talk.
  *
- * @retval 0 Setting applied.
+ * @retval 0 Applied and saved when storage is enabled.
+ * @retval -RZI_ERR_BUSY The modem is busy.
+ * @retval -RZI_ERR_IO Modem operation, save or rollback failed.
  * @retval -RZI_ERR_NOT_READY The service is not active.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not support this setting.
  * @retval -RZI_ERR_ISR Called from an ISR.
@@ -1656,9 +1699,15 @@ __must_check int rzi_lorawan_get_lbt_rssi(int16_t *rssi_dbm);
 /**
  * @brief Set the LBT RSSI threshold in dBm.
  *
+ * Preserves the scan time and bandwidth.
+ * With CONFIG_RZI_STORAGE, a failed save triggers rollback. If rollback
+ * fails, retry this setting before joining or sending.
+ *
  * @param rssi_dbm Threshold used while listening.
  *
- * @retval 0 Setting applied.
+ * @retval 0 Applied and saved when storage is enabled.
+ * @retval -RZI_ERR_BUSY The modem is busy.
+ * @retval -RZI_ERR_IO Modem operation, save or rollback failed.
  * @retval -RZI_ERR_NOT_READY The service is not active.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not support this setting.
  * @retval -RZI_ERR_ISR Called from an ISR.
@@ -1685,9 +1734,15 @@ __must_check int rzi_lorawan_get_lbt_scan_time(uint32_t *time_ms);
 /**
  * @brief Set the LBT listen duration in milliseconds.
  *
+ * Preserves the threshold and bandwidth.
+ * With CONFIG_RZI_STORAGE, a failed save triggers rollback. If rollback
+ * fails, retry this setting before joining or sending.
+ *
  * @param time_ms Listen duration.
  *
- * @retval 0 Setting applied.
+ * @retval 0 Applied and saved when storage is enabled.
+ * @retval -RZI_ERR_BUSY The modem is busy.
+ * @retval -RZI_ERR_IO Modem operation, save or rollback failed.
  * @retval -RZI_ERR_INVALID time_ms is zero.
  * @retval -RZI_ERR_NOT_READY The service is not active.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not support this setting.
@@ -1921,9 +1976,15 @@ __must_check int rzi_lorawan_get_csma(bool *enabled);
 /**
  * @brief Enable or disable CSMA.
  *
+ * Toggling CSMA preserves the separately configured parameters.
+ * With CONFIG_RZI_STORAGE, a failed save triggers rollback. If rollback
+ * fails, retry this setting before joining or sending.
+ *
  * @param enabled True to run channel activity detection before each uplink.
  *
- * @retval 0 Setting applied.
+ * @retval 0 Applied and saved when storage is enabled.
+ * @retval -RZI_ERR_BUSY The modem is busy.
+ * @retval -RZI_ERR_IO Modem operation, save or rollback failed.
  * @retval -RZI_ERR_NOT_READY The service is not active.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend or build lacks CSMA.
  * @retval -RZI_ERR_ISR Called from an ISR.
@@ -1950,9 +2011,15 @@ __must_check int rzi_lorawan_get_csma_params(struct rzi_lorawan_csma_params *par
 /**
  * @brief Set the CSMA parameters.
  *
+ * Both counts must be 1 to 6, even with backoff disabled.
+ * With CONFIG_RZI_STORAGE, a failed save triggers rollback. If rollback
+ * fails, retry this setting before joining or sending.
+ *
  * @param params Parameters to apply.
  *
- * @retval 0 Setting applied.
+ * @retval 0 Applied and saved when storage is enabled.
+ * @retval -RZI_ERR_BUSY The modem is busy.
+ * @retval -RZI_ERR_IO Modem operation, save or rollback failed.
  * @retval -RZI_ERR_INVALID params is NULL or out of range.
  * @retval -RZI_ERR_NOT_READY The service is not active.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend or build lacks CSMA.
@@ -2066,12 +2133,11 @@ __must_check int rzi_lorawan_send_empty(bool with_port, uint8_t port,
 
 /** @name Channels
  *
- * US915 and AU915 only. Bit n of word n / 16 is uplink channel n: channels
- * 0-63 are the 125 kHz channels and 64-71 the 500 kHz channels. The core
- * stores one channel mask, persists it with the credentials, and hands it to
- * the backend at the next join; sub-band and fixed-channel calls are views of
- * it. A channel mask from the network (LinkADRReq) replaces it until the next
- * join. Other regions, including CN470, return -RZI_ERR_NOT_SUPPORTED.
+ * US915 and AU915 only. Bit n % 16 of word n / 16 enables uplink channel n.
+ * Channels 0-63 use 125 kHz and channels 64-71 use 500 kHz. The core stores
+ * the mask with the credentials and passes it to the backend at the next
+ * join. A network mask (LinkADRReq) changes the active channels until the
+ * next join. Other regions, including CN470, return -RZI_ERR_NOT_SUPPORTED.
  *  @{
  */
 
@@ -2091,6 +2157,28 @@ __must_check int rzi_lorawan_send_empty(bool with_port, uint8_t port,
 __must_check int rzi_lorawan_get_channel_mask(uint16_t *mask, size_t words);
 
 /**
+ * @brief Read currently enabled US915 or AU915 uplink channels from the MAC.
+ *
+ * Bit n represents channel n, including channels 64 to 71. Network commands
+ * may change these channels independently of rzi_lorawan_get_channel_mask().
+ * Available after initialization, including before join.
+ *
+ * @param[out] mask Buffer of at least five words. Unused bits and words are zeroed.
+ * @param words Number of 16-bit words in mask.
+ *
+ * @retval 0 Current channel mask copied.
+ * @retval -RZI_ERR_INVALID mask is NULL or words is less than five.
+ * @retval -RZI_ERR_NOT_READY The service is not active.
+ * @retval -RZI_ERR_NOT_SUPPORTED The region or backend lacks this query.
+ * @retval -RZI_ERR_BUSY The modem is busy.
+ * @retval -RZI_ERR_IO The modem could not supply the mask.
+ * @retval -RZI_ERR_ISR Called from an ISR.
+ *
+ * @note Thread context only. Errors leave the output unchanged.
+ */
+__must_check int rzi_lorawan_get_active_channel_mask(uint16_t *mask, size_t words);
+
+/**
  * @brief Store the channel mask used from the next join on.
  *
  * A mask with every channel set removes the restriction.
@@ -2108,73 +2196,6 @@ __must_check int rzi_lorawan_get_channel_mask(uint16_t *mask, size_t words);
  * @note Thread context only. Works before rzi_init().
  */
 __must_check int rzi_lorawan_set_channel_mask(const uint16_t *mask, size_t words);
-
-/**
- * @brief Read the LoRaWAN frequency sub-band (FSB) of the stored mask.
- *
- * @param[out] sub_band 0 when every channel is enabled, or 1 through 8.
- *
- * @retval 0 Value stored.
- * @retval -RZI_ERR_INVALID sub_band is NULL.
- * @retval -RZI_ERR_NO_DATA The mask is not exactly one sub-band.
- * @retval -RZI_ERR_NOT_SUPPORTED The region or backend does not support channel masks.
- * @retval -RZI_ERR_ISR Called from an ISR.
- *
- * @note Thread context only.
- */
-__must_check int rzi_lorawan_get_sub_band(uint8_t *sub_band);
-
-/**
- * @brief Select a LoRaWAN frequency sub-band (FSB).
- *
- * Sub-band n enables 125 kHz channels 8(n-1) to 8(n-1)+7 and 500 kHz
- * channel 63+n. RUI3 AT+CHE uses blocks without the 500 kHz channel; the AT
- * layer builds those masks with @ref rzi_lorawan_set_channel_mask.
- *
- * @param sub_band 0 for all channels, or 1 through 8.
- *
- * @retval 0 Setting stored.
- * @retval -RZI_ERR_INVALID sub_band is greater than 8.
- * @retval -RZI_ERR_BUSY A join sequence is running.
- * @retval -RZI_ERR_NOT_SUPPORTED The region or backend does not support channel masks.
- * @retval -RZI_ERR_ISR Called from an ISR.
- *
- * @note Thread context only.
- */
-__must_check int rzi_lorawan_set_sub_band(uint8_t sub_band);
-
-/**
- * @brief Read the fixed uplink channel in hertz.
- *
- * @param[out] frequency_hz Frequency of the only enabled channel, or zero
- *             when more than one channel is enabled.
- *
- * @retval 0 Value stored.
- * @retval -RZI_ERR_INVALID frequency_hz is NULL.
- * @retval -RZI_ERR_NOT_SUPPORTED The region or backend does not support channel masks.
- * @retval -RZI_ERR_ISR Called from an ISR.
- *
- * @note Thread context only.
- */
-__must_check int rzi_lorawan_get_fixed_channel(uint32_t *frequency_hz);
-
-/**
- * @brief Restrict uplinks to one channel.
- *
- * US915: 902.3 MHz + 200 kHz * n (n = 0-63) and 903.0 MHz + 1.6 MHz * (n - 64).
- * AU915: 915.2 MHz + 200 kHz * n and 915.9 MHz + 1.6 MHz * (n - 64).
- *
- * @param frequency_hz Channel frequency, or zero to enable every channel.
- *
- * @retval 0 Setting stored.
- * @retval -RZI_ERR_INVALID The frequency is not a regional uplink channel.
- * @retval -RZI_ERR_BUSY A join sequence is running.
- * @retval -RZI_ERR_NOT_SUPPORTED The region or backend does not support channel masks.
- * @retval -RZI_ERR_ISR Called from an ISR.
- *
- * @note Thread context only.
- */
-__must_check int rzi_lorawan_set_fixed_channel(uint32_t frequency_hz);
 
 /** @} */
 
@@ -2232,43 +2253,34 @@ __must_check int rzi_lorawan_get_protocol_version(const char **version);
 /**
  * @brief Read the active session NetID, falling back to the configured NetID.
  *
+ * USP reads the 24-bit NetID from the accepted OTAA join. Before join and
+ * during ABP it uses the configured fallback. Reads never persist the result.
+ *
  * @param[out] net_id Destination for the 24-bit NetID.
  * @retval 0 Value copied.
  * @retval -RZI_ERR_INVALID net_id is NULL or stored data is invalid.
  * @retval -RZI_ERR_NO_DATA No active NetID or configured fallback is available.
+ * @retval -RZI_ERR_BUSY The modem is busy.
+ * @retval -RZI_ERR_IO The session status or stored setting could not be read.
  * @retval -RZI_ERR_ISR Called from an ISR.
  * @note Thread context only. Works before initialization. Storage errors propagate.
  */
 __must_check int rzi_lorawan_get_net_id(uint32_t *net_id);
 
 /**
- * @brief Read the DevNonce that will be used for the next OTAA join.
+ * @brief Read the current LBM DevNonce counter.
  *
- * @param[out] dev_nonce Stored nonce.
+ * @param[out] dev_nonce Unmodified counter, including 0xffff.
  *
  * @retval 0 Value stored.
  * @retval -RZI_ERR_INVALID dev_nonce is NULL.
  * @retval -RZI_ERR_NOT_READY The service is not active.
- * @retval -RZI_ERR_NOT_SUPPORTED USP manages DevNonce internally.
+ * @retval -RZI_ERR_NOT_SUPPORTED The backend lacks a DevNonce query.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
  * @note Thread context only.
  */
 __must_check int rzi_lorawan_get_dev_nonce(uint16_t *dev_nonce);
-
-/**
- * @brief Set the DevNonce used by backends that do not persist it.
- *
- * @param dev_nonce Next OTAA nonce.
- *
- * @retval 0 Value stored.
- * @retval -RZI_ERR_NOT_READY The service is not active.
- * @retval -RZI_ERR_NOT_SUPPORTED USP manages DevNonce internally.
- * @retval -RZI_ERR_ISR Called from an ISR.
- *
- * @note Thread context only.
- */
-__must_check int rzi_lorawan_set_dev_nonce(uint16_t dev_nonce);
 
 /**
  * @brief Query whether an uplink of size bytes can be sent now.
@@ -2343,11 +2355,12 @@ __must_check int rzi_lorawan_set_ping_slot_periodicity(uint8_t periodicity);
 /**
  * @brief Read the Class B beacon frequency in hertz.
  *
- * @param[out] frequency_hz Stored frequency.
+ * @param[out] frequency_hz Override, fixed channel or next hopping channel.
  *
  * @retval 0 Value stored.
  * @retval -RZI_ERR_INVALID frequency_hz is NULL.
  * @retval -RZI_ERR_NOT_READY The service is not active.
+ * @retval -RZI_ERR_NO_DATA Hopping requires a beacon epoch or synchronized clock.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not support this query.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
@@ -2363,7 +2376,7 @@ __must_check int rzi_lorawan_get_beacon_frequency(uint32_t *frequency_hz);
  * @retval 0 Value stored.
  * @retval -RZI_ERR_INVALID gps_time is NULL.
  * @retval -RZI_ERR_NOT_READY The service is not active.
- * @retval -RZI_ERR_NO_DATA No beacon has been received.
+ * @retval -RZI_ERR_NO_DATA No valid beacon time in the current session.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not support this query.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
@@ -2389,12 +2402,12 @@ __must_check int rzi_lorawan_get_beacon_data_rate(enum rzi_lorawan_data_rate *da
 /**
  * @brief Read gateway information from the last Class B beacon.
  *
- * @param[out] gateway Stored beacon gateway fields.
+ * @param[out] gateway Raw 24-bit coordinates or network and gateway IDs.
  *
  * @retval 0 Value stored.
  * @retval -RZI_ERR_INVALID gateway is NULL.
  * @retval -RZI_ERR_NOT_READY The service is not active.
- * @retval -RZI_ERR_NO_DATA No beacon gateway info is available.
+ * @retval -RZI_ERR_NO_DATA Missing, corrupt or unknown gateway fields.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not support this query.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *

@@ -16,12 +16,33 @@
 #include <smtc_secure_element.h>
 
 /* These operations require the modem's private headers and the USP lock. */
+bool rzi_usp_lbm_clear_session(uint8_t stack_id);
 void rzi_usp_lbm_select_otaa(uint8_t stack_id);
 bool rzi_usp_lbm_join_running(uint8_t stack_id);
 bool rzi_usp_lbm_duty_cycle_enabled(void);
 uint16_t rzi_usp_region_rate_mask(uint8_t stack_id);
 
+bool rzi_usp_lbm_otaa_net_id(uint8_t stack_id, uint32_t *net_id);
+bool rzi_usp_lbm_active_channels(uint8_t stack_id, uint8_t *mask, uint8_t bytes);
+uint8_t rzi_usp_lbm_delay_s(uint8_t stack_id, bool join);
+uint8_t rzi_usp_lbm_rx2_dr(uint8_t stack_id);
+uint32_t rzi_usp_lbm_rx2_frequency(uint8_t stack_id);
+
+/* Beacon bytes stay private. No pointer to the radio planner escapes the lock. */
+struct rzi_usp_beacon_frame {
+	uint8_t sf;
+	uint8_t size;
+	uint8_t data[23];
+};
+
+uint8_t rzi_usp_lbm_beacon_dr(uint8_t stack_id);
+uint32_t rzi_usp_lbm_beacon_frequency(uint8_t stack_id);
+uint32_t rzi_usp_lbm_beacon_count(uint8_t stack_id);
+bool rzi_usp_lbm_beacon_frame(uint8_t stack_id, struct rzi_usp_beacon_frame *frame);
+
 /* smtc_modem_core/lorawan_api/lorawan_api.h */
+uint8_t lorawan_api_next_power_get(uint8_t stack_id);
+uint16_t lorawan_api_devnonce_get(uint8_t stack_id);
 uint32_t lorawan_api_devaddr_get(uint8_t stack_id);
 uint8_t lorawan_api_next_dr_get(uint8_t stack_id);
 uint32_t lorawan_api_next_join_time_second_get(uint8_t stack_id);

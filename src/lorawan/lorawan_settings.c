@@ -21,6 +21,8 @@ enum value_kind {
 	BYTES,
 	BOOLEAN,
 	RETRIES,
+	SCAN_TIME,
+	CSMA_PARAMETERS,
 	REGION,
 	ACTIVATION,
 	NET_ID,
@@ -51,6 +53,12 @@ static struct setting settings[] = {
 	ENTRY("njm", 1, ACTIVATION, 1),
 	ENTRY("chmask", RZI_LORAWAN_CHANNEL_MASK_WORDS * 2U, CHANNEL_MASK, 0),
 	ENTRY("region", 1, REGION, RZI_LORAWAN_REGION_EU_868),
+	ENTRY("pnm", 1, BOOLEAN, 1),
+	ENTRY("lbt", 1, BOOLEAN, 0),
+	ENTRY("lbtrssi", 2, BYTES, 0),
+	ENTRY("lbtscan", 4, SCAN_TIME, 0),
+	ENTRY("csma", 1, BOOLEAN, 0),
+	ENTRY("csmap", 3, CSMA_PARAMETERS, 0),
 	ENTRY("cfm", 1, BOOLEAN, 0),
 	ENTRY("rety", 1, RETRIES, 0),
 	ENTRY("netid", 4, NET_ID, 0),
@@ -58,6 +66,74 @@ static struct setting settings[] = {
 #undef ENTRY
 
 K_MUTEX_DEFINE(lorawan_settings_lock);
+
+static void invalidate_cache_locked(void)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(settings); ++i) {
+		memset(settings[i].value, 0, sizeof(settings[i].value));
+		settings[i].loaded = false;
+		settings[i].present = false;
+	}
+}
+
+#if defined(CONFIG_RZI_STORAGE)
+/* Keep the marker outside the manifest. It must be the last key deleted. */
+#define CLEAR_KEY "clearing"
+
+static enum {
+	SETTINGS_UNCHECKED,
+	SETTINGS_READY,
+	SETTINGS_CLEAR_FAILED,
+} settings_state;
+
+static int finish_clear_locked(void)
+{
+	int rc = 0;
+
+	for (size_t i = 0; i < ARRAY_SIZE(settings); ++i) {
+		int one = rzi_storage_delete("lorawan", settings[i].key);
+
+		if (one != 0 && one != -RZI_ERR_NOT_FOUND && rc == 0) {
+			rc = one;
+		}
+	}
+	invalidate_cache_locked();
+	return rc != 0 ? rc : rzi_storage_delete("lorawan", CLEAR_KEY);
+}
+#endif
+
+/* Both getters and setters can run before rzi_init(). Retry interrupted boot
+ * recovery on the next access, but require an explicit retry after a failed
+ * clear in this boot (the modem has already been cleared).
+ */
+static int ensure_ready_locked(void)
+{
+#if defined(CONFIG_RZI_STORAGE)
+	uint8_t marker;
+	int rc;
+
+	if (settings_state == SETTINGS_READY) {
+		return 0;
+	}
+	if (settings_state == SETTINGS_CLEAR_FAILED) {
+		return -RZI_ERR_NOT_READY;
+	}
+	rc = rzi_storage_read("lorawan", CLEAR_KEY, &marker, sizeof(marker));
+	if (rc == 0) {
+		if (marker != 1U) {
+			return -RZI_ERR_BAD_MESSAGE;
+		}
+		rc = finish_clear_locked();
+		if (rc != 0) {
+			return rc;
+		}
+	} else if (rc != -RZI_ERR_NOT_FOUND) {
+		return rc;
+	}
+	settings_state = SETTINGS_READY;
+#endif
+	return 0;
+}
 
 static struct setting *find_setting(const char *key)
 {
@@ -79,6 +155,14 @@ static bool valid_value(const struct setting *setting, const uint8_t *value)
 		return value[0] <= 7U;
 	case REGION:
 		return value[0] <= RZI_LORAWAN_REGION_RU_864;
+	case CSMA_PARAMETERS:
+		return value[1] <= 1U && rzi_lorawan_csma_limits_valid(value[0], value[2]);
+	case SCAN_TIME: {
+		uint32_t ms;
+
+		memcpy(&ms, value, sizeof(ms));
+		return ms != 0U;
+	}
 	case NET_ID: {
 		uint32_t net_id;
 
@@ -143,13 +227,14 @@ int rzi_lorawan_setting_read(const char *key, void *value, size_t size, bool *fo
 	struct setting *setting = find_setting(key);
 	uint8_t candidate[SETTING_MAX_SIZE];
 	bool present = false;
-	int rc = 0;
+	int rc;
 
 	if (setting == NULL || size != setting->size) {
 		return -RZI_ERR_INVALID;
 	}
 	k_mutex_lock(&lorawan_settings_lock, K_FOREVER);
-	if (!setting->loaded) {
+	rc = ensure_ready_locked();
+	if (rc == 0 && !setting->loaded) {
 #if defined(CONFIG_RZI_STORAGE)
 		rc = load_value(setting, candidate, &present);
 #else
@@ -172,13 +257,15 @@ int rzi_lorawan_setting_read(const char *key, void *value, size_t size, bool *fo
 int rzi_lorawan_setting_write(const char *key, const void *value, size_t size)
 {
 	struct setting *setting = find_setting(key);
-	int rc = 0;
+	int rc;
 
 	if (setting == NULL || size != setting->size || !valid_value(setting, value)) {
 		return -RZI_ERR_INVALID;
 	}
 	k_mutex_lock(&lorawan_settings_lock, K_FOREVER);
-	if (!setting->loaded || !setting->present || memcmp(setting->value, value, size) != 0) {
+	rc = ensure_ready_locked();
+	if (rc == 0 &&
+	    (!setting->loaded || !setting->present || memcmp(setting->value, value, size) != 0)) {
 		rc = save_value(setting, value);
 	}
 	if (rc == 0) {
@@ -196,21 +283,16 @@ int rzi_lorawan_settings_clear(void)
 
 	k_mutex_lock(&lorawan_settings_lock, K_FOREVER);
 #if defined(CONFIG_RZI_STORAGE)
-	for (size_t i = 0; i < ARRAY_SIZE(settings); ++i) {
-		int one = rzi_storage_delete("lorawan", settings[i].key);
+	const uint8_t marker = 1;
 
-		if (one != 0 && one != -RZI_ERR_NOT_FOUND && rc == 0) {
-			rc = one;
-		}
-	}
-#endif
+	rc = rzi_storage_write("lorawan", CLEAR_KEY, &marker, sizeof(marker));
 	if (rc == 0) {
-		for (size_t i = 0; i < ARRAY_SIZE(settings); ++i) {
-			memset(settings[i].value, 0, sizeof(settings[i].value));
-			settings[i].loaded = false;
-			settings[i].present = false;
-		}
+		rc = finish_clear_locked();
 	}
+	settings_state = rc == 0 ? SETTINGS_READY : SETTINGS_CLEAR_FAILED;
+#else
+	invalidate_cache_locked();
+#endif
 	k_mutex_unlock(&lorawan_settings_lock);
 	return rc;
 }

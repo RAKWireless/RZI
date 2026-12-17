@@ -24,6 +24,10 @@ rzi_check_lbm_prototype(lorawan_api/lorawan_api.h
 rzi_check_lbm_prototype(lorawan_api/lorawan_api.h
   "^uint8_t lorawan_api_next_dr_get\\( uint8_t stack_id \\);")
 rzi_check_lbm_prototype(lorawan_api/lorawan_api.h
+  "^uint8_t lorawan_api_next_power_get\\( uint8_t stack_id \\);")
+rzi_check_lbm_prototype(lorawan_api/lorawan_api.h
+  "^uint16_t lorawan_api_devnonce_get\\( uint8_t stack_id \\);")
+rzi_check_lbm_prototype(lorawan_api/lorawan_api.h
   "^uint32_t lorawan_api_next_join_time_second_get\\( uint8_t stack_id \\);")
 rzi_check_lbm_prototype(lorawan_api/lorawan_api.h
   "^void lorawan_api_set_no_rx_packet_threshold\\( uint16_t no_rx_packet_reset_threshold, uint8_t stack_id \\);")
@@ -37,6 +41,15 @@ rzi_check_lbm_prototype(lorawan_packages/fragmented_data_block_transport/lorawan
   "^void lorawan_fragmentation_package_get_file_size\\( uint8_t stack_id, uint32_t\\* file_size \\);")
 rzi_check_lbm_prototype(smtc_modem_crypto/smtc_secure_element/smtc_secure_element.h
   "^smtc_se_return_code_t smtc_secure_element_get_key\\( smtc_se_key_identifier_t key_id")
+
+if(CONFIG_LORA_BASICS_MODEM_CERTIFICATION)
+  file(STRINGS ${RZI_LBM_DIR}/smtc_modem_api/smtc_modem_api.h cert_port_api
+       REGEX "^smtc_modem_return_code_t smtc_modem_set_certification_port_enabled\\(")
+  if(NOT cert_port_api)
+    message(FATAL_ERROR "USP certification port control requires the RZI usp/0019 patch. "
+                        "See rzi/doc/architecture/west-patch.md.")
+  endif()
+endif()
 
 file(STRINGS ${RZI_LBM_DIR}/smtc_modem_api/smtc_modem_api.h found
      REGEX "^smtc_modem_return_code_t smtc_modem_set_channel_mask\\(")
