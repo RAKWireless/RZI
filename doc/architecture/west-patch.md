@@ -18,7 +18,8 @@ rzi/
         ├── mcuboot/
         │   ├── 0001-log-scratch-swap-progress.patch
         │   ├── 0002-report-fuota-test-signature-failure.patch
-        │   └── 0003-count-usb-enumeration-in-recovery-timeout.patch
+        │   ├── 0003-count-usb-enumeration-in-recovery-timeout.patch
+        │   └── 0004-fix-serial-window-scope.patch
         ├── usp/
         │   ├── 0001-export-secure-element-session-keys.patch
         │   ├── 0002-ral-sx126x-frequency-limits.patch
@@ -41,15 +42,16 @@ rzi/
             ├── 0010-stm32-spi-resume-config.patch
             ├── 0011-spi-nor-dpd-resume-delay.patch
             ├── 0012-stm32wl-lpuart-wakeup-drain.patch
-            └── 0013-stm32-lpuart-keep-clock-in-stop.patch
+            ├── 0013-stm32-lpuart-keep-clock-in-stop.patch
+            └── 0015-cdc-acm-bound-poll-out-on-stalled-host.patch
 ```
 
-`mcuboot/0003` starts timed USB CDC recovery without waiting for a host
-control-line event. On RAK4631 this lets the 30-second inactivity timer
-expire even if the host never opens the port. SMP commands restart the
-timer. Recovery without a bootable image remains available indefinitely.
-The separate `CONFIG_BOOT_SERIAL_WAIT_FOR_DFU` policy is unchanged.
-Rebuild and flash MCUboot to pick up the patch.
+`mcuboot/0003` arms USB CDC reception immediately on RAK4631 so USB
+enumeration shares the 500 ms startup window. `mcuboot/0004` keeps the
+timing variables in scope across both upgrade checks on MCUboot v2.5.0.
+If no image can boot, even an early request uses untimed recovery.
+Rebuild and flash MCUboot to install the window. `zephyr/0015` bounds
+polling writes on selected USB CDC ports if the host stops reading.
 
 Pins are USP v1.2.1 and Zephyr 4.5.0. v1.2.1 already contains the former
 Zephyr 4.4 warning fixes, the LR-FHSS source path, removal of the duplicate

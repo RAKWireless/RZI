@@ -113,18 +113,16 @@ RAK4631's semtech,sx1262-new binding comes from usp_zephyr.
 #### Serial recovery overlays
 
 When `SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=y`, [sysbuild](../../zephyr/sysbuild/CMakeLists.txt)
-applies the board's `dfu.overlay` to both the application and MCUboot.
-Both images must agree on the retained boot-mode record defined in
-[`rzi_dfu_boot_mode.dtsi`](../../dts/vendor/rakwireless/rzi_dfu_boot_mode.dtsi).
-The optional `mcuboot-dfu.overlay` applies only to MCUboot and configures
-the recovery LED and, on RAK4631, USB transmit behavior.
+loads the board's `mcuboot-dfu.overlay` for MCUboot. The STM32WL overlays
+keep RX pulled high during recovery. The RAK3372-F and RAK4631 overlays
+select the recovery LED. RAK4631 also configures USB transmit behavior.
 
-RAK3372 and RAK4631 reserve the last KiB of SRAM for retained data.
-RAK3372-F shares the first 32 bytes with the FUOTA handoff and reset
-snapshot. Its board hook keeps this reservation when FUOTA boot results
-are enabled independently of serial recovery. Both STM32WL boards map
-the trigger to PA3. RAK4631 uses USB CDC line coding.
-See [serial recovery](boot.md#serial-recovery-from-a-running-application).
+The [500 ms startup window](boot.md#serial-recovery-at-reset) runs in MCUboot.
+Only RAK3372-F shares a `dfu.overlay` across both images for `AT+BOOT`
+and reset reporting. Its first 32 bytes of SRAM include the
+[boot-mode record](../../dts/vendor/rakwireless/rzi_dfu_boot_mode.dtsi),
+the FUOTA handoff and the reset snapshot. The board hook preserves this
+reservation when FUOTA boot results are enabled independently of serial recovery.
 
 <a id="boards"></a>
 

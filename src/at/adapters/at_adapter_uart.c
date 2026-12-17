@@ -13,7 +13,6 @@
 
 #if defined(CONFIG_SOC_SERIES_STM32WLX) && DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(lpuart1))
 #include <stm32_ll_bus.h>
-#include <stm32_ll_rcc.h>
 #include <stm32_ll_usart.h>
 #endif
 
@@ -138,14 +137,6 @@ int rzi_at_uart_init(const struct device *uart, const struct rzi_at_command *com
 		(void)uart_irq_callback_user_data_set(uart, NULL, NULL);
 		return rc;
 	}
-#if defined(CONFIG_RZI_DFU_1200_STOP) && DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(lpuart1))
-	/* PA3 EXTI can wake the CPU before the first AT byte reaches RXNE.
-	 * Keep the LPUART kernel clock ready across STOP for the AT adapter.
-	 */
-	if (uart == DEVICE_DT_GET(DT_NODELABEL(lpuart1))) {
-		LL_RCC_HSI_EnableInStopMode();
-	}
-#endif
 	uart_irq_rx_enable(uart);
 	return 0;
 }

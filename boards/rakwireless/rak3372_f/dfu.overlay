@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
 /* SPDX-License-Identifier: Apache-2.0 */
 
-/* Avoid waking the NOR before the first UART edge can be timestamped. */
+/* Resume the external NOR on access during normal application operation. */
 &ext_flash {
 	zephyr,pm-device-runtime-auto;
 };
@@ -23,11 +23,5 @@ dfu_memory: &sram0 {};
 			prefix = [52 5a 52 43];
 			checksum = <4>;
 		};
-	};
-};
-
-/ {
-	zephyr,user {
-		rzi-dfu-rx-gpios = <&gpioa 3 GPIO_ACTIVE_HIGH>;
 	};
 };

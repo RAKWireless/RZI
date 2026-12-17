@@ -5,7 +5,6 @@ zephyr_sources_ifdef(CONFIG_RZI_MCUBOOT_RESET_CAUSE
   ${ZEPHYR_CURRENT_MODULE_DIR}/src/boot/mcuboot_reset_cause.c
 )
 
-zephyr_sources_ifdef(CONFIG_RZI_DFU_1200 ${ZEPHYR_CURRENT_MODULE_DIR}/src/boot/dfu_1200.c)
 
 if(CONFIG_RZI_MCUBOOT_FUOTA_RESULT)
   zephyr_include_directories(${ZEPHYR_CURRENT_MODULE_DIR}/include)

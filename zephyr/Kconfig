@@ -9,32 +9,6 @@ config RZI_MCUBOOT_RESET_CAUSE
 	  Save the reset flags in retained SRAM for the application and honor
 	  its one-shot recovery request on a software reset.
 
-config RZI_DFU_1200
-	bool "Enter MCUboot serial recovery on the 1200-baud DFU request"
-	default y
-	depends on !MCUBOOT && $(dt_nodelabel_enabled,dfu_boot_mode)
-	select CORTEX_M_SYSTICK_64BIT_CYCLE_COUNTER if CORTEX_M_SYSTICK
-	select REBOOT
-	select GPIO
-	select RETAINED_MEM
-	select RETENTION
-	select RETENTION_BOOT_MODE
-	help
-	  On RAK4631, enter recovery when USB CDC changes to 1200 baud.
-	  On physical UARTs, match the seven ASCII bytes RZI-DFU at 1200.
-	  RAK3372 and RAK3372-F can enter STOP1 or STOP2 between requests
-	  with the default board power settings.
-
-config RZI_DFU_1200_STOP
-	def_bool y
-	depends on RZI_DFU_1200 && PM
-	depends on BOARD_RAK3172_STM32WLE5XX_RZI || BOARD_RAK3372_F
-	# RAK3372-F must not resume the external NOR before the RX interrupt.
-	depends on !BOARD_RAK3372_F || (PM_DEVICE_RUNTIME && PM_DEVICE_SYSTEM_MANAGED)
-
-config RZI_DFU_1200_CDC
-	def_bool RZI_DFU_1200 && BOARD_RAK4631_NRF52840_RZI
-
 config RZI_MCUBOOT_FUOTA_RESULT
 	bool "Share MCUboot FUOTA results through retained SRAM"
 	depends on BOARD_RAK3372_F && (MCUBOOT || BOOTLOADER_MCUBOOT)

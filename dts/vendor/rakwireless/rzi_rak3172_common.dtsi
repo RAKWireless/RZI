@@ -44,9 +44,9 @@
 	status = "okay";
 };
 
-/* Keep RX idle high when no transmitter is connected, including after MCUboot. */
+/* Avoid sourcing current into the USB bridge while the host is disconnected. */
 &lpuart1_rx_pa3 {
-	bias-pull-up;
+	bias-disable;
 };
 
 &usart1_rx_pb7 {

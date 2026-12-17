@@ -3,13 +3,19 @@ Date: Wed, 16 Dec 2026 00:00:00 +0000
 Subject: [PATCH] zephyr: start timed CDC recovery without waiting for the host
 
 A missing control-line event must not prevent the inactivity timer from
-starting. Keep the separate WAIT_FOR_DFU policy and untimed sessions intact.
+starting. Include USB enumeration in the initial SMP window. Keep untimed sessions intact.
 
 ---
 diff --git a/boot/zephyr/serial_adapter.c b/boot/zephyr/serial_adapter.c
 --- a/boot/zephyr/serial_adapter.c
 +++ b/boot/zephyr/serial_adapter.c
-@@ -55,8 +55,8 @@
+@@ -50,13 +50,13 @@
+  */
+ #define BOOT_CDC_ACM_POLL_MS 100
+ 
+-#if defined(CONFIG_BOOT_SERIAL_WAIT_FOR_DFU)
++#if defined(CONFIG_BOOT_SERIAL_WAIT_FOR_DFU) && !defined(MCUBOOT_SERIAL_INACTIVITY_TIMEOUT)
+ /* The caller only intends to wait this long in total, so waiting for the host
   * must not outlast it.
   */
  #define BOOT_CDC_ACM_READY_TIMEOUT_MS CONFIG_BOOT_SERIAL_WAIT_FOR_DFU_TIMEOUT
@@ -20,7 +26,7 @@ diff --git a/boot/zephyr/serial_adapter.c b/boot/zephyr/serial_adapter.c
  #define BOOT_CDC_ACM_READY_TIMEOUT_MS 0
  #endif
  #endif
-@@ -363,7 +363,6 @@
+@@ -435,7 +435,6 @@
  
  #elif defined(CONFIG_BOOT_SERIAL_CDC_ACM)
  
@@ -28,11 +34,11 @@ diff --git a/boot/zephyr/serial_adapter.c b/boot/zephyr/serial_adapter.c
  	int rc;
  
  	rc = boot_usb_cdc_serial_init();
-@@ -376,12 +375,18 @@
+@@ -448,12 +447,18 @@
  		return (-1);
  	}
  
-+	/* For boot-mode recovery with an inactivity timeout, arm RX immediately.
++	/* For recovery with an inactivity timeout, arm RX immediately.
 +	 * Zephyr starts queued RX when CDC is enabled. Let the serial loop own
 +	 * the one deadline, including enumeration and hosts that never open CDC.
 +	 */
@@ -48,7 +54,7 @@ diff --git a/boot/zephyr/serial_adapter.c b/boot/zephyr/serial_adapter.c
  	while (k_sem_take(&boot_cdc_acm_ready, K_MSEC(BOOT_CDC_ACM_POLL_MS)) != 0) {
  #if CONFIG_BOOT_WATCHDOG_FEED
  		MCUBOOT_WATCHDOG_FEED();
-@@ -393,6 +398,7 @@
+@@ -465,6 +470,7 @@
  			break;
  		}
  	}

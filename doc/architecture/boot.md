@@ -190,8 +190,8 @@ west build -p always --sysbuild -b rak3372_f/stm32wle5xx \
 The [board defaults](../../boards/rakwireless/rak3372_f/Kconfig.sysbuild)
 enable MCUboot serial recovery and reserve the first 32 bytes of SRAM for
 the boot mode (bytes 0–7), FUOTA trial result (8–15) and reset cause
-(16–31) across all samples. The running application requests
-[serial recovery](../../samples/lorawan/fuota/README.rst#mcuboot-smp-serial-recovery-on-rak3372-f).
+(16–31) across all samples. The [FUOTA sample](../../samples/lorawan/fuota/README.rst#mcuboot-smp-serial-recovery-on-rak3372-f)
+supports both the startup window and `AT+BOOT`.
 Setting `SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=n` disables serial recovery while
 keeping the same SRAM layout.
 
@@ -221,45 +221,34 @@ On RAK3372-F, the STM32WLE5 on-chip SUBGHZ radio
 (`st,stm32wl-subghz-radio`) uses the USP driver patch
 `zephyr/patches/usp_zephyr/0005-stm32wl-subghz-radio.patch`.
 
-### Serial recovery from a running application
+### Serial recovery at reset
 
-With MCUboot enabled, sysbuild enables the 1200-baud trigger on RAK3372,
-RAK3372-F and RAK4631. The application and MCUboot share a retained boot-mode
-record. The application writes it when its board trigger fires and requests a
-warm reset. MCUboot consumes the request on the next boot. Set
-`SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=n` to build without serial recovery.
+With MCUboot selected, sysbuild enables a 500 ms SMP window on RAK3372,
+RAK3372-F and RAK4631. Install matching MCUboot and application images
+over SWD. An application update alone cannot install the window.
+Set `SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=n` to disable serial recovery.
 
-On RAK3372-F, the AT and FUOTA samples also accept `AT+BOOT` at the
-current AT baud rate. Both the command and the 1200-baud trigger use
-the same retained request. Use `ATZ` for a normal reboot.
+On a normal boot MCUboot starts receiving before validating the image.
+`CONFIG_BOOT_SERIAL_WAIT_FOR_DFU_TIMEOUT` counts from serial initialization
+and includes image validation. A request buffered during validation can
+receive its reply later. MCUboot skips this window while processing an
+upgrade so a trial image can run before another recovery session.
 
-RAK4631 enters recovery when the host changes its native USB CDC port from
-another baud rate to 1200. This requires no payload or DTR change.
-The recovery inactivity timer includes USB enumeration and the wait for
-the host to open the port. Each SMP command restarts the 30-second timer.
-Without a bootable application MCUboot stays available for recovery.
+Send an SMP command such as `image list` during the window. With a bootable
+image and no command, MCUboot starts the application. After a command,
+each further command restarts the 30-second inactivity timer. Expiry resets
+the board to select the installed image again. Without a bootable image,
+MCUboot provides recovery until a valid image is installed and the board resets.
 
-RAK3372 and RAK3372-F use LPUART1 and require the seven ASCII bytes
-`RZI-DFU` at 1200 baud. The detector observes RX without changing the
-application baud rate.
-
-On RAK3372 and RAK3372-F the detector permits STOP1 and STOP2 between
-requests with the default board power settings. The AT sample selects
-STOP1 at startup. A falling edge after idle prevents sleep until the frame
-completes, fails validation or times out after 100 ms. Only when the RX
-interrupt is pending on return from STOP does the decoder relax the lower
-limit for the first low pulse. The allowance is 450 microseconds on RAK3372
-and 250 microseconds on RAK3372-F. All later edges use the normal limits.
-
-When the AT adapter owns LPUART1 it keeps HSI16 available in STOP to
-receive the first byte at 115200 baud. This can increase idle current.
-The 1200-baud detector alone does not force HSI16 on.
-
-RAK3372-F uses runtime power management for the external NOR and system
-power management for its SPI bus. Without those settings the detector
-keeps the sleep lock to preserve timing. See the
+RAK3372 and RAK3372-F use LPUART1 on PA2/PA3 at 115200 8N1. RAK4631 uses
+native USB CDC. USB enumeration counts against the window, so prepare the
+host to open the MCUboot port as soon as it appears. See the
 [AT sample instructions](../../samples/at/README.rst#mcuboot-serial-dfu)
-for the wire format, ports, and single-slot upload behavior.
+for the host procedure and upload targets.
+
+RAK3372-F also accepts `AT+BOOT` on an unlocked AT port. It stores a
+one-shot request in retained SRAM and reboots directly into recovery.
+Use `ATZ` for normal startup with the usual SMP window.
 
 Moving from the factory Arduino or RUI3 bootloader to MCUboot requires an
 initial SWD installation of the merged HEX.
@@ -313,8 +302,8 @@ to upload a signed image to the external secondary slot over LPUART1.
 With serial DFU enabled, MCUboot saves the Zephyr hwinfo reset flags in SRAM
 before clearing the hardware flags. Applications can read the saved bitmask
 with `rzi_boot_get_reset_cause()` from `<rzi/boot.h>`.
-Hardware RESET follows the normal MCUboot startup path. For serial recovery,
-send the 1200-baud request to the running application.
+Press RESET and send an SMP command during the [startup window](#serial-recovery-at-reset),
+or use `AT+BOOT` from the running AT sample.
 
 ```bash
 west build -p always --sysbuild \
