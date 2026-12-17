@@ -2127,12 +2127,11 @@ __must_check int rzi_lorawan_send_empty(bool with_port, uint8_t port,
 
 /** @name Channels
  *
- * US915 and AU915 only. Bit n of word n / 16 is uplink channel n: channels
- * 0-63 are the 125 kHz channels and 64-71 the 500 kHz channels. The core
- * stores one channel mask, persists it with the credentials, and hands it to
- * the backend at the next join; sub-band and fixed-channel calls are views of
- * it. A channel mask from the network (LinkADRReq) replaces it until the next
- * join. Other regions, including CN470, return -RZI_ERR_NOT_SUPPORTED.
+ * US915 and AU915 only. Bit n % 16 of word n / 16 enables uplink channel n.
+ * Channels 0-63 use 125 kHz and channels 64-71 use 500 kHz. The core stores
+ * the mask with the credentials and passes it to the backend at the next
+ * join. A network mask (LinkADRReq) changes the active channels until the
+ * next join. Other regions, including CN470, return -RZI_ERR_NOT_SUPPORTED.
  *  @{
  */
 
@@ -2152,6 +2151,28 @@ __must_check int rzi_lorawan_send_empty(bool with_port, uint8_t port,
 __must_check int rzi_lorawan_get_channel_mask(uint16_t *mask, size_t words);
 
 /**
+ * @brief Read currently enabled US915 or AU915 uplink channels from the MAC.
+ *
+ * Bit n represents channel n, including channels 64 to 71. Network commands
+ * may change these channels independently of rzi_lorawan_get_channel_mask().
+ * Available after initialization, including before join.
+ *
+ * @param[out] mask Buffer of at least five words. Unused bits and words are zeroed.
+ * @param words Number of 16-bit words in mask.
+ *
+ * @retval 0 Current channel mask copied.
+ * @retval -RZI_ERR_INVALID mask is NULL or words is less than five.
+ * @retval -RZI_ERR_NOT_READY The service is not active.
+ * @retval -RZI_ERR_NOT_SUPPORTED The region or backend lacks this query.
+ * @retval -RZI_ERR_BUSY The modem is busy.
+ * @retval -RZI_ERR_IO The modem could not supply the mask.
+ * @retval -RZI_ERR_ISR Called from an ISR.
+ *
+ * @note Thread context only. Errors leave the output unchanged.
+ */
+__must_check int rzi_lorawan_get_active_channel_mask(uint16_t *mask, size_t words);
+
+/**
  * @brief Store the channel mask used from the next join on.
  *
  * A mask with every channel set removes the restriction.
@@ -2169,73 +2190,6 @@ __must_check int rzi_lorawan_get_channel_mask(uint16_t *mask, size_t words);
  * @note Thread context only. Works before rzi_init().
  */
 __must_check int rzi_lorawan_set_channel_mask(const uint16_t *mask, size_t words);
-
-/**
- * @brief Read the LoRaWAN frequency sub-band (FSB) of the stored mask.
- *
- * @param[out] sub_band 0 when every channel is enabled, or 1 through 8.
- *
- * @retval 0 Value stored.
- * @retval -RZI_ERR_INVALID sub_band is NULL.
- * @retval -RZI_ERR_NO_DATA The mask is not exactly one sub-band.
- * @retval -RZI_ERR_NOT_SUPPORTED The region or backend does not support channel masks.
- * @retval -RZI_ERR_ISR Called from an ISR.
- *
- * @note Thread context only.
- */
-__must_check int rzi_lorawan_get_sub_band(uint8_t *sub_band);
-
-/**
- * @brief Select a LoRaWAN frequency sub-band (FSB).
- *
- * Sub-band n enables 125 kHz channels 8(n-1) to 8(n-1)+7 and 500 kHz
- * channel 63+n. RUI3 AT+CHE uses blocks without the 500 kHz channel; the AT
- * layer builds those masks with @ref rzi_lorawan_set_channel_mask.
- *
- * @param sub_band 0 for all channels, or 1 through 8.
- *
- * @retval 0 Setting stored.
- * @retval -RZI_ERR_INVALID sub_band is greater than 8.
- * @retval -RZI_ERR_BUSY A join sequence is running.
- * @retval -RZI_ERR_NOT_SUPPORTED The region or backend does not support channel masks.
- * @retval -RZI_ERR_ISR Called from an ISR.
- *
- * @note Thread context only.
- */
-__must_check int rzi_lorawan_set_sub_band(uint8_t sub_band);
-
-/**
- * @brief Read the fixed uplink channel in hertz.
- *
- * @param[out] frequency_hz Frequency of the only enabled channel, or zero
- *             when more than one channel is enabled.
- *
- * @retval 0 Value stored.
- * @retval -RZI_ERR_INVALID frequency_hz is NULL.
- * @retval -RZI_ERR_NOT_SUPPORTED The region or backend does not support channel masks.
- * @retval -RZI_ERR_ISR Called from an ISR.
- *
- * @note Thread context only.
- */
-__must_check int rzi_lorawan_get_fixed_channel(uint32_t *frequency_hz);
-
-/**
- * @brief Restrict uplinks to one channel.
- *
- * US915: 902.3 MHz + 200 kHz * n (n = 0-63) and 903.0 MHz + 1.6 MHz * (n - 64).
- * AU915: 915.2 MHz + 200 kHz * n and 915.9 MHz + 1.6 MHz * (n - 64).
- *
- * @param frequency_hz Channel frequency, or zero to enable every channel.
- *
- * @retval 0 Setting stored.
- * @retval -RZI_ERR_INVALID The frequency is not a regional uplink channel.
- * @retval -RZI_ERR_BUSY A join sequence is running.
- * @retval -RZI_ERR_NOT_SUPPORTED The region or backend does not support channel masks.
- * @retval -RZI_ERR_ISR Called from an ISR.
- *
- * @note Thread context only.
- */
-__must_check int rzi_lorawan_set_fixed_channel(uint32_t frequency_hz);
 
 /** @} */
 

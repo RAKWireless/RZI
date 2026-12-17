@@ -694,34 +694,92 @@ ZTEST(rzi_at_lorawan_command, test_at_owned_settings_keep_old_value_on_save_erro
 
 ZTEST(rzi_at_lorawan_command, test_channel_commands)
 {
+	const uint16_t block2[RZI_LORAWAN_CHANNEL_MASK_WORDS] = {0xff00, 0, 0, 0, 0x0002};
+	const uint16_t wide[RZI_LORAWAN_CHANNEL_MASK_WORDS] = {0, 0, 0, 0, 0x00ff};
+	uint16_t mask[RZI_LORAWAN_CHANNEL_MASK_WORDS];
+
 	send_command_until("AT+MASK=?\r", "AT_ERROR");
+	send_command_until("AT+CHE=2\r", "AT_ERROR");
 	send_command_until("AT+BAND=5\r", "\r\nOK\r\n");
 	send_command_until("AT+MASK=?\r", "AT+MASK=01FF");
 	send_command_until("AT+CHE=?\r", "AT+CHE=0\r");
-	send_command_until("AT+CHS=?\r", "AT+CHS=0\r");
 
-	/* MASK bit 1: channels 8-15 and 65. */
-	send_command_until("AT+MASK=0002\r", "\r\nOK\r\n");
+	/* Both spellings must include channel 65, which the group readback cannot prove. */
+	send_command_until("AT+CHE=2\r", "\r\nOK\r\n");
+	zassert_ok(rzi_lorawan_get_channel_mask(mask, ARRAY_SIZE(mask)));
+	zassert_mem_equal(mask, block2, sizeof(mask));
 	send_command_until("AT+MASK=?\r", "AT+MASK=0002");
+	send_command_until("AT+CHE=0\r", "\r\nOK\r\n");
+	send_command_until("AT+MASK=0002\r", "\r\nOK\r\n");
+	zassert_ok(rzi_lorawan_get_channel_mask(mask, ARRAY_SIZE(mask)));
+	zassert_mem_equal(mask, block2, sizeof(mask));
 	send_command_until("AT+CHE=?\r", "AT+CHE=2\r");
 	send_command_until("AT+MASK=0200\r", "AT_PARAM_ERROR");
 	send_command_until("AT+MASK=12\r", "AT_PARAM_ERROR");
-
-	/* CHE 9: the 500 kHz channels 64-71. */
-	send_command_until("AT+CHE=1:9\r", "\r\nOK\r\n");
-	send_command_until("AT+CHE=?\r", "AT+CHE=1:9\r");
-	send_command_until("AT+MASK=?\r", "AT+MASK=0101");
+	send_command_until("AT+CHE=9\r", "AT_PARAM_ERROR");
+	send_command_until("AT+CHE=1:9\r", "AT_PARAM_ERROR");
 	send_command_until("AT+CHE=10\r", "AT_PARAM_ERROR");
 	send_command_until("AT+CHE=1:\r", "AT_PARAM_ERROR");
+	send_command_until("AT+CHE=0:2\r", "AT_PARAM_ERROR");
+#if defined(CONFIG_RZI_AT_NVM)
+	fail_storage_write = true;
+	send_command_until("AT+CHE=3\r", "AT_ERROR");
+	fail_storage_write = false;
+#endif
+	zassert_ok(rzi_lorawan_get_channel_mask(mask, ARRAY_SIZE(mask)));
+	zassert_mem_equal(mask, block2, sizeof(mask));
 
-	/* Channel 10. */
-	send_command_until("AT+CHS=904300000\r", "\r\nOK\r\n");
-	send_command_until("AT+CHS=?\r", "AT+CHS=904300000");
-	send_command_until("AT+CHE=?\r", "AT+CHE=2\r");
-	send_command_until("AT+CHS=904400000\r", "AT_PARAM_ERROR");
-
+	/* MASK bit 8 remains independent of the eight CHE block numbers. */
+	send_command_until("AT+MASK=0100\r", "\r\nOK\r\n");
+	zassert_ok(rzi_lorawan_get_channel_mask(mask, ARRAY_SIZE(mask)));
+	zassert_mem_equal(mask, wide, sizeof(mask));
+	send_command_until("AT+CHE=?\r", "\r\nAT_ERROR\r\n");
+	send_command_until("AT+MASK=?\r", "AT+MASK=0100");
+	send_command_until("AT+MASK=0101\r", "\r\nOK\r\n");
+	send_command_until("AT+CHE=?\r", "AT+CHE=1\r");
+	send_command_until("AT+MASK=?\r", "AT+MASK=0101");
 	send_command_until("AT+CHE=0\r", "\r\nOK\r\n");
 	send_command_until("AT+MASK=?\r", "AT+MASK=01FF");
+	send_command_until("AT+BAND=4\r", "\r\nOK\r\n");
+}
+
+ZTEST(rzi_at_lorawan_command, test_au915_channel_blocks)
+{
+	const uint16_t blocks[RZI_LORAWAN_CHANNEL_MASK_WORDS] = {0xffff, 0, 0, 0xff00, 0x0083};
+	uint16_t mask[RZI_LORAWAN_CHANNEL_MASK_WORDS];
+
+	send_command_until("AT+BAND=6\r", "\r\nOK\r\n");
+	send_command_until("AT+CHE=1:2:8\r", "\r\nOK\r\n");
+	zassert_ok(rzi_lorawan_get_channel_mask(mask, ARRAY_SIZE(mask)));
+	zassert_mem_equal(mask, blocks, sizeof(mask));
+	send_command_until("AT+MASK=?\r", "AT+MASK=0083");
+	send_command_until("AT+MASK=0000\r", "\r\nOK\r\n");
+	send_command_until("AT+MASK=0083\r", "\r\nOK\r\n");
+	zassert_ok(rzi_lorawan_get_channel_mask(mask, ARRAY_SIZE(mask)));
+	zassert_mem_equal(mask, blocks, sizeof(mask));
+	send_command_until("AT+CHE=?\r", "AT+CHE=1:2:8\r");
+	send_command_until("AT+CHE=1:2:3:4:5:6:7:8\r", "\r\nOK\r\n");
+	send_command_until("AT+MASK=?\r", "AT+MASK=01FF");
+	send_command_until("AT+CHE=?\r", "AT+CHE=0\r");
+	send_command_until("AT+BAND=4\r", "\r\nOK\r\n");
+}
+
+ZTEST(rzi_at_lorawan_command, test_chs_unsupported_preserves_mask)
+{
+	const uint16_t expected[RZI_LORAWAN_CHANNEL_MASK_WORDS] = {0xff00, 0, 0, 0, 0x0002};
+	uint16_t mask[RZI_LORAWAN_CHANNEL_MASK_WORDS];
+
+	send_command_until("AT+CHS?\r", "AT+CHS: single channel mode (unsupported)");
+	send_command_until("AT+BAND=5\r", "\r\nOK\r\n");
+	send_command_until("AT+MASK=0002\r", "\r\nOK\r\n");
+	zassert_equal(rzi_at_dispatch("CHS", RZI_AT_OP_READ, NULL), -RZI_ERR_NOT_SUPPORTED);
+	zassert_equal(rzi_at_dispatch("CHS", RZI_AT_OP_WRITE, "904300000"), -RZI_ERR_NOT_SUPPORTED);
+	send_command_until("AT+CHS=?\r", "\r\nAT_ERROR\r\n");
+	send_command_until("AT+CHS=904300000\r", "\r\nAT_ERROR\r\n");
+	send_command_until("AT+CHS=0\r", "\r\nAT_ERROR\r\n");
+	zassert_ok(rzi_lorawan_get_channel_mask(mask, ARRAY_SIZE(mask)));
+	zassert_mem_equal(mask, expected, sizeof(expected));
+	send_command_until("AT+MASK=0000\r", "\r\nOK\r\n");
 	send_command_until("AT+BAND=4\r", "\r\nOK\r\n");
 }
 

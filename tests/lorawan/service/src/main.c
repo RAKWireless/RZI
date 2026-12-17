@@ -1436,26 +1436,51 @@ static void assert_all_channels(void)
 
 static void join_and_stop(void)
 {
+	const uint16_t mask[] = {0x00ff, 0, 0, 0, 0x0001};
+
 	fake_join_failures = -1;
 	zassert_ok(rzi_lorawan_join());
-	zassert_equal(rzi_lorawan_set_sub_band(1), -RZI_ERR_BUSY);
+	zassert_equal(rzi_lorawan_set_channel_mask(mask, ARRAY_SIZE(mask)), -RZI_ERR_BUSY);
 	zassert_ok(rzi_lorawan_leave());
 	fake_join_failures = 0;
+}
+
+ZTEST(rzi_lorawan_service, test_channel_group_masks)
+{
+	uint16_t mask[RZI_LORAWAN_CHANNEL_MASK_WORDS];
+
+	for (uint16_t groups = 0; groups <= 0x01ff; ++groups) {
+		zassert_ok(rzi_lorawan_channel_mask_from_groups(groups, mask));
+		for (size_t ch = 0; ch < ARRAY_SIZE(mask) * 16U; ++ch) {
+			bool enabled = (mask[ch / 16U] & BIT(ch % 16U)) != 0U;
+			bool expected = false;
+
+			if (ch < 64U) {
+				expected = groups == 0U || (groups & BIT(ch / 8U)) != 0U;
+			} else if (ch < 72U) {
+				expected =
+					groups == 0U || (groups & (BIT(8) | BIT(ch - 64U))) != 0U;
+			}
+			zassert_equal(enabled, expected, "groups %x, channel %zu", groups, ch);
+		}
+		/* Selecting every block also enables the complete 500 kHz group. */
+		uint16_t summary = groups == 0U || groups == 0x00ffU ? 0x01ffU : groups;
+
+		zassert_equal(rzi_lorawan_channel_mask_to_groups(mask), summary);
+	}
+	zassert_equal(rzi_lorawan_channel_mask_from_groups(0x0200, mask), -RZI_ERR_INVALID);
+	zassert_equal(rzi_lorawan_channel_mask_from_groups(1, NULL), -RZI_ERR_INVALID);
 }
 
 ZTEST(rzi_lorawan_service, test_usp_channel_mask_reaches_the_join)
 {
 	const uint16_t fsb2[RZI_LORAWAN_CHANNEL_MASK_WORDS] = {0xff00, 0, 0, 0, 0x0002, 0};
+	const uint16_t custom[RZI_LORAWAN_CHANNEL_MASK_WORDS] = {0x0300, 0, 0, 0, 0, 0};
+	const uint16_t all[] = {0xffff, 0xffff, 0xffff, 0xffff, 0x00ff};
 	uint16_t mask[RZI_LORAWAN_CHANNEL_MASK_WORDS] = {0};
-	uint32_t frequency_hz = 1;
-	uint8_t sub_band = 9;
 
 	ensure_ready_and_left();
 	assert_all_channels();
-	zassert_ok(rzi_lorawan_get_sub_band(&sub_band));
-	zassert_equal(sub_band, 0);
-	zassert_ok(rzi_lorawan_get_fixed_channel(&frequency_hz));
-	zassert_equal(frequency_hz, 0);
 
 	zassert_equal(rzi_lorawan_set_channel_mask(mask, ARRAY_SIZE(mask)), -RZI_ERR_INVALID);
 	mask[4] = BIT(8); /* channel 72 does not exist */
@@ -1463,40 +1488,27 @@ ZTEST(rzi_lorawan_service, test_usp_channel_mask_reaches_the_join)
 	mask[4] = 0x0001;
 	zassert_equal(rzi_lorawan_set_channel_mask(mask, 4), -RZI_ERR_INVALID);
 	zassert_equal(rzi_lorawan_get_channel_mask(mask, 4), -RZI_ERR_INVALID);
-	zassert_equal(rzi_lorawan_set_sub_band(9), -RZI_ERR_INVALID);
-	zassert_equal(rzi_lorawan_set_fixed_channel(902400000U), -RZI_ERR_INVALID);
 
 	/* FSB 2: channels 8-15 and 65. */
-	zassert_ok(rzi_lorawan_set_sub_band(2));
+	zassert_ok(rzi_lorawan_set_channel_mask(fsb2, ARRAY_SIZE(fsb2)));
 	zassert_ok(rzi_lorawan_get_channel_mask(mask, ARRAY_SIZE(mask)));
 	zassert_mem_equal(mask, fsb2, sizeof(fsb2));
-	zassert_ok(rzi_lorawan_get_sub_band(&sub_band));
-	zassert_equal(sub_band, 2);
 	join_and_stop();
 	zassert_true(fake_last_join.channel_mask_set);
 	zassert_mem_equal(fake_last_join.channel_mask, fsb2, sizeof(fsb2));
 
-	zassert_ok(rzi_lorawan_set_fixed_channel(902300000U + 10U * 200000U));
-	zassert_ok(rzi_lorawan_get_fixed_channel(&frequency_hz));
-	zassert_equal(frequency_hz, 904300000U);
-	zassert_equal(rzi_lorawan_get_sub_band(&sub_band), -RZI_ERR_NO_DATA);
-	zassert_ok(rzi_lorawan_set_fixed_channel(903000000U + 3U * 1600000U));
+	/* A direct C mask must not expand a partial group or add its 500 kHz channel. */
+	zassert_ok(rzi_lorawan_set_channel_mask(custom, ARRAY_SIZE(custom)));
 	zassert_ok(rzi_lorawan_get_channel_mask(mask, ARRAY_SIZE(mask)));
-	zassert_equal(mask[0], 0);
-	zassert_equal(mask[4], BIT(3));
-	zassert_ok(rzi_lorawan_get_fixed_channel(&frequency_hz));
-	zassert_equal(frequency_hz, 907800000U);
-
-	/* Zero, or a mask with every channel, lifts the restriction. */
-	zassert_ok(rzi_lorawan_set_fixed_channel(0));
-	assert_all_channels();
+	zassert_equal(rzi_lorawan_channel_mask_to_groups(mask), BIT(1));
+	zassert_mem_equal(mask, custom, sizeof(custom));
 	join_and_stop();
-	zassert_false(fake_last_join.channel_mask_set);
-	zassert_ok(rzi_lorawan_set_sub_band(5));
-	zassert_ok(rzi_lorawan_get_channel_mask(mask, ARRAY_SIZE(mask)));
-	memset(mask, 0xff, 8);
-	mask[4] = 0x00ff;
-	zassert_ok(rzi_lorawan_set_channel_mask(mask, 5));
+	zassert_true(fake_last_join.channel_mask_set);
+	zassert_mem_equal(fake_last_join.channel_mask, custom, sizeof(custom));
+
+	/* Enabling all channels removes the stored restriction. */
+	zassert_ok(rzi_lorawan_set_channel_mask(all, ARRAY_SIZE(all)));
+	assert_all_channels();
 	join_and_stop();
 	zassert_false(fake_last_join.channel_mask_set);
 }

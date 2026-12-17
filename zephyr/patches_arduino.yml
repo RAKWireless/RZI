@@ -47,10 +47,10 @@ patches:
     apply-command: git apply
     comments: |
       Add smtc_modem_set/get_channel_mask() so the application can limit the
-      US915 / AU915 / CN470 uplink channels before join (AT+MASK, AT+CHE,
-      AT+CHS). The mask is ANDed into every default channel mask and the
-      US915 / AU915 snapshots ignore disabled channels. LinkADRReq and the ADR
-      back-off are unchanged.
+      US915 / AU915 / CN470 uplink channels before join. RZI uses this for
+      AT+MASK and AT+CHE on US915 and AU915. The patch applies the user
+      mask to each default mask. US915 / AU915 snapshots ignore disabled
+      channels. LinkADRReq and the ADR back-off are unchanged.
 
   - path: usp/0004-reuse-license-annotations.patch
     sha256sum: 2ece2fe85f42c0826caed7c3e0bf0e905096e4e88a9819bc9acc347dea83e429

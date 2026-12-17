@@ -233,9 +233,12 @@ static void assert_services_not_ready(void)
 {
 	enum rzi_lorawan_region region;
 	bool bypass = true;
+	uint16_t active[RZI_LORAWAN_CHANNEL_MASK_WORDS];
 
 	zassert_equal(rzi_lorawan_get_join_backoff_bypass(&bypass), -RZI_ERR_NOT_READY);
 	zassert_true(bypass);
+	zassert_equal(rzi_lorawan_get_active_channel_mask(active, ARRAY_SIZE(active)),
+		      -RZI_ERR_NOT_READY);
 	zassert_false(rzi_usp_is_ready());
 	zassert_equal(rzi_lora_set_modulation(RZI_LORA_MOD_LORA), -RZI_ERR_NOT_READY);
 	zassert_equal(rzi_lorawan_set_region(RZI_LORAWAN_REGION_US_915), -RZI_ERR_NOT_READY);
@@ -593,6 +596,39 @@ ZTEST(rzi_usp_platform, test_live_net_id)
 	zassert_ok(rzi_lorawan_get_net_id(&id));
 	zassert_equal(id, 0x112233);
 	modem_status = 0;
+}
+
+ZTEST(rzi_usp_platform, test_live_channel_mask)
+{
+	uint16_t mask[7] = {0};
+	uint16_t stored[6];
+	const uint16_t expected[] = {0x0201, 0, 0, 0, 0x80, 0, 0};
+
+	zassert_ok(rzi_init());
+	modem_read_region = SMTC_MODEM_REGION_US_915;
+	zassert_ok(rzi_lorawan_get_channel_mask(stored, ARRAY_SIZE(stored)));
+	memset(mask, 0xff, sizeof(mask));
+	modem_channels[0] = 1;
+	modem_channels[1] = 2;
+	modem_channels[8] = 0x80;
+	zassert_ok(rzi_lorawan_get_active_channel_mask(mask, ARRAY_SIZE(mask)));
+	zassert_mem_equal(mask, expected, sizeof(expected));
+	modem_channels[1] = 0x80;
+	zassert_ok(rzi_lorawan_get_active_channel_mask(mask, 5));
+	zassert_equal(mask[0], 0x8001);
+	zassert_ok(rzi_lorawan_get_channel_mask(mask, ARRAY_SIZE(mask)));
+	zassert_mem_equal(mask, stored, sizeof(stored));
+	modem_read_region = SMTC_MODEM_REGION_AU_915;
+	zassert_ok(rzi_lorawan_get_active_channel_mask(mask, 5));
+	zassert_equal(mask[0], 0x8001);
+	zassert_equal(rzi_lorawan_get_active_channel_mask(NULL, 5), -RZI_ERR_INVALID);
+	zassert_equal(rzi_lorawan_get_active_channel_mask(mask, 4), -RZI_ERR_INVALID);
+	fail_modem_read = true;
+	zassert_equal(rzi_lorawan_get_active_channel_mask(mask, 5), -RZI_ERR_IO);
+	fail_modem_read = false;
+	modem_read_region = SMTC_MODEM_REGION_EU_868;
+	zassert_equal(rzi_lorawan_get_active_channel_mask(mask, 5), -RZI_ERR_NOT_SUPPORTED);
+	zassert_equal(mask[0], 0x8001);
 }
 
 ZTEST(rzi_usp_platform, test_live_identity_and_region)

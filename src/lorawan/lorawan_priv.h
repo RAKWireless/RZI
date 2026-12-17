@@ -68,13 +68,22 @@ struct rzi_lorawan_join_config {
 
 /** US915 and AU915: 64 125 kHz uplink channels followed by 8 500 kHz channels. */
 #define RZI_LORAWAN_FIXED_PLAN_CHANNELS 72U
-/** First 500 kHz channel of US915 and AU915. */
-#define RZI_LORAWAN_FIXED_PLAN_WIDE     64U
 /** Mask words that cover @ref RZI_LORAWAN_FIXED_PLAN_CHANNELS. */
 #define RZI_LORAWAN_FIXED_PLAN_WORDS    5U
+/** Eight blocks of eight 125 kHz channels, each paired with a 500 kHz channel. */
+#define RZI_LORAWAN_CHANNEL_BLOCKS      8U
+/** The extra group bit selects all eight 500 kHz channels. */
+#define RZI_LORAWAN_ALL_CHANNEL_GROUPS  BIT_MASK(RZI_LORAWAN_CHANNEL_BLOCKS + 1U)
 
 /** Return true when region has a channel plan the channel-mask API supports. */
 bool rzi_lorawan_region_has_fixed_plan(enum rzi_lorawan_region region);
+
+/** Expand a group selection into a complete US915/AU915 mask. Zero selects all channels. */
+int rzi_lorawan_channel_mask_from_groups(uint16_t groups,
+					 uint16_t mask[RZI_LORAWAN_CHANNEL_MASK_WORDS]);
+
+/** Summarize complete groups, falling back to partial groups if none are complete. */
+uint16_t rzi_lorawan_channel_mask_to_groups(const uint16_t mask[RZI_LORAWAN_CHANNEL_MASK_WORDS]);
 
 /**
  * Read the stored channel mask; set reports whether one is stored.
