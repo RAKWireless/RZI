@@ -48,6 +48,12 @@
 &lpuart1_rx_pa3 {
 	bias-pull-up;
 };
+/*
+ * The PA3 pull-up can increase sleep current when the CH340 is connected
+ * but unpowered. If RX stays high at idle, replace bias-pull-up with
+ * bias-disable on those boards. Without a CH340, use bias-pull-up unless
+ * an external source already holds RX high.
+ */
 
 &usart1_rx_pb7 {
 	bias-pull-up;
