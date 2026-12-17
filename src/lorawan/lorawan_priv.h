@@ -10,13 +10,25 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <zephyr/sys/util.h>
+
 #include <rzi/lorawan/lorawan.h>
 
 /* Call after checking the setter's input and backend capability. */
 int rzi_lorawan_prejoin_set(enum rzi_lorawan_prejoin_setting setting, uint8_t value,
 			    const uint8_t *distribution);
 
-/** OTAA credentials copied into the backend before join returns. */
+/** Mapped backend fields. One public key may update both key slots. */
+enum rzi_lorawan_otaa_field {
+	RZI_OTAA_DEV_EUI = BIT(0),
+	RZI_OTAA_JOIN_EUI = BIT(1),
+	RZI_OTAA_NETWORK_KEY = BIT(2),
+	RZI_OTAA_APPLICATION_KEY = BIT(3),
+	RZI_OTAA_ALL = RZI_OTAA_DEV_EUI | RZI_OTAA_JOIN_EUI | RZI_OTAA_NETWORK_KEY |
+		RZI_OTAA_APPLICATION_KEY,
+};
+
+/** OTAA credentials applied at startup and on configuration changes. */
 struct rzi_lorawan_join_otaa {
 	/** Device EUI in network registration byte order. */
 	uint8_t dev_eui[8];
@@ -40,7 +52,7 @@ struct rzi_lorawan_join_abp {
 
 /** Network activation parameters passed to one backend. */
 struct rzi_lorawan_join_config {
-	/** Selects the active union member. */
+	/** Selects the activation method. */
 	enum rzi_lorawan_activation activation;
 	/** True when channel_mask limits the uplink channels. */
 	bool channel_mask_set;
@@ -50,12 +62,8 @@ struct rzi_lorawan_join_config {
 	 * replaces it until the next join.
 	 */
 	uint16_t channel_mask[RZI_LORAWAN_CHANNEL_MASK_WORDS];
-	union {
-		/** Parameters used when activation is OTAA. */
-		struct rzi_lorawan_join_otaa otaa;
-		/** Parameters used when activation is ABP. */
-		struct rzi_lorawan_join_abp abp;
-	};
+	/** Parameters used only for ABP. */
+	struct rzi_lorawan_join_abp abp;
 };
 
 /** US915 and AU915: 64 125 kHz uplink channels followed by 8 500 kHz channels. */
@@ -79,6 +87,12 @@ int rzi_lorawan_credentials_set_channel_mask(const uint16_t *mask);
 
 int rzi_lorawan_check_region(enum rzi_lorawan_region region);
 
+/* Serialize network settings, region changes, reset and session operations. */
+extern struct k_mutex lorawan_session_lock;
+int rzi_lorawan_restore_public_network(void);
+int rzi_lorawan_restore_network_settings(void);
+bool rzi_lorawan_network_settings_valid(void);
+
 /* Caller serializes region access with lorawan_session_lock. */
 int rzi_lorawan_config_get_region(enum rzi_lorawan_region *region);
 int rzi_lorawan_config_set_region(enum rzi_lorawan_region region);
@@ -87,6 +101,8 @@ int rzi_lorawan_config_get_net_id(uint32_t *net_id);
 int rzi_lorawan_check_thread(void);
 /** Require an initialized backend; STARTING is not ready for service APIs. */
 int rzi_lorawan_check_ready(void);
+/** True once the service is ready and has finished processing activation. */
+bool rzi_lorawan_service_joined(void);
 /** An accepted join or joined session prevents exclusive radio tests. Lock-free. */
 bool rzi_lorawan_owns_session(void);
 void rzi_lorawan_note_class(enum rzi_lorawan_class device_class);
@@ -97,6 +113,9 @@ enum rzi_lorawan_uplink_mac_request {
 
 /** Read the optional MAC requests to schedule for an accepted uplink. */
 uint8_t rzi_lorawan_get_uplink_mac_requests(void);
+/** Install the stored OTAA credentials before opening the startup gate. */
+int rzi_lorawan_credentials_restore(void);
+
 /** Fill one backend join configuration from the stored credentials. */
 int rzi_lorawan_credentials_build_config(enum rzi_lorawan_region region,
 					 struct rzi_lorawan_join_config *config);

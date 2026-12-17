@@ -33,6 +33,24 @@ bool rzi_lorawan_usp_tx_pending(void);
 void rzi_lorawan_usp_uplink_accepted(enum rzi_lorawan_message_type type, uint32_t id);
 int usp_get_downlink(struct rzi_lorawan_downlink *downlink, uint8_t *data, uint8_t *remaining);
 
+/* Live modem parameters and radio configuration. */
+int usp_get_active_channel_mask(uint16_t *mask);
+int usp_get_tx_power(uint8_t *tx_power);
+int usp_get_rx_delay(bool join, bool second, uint32_t *delay_ms);
+int usp_get_rx2_data_rate(enum rzi_lorawan_data_rate *data_rate);
+int usp_get_rx2_frequency(uint32_t *frequency_hz);
+int usp_get_dev_nonce(uint16_t *dev_nonce);
+int usp_get_join_backoff_bypass(bool *enabled);
+int usp_set_join_backoff_bypass(bool enabled);
+int usp_get_public_network(bool *enabled);
+int usp_set_public_network(bool enabled);
+int usp_get_lbt(bool *enabled);
+int usp_set_lbt(bool enabled);
+int usp_get_lbt_rssi(int16_t *rssi_dbm);
+int usp_set_lbt_rssi(int16_t rssi_dbm);
+int usp_get_lbt_scan_time(uint32_t *time_ms);
+int usp_set_lbt_scan_time(uint32_t time_ms);
+
 /* Device class operations and modem notifications. */
 int usp_get_class(enum rzi_lorawan_class *device_class);
 int usp_set_class(enum rzi_lorawan_class device_class);

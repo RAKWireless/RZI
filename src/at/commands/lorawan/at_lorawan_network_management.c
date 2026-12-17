@@ -221,7 +221,8 @@ static int handle_txp(const struct rzi_at_request *request, void *user_data)
 	if (request->operation == RZI_AT_OP_READ) {
 		rc = rzi_lorawan_get_tx_power(&tx_power);
 		return rc != 0 ? rc
-			       : rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_TXP, "%u"), tx_power);
+			       : rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_TXP, "%d"),
+						      (int8_t)tx_power);
 	}
 	rc = rzi_at_lorawan_parse_long(request->argument, &parsed);
 	if (rc != 0 || parsed < 0 || parsed > 15) {
@@ -300,8 +301,8 @@ static int handle_lbt_rssi(const struct rzi_at_request *request, void *user_data
 			       : rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_LBTRSSI, "%d"), rssi);
 	}
 	rc = rzi_at_lorawan_parse_long(request->argument, &parsed);
-	if (rc != 0) {
-		return rc;
+	if (rc != 0 || parsed < INT16_MIN || parsed > INT16_MAX) {
+		return -RZI_ERR_INVALID;
 	}
 	rc = rzi_lorawan_set_lbt_rssi((int16_t)parsed);
 	return rc != 0 ? rc : rzi_at_respond_status(RZI_AT_STATUS_OK);
@@ -391,7 +392,7 @@ static const struct rzi_at_command commands[] = {
 	},
 	{
 		.name = RZI_ATCMD_TXP,
-		.help = "get or set the transmitting power",
+		.help = "read the next transmit power in dBm",
 		.allowed_operations = RZI_AT_ALLOW_READ | RZI_AT_ALLOW_WRITE,
 		.handler = handle_txp,
 	},

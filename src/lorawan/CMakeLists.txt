@@ -24,6 +24,7 @@ zephyr_library_sources_ifdef(
   backend/usp/lorawan_backend_usp.c
   backend/usp/lorawan_backend_usp_event.c
   backend/usp/lorawan_backend_usp_network.c
+  backend/usp/lorawan_backend_usp_radio.c
   backend/usp/lorawan_backend_usp_class.c
   backend/usp/lorawan_backend_usp_mac.c
   backend/usp/lorawan_backend_usp_multicast.c

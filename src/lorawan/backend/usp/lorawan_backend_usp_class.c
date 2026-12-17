@@ -6,7 +6,10 @@
  */
 
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/crc.h>
 
+#include "lorawan_backend_usp_lbm.h"
 #include "lorawan_backend_usp_priv.h"
 
 LOG_MODULE_DECLARE(rzi_lorawan, LOG_LEVEL_WRN);
@@ -19,10 +22,117 @@ enum rzi_lorawan_usp_class_b_status {
 };
 static enum rzi_lorawan_usp_class_b_status class_b_status;
 
+#ifdef CONFIG_LORA_BASICS_MODEM_CLASS_B
+#define STACK_ID RZI_LORAWAN_USP_STACK_ID
+
+static uint32_t beacons_at_reset;
+
+static int usp_get_beacon_data_rate(enum rzi_lorawan_data_rate *data_rate)
+{
+	int rc = rzi_lorawan_usp_lock();
+
+	if (rc != 0) {
+		return rc;
+	}
+	uint8_t dr = rzi_usp_lbm_beacon_dr(STACK_ID);
+
+	if (dr > RZI_LORAWAN_DR_15) {
+		return rzi_lorawan_usp_unlock(-RZI_ERR_INVALID);
+	}
+	*data_rate = (enum rzi_lorawan_data_rate)dr;
+	return rzi_lorawan_usp_unlock(0);
+}
+
+static int usp_get_beacon_frequency(uint32_t *frequency_hz)
+{
+	int rc = rzi_lorawan_usp_lock();
+
+	if (rc != 0) {
+		return rc;
+	}
+	uint32_t hz = rzi_usp_lbm_beacon_frequency(STACK_ID);
+
+	if (hz == 0) {
+		return rzi_lorawan_usp_unlock(-RZI_ERR_NO_DATA);
+	}
+	*frequency_hz = hz;
+	return rzi_lorawan_usp_unlock(0);
+}
+
+/* TS001 section 13.2. Each section has its own little-endian CRC.
+ * LBM's GW decoder includes the trailing CRC bytes in its calculation.
+ */
+static bool beacon_crc_valid(const uint8_t *data, size_t size)
+{
+	return crc16_itu_t(0, data, size - 2) == sys_get_le16(data + size - 2);
+}
+
+static int read_beacon(struct rzi_usp_beacon_frame *frame)
+{
+	static const uint8_t lengths[] = {19, 17, 19, 21, 23}; /* SF8 through SF12 */
+	int rc = rzi_lorawan_usp_lock();
+
+	if (rc != 0) {
+		return rc;
+	}
+	if (rzi_usp_lbm_beacon_count(STACK_ID) == beacons_at_reset ||
+	    !rzi_usp_lbm_beacon_frame(STACK_ID, frame)) {
+		return rzi_lorawan_usp_unlock(-RZI_ERR_NO_DATA);
+	}
+	rzi_lorawan_usp_unlock(0);
+	if (frame->sf < 8 || frame->sf > 12 ||
+	    (frame->size != lengths[frame->sf - 8] && frame->size != frame->sf - 1) ||
+	    !beacon_crc_valid(frame->data, frame->sf - 1)) {
+		return -RZI_ERR_NO_DATA;
+	}
+	return 0;
+}
+
+static int usp_get_beacon_time(uint32_t *gps_time)
+{
+	struct rzi_usp_beacon_frame frame;
+	int rc = read_beacon(&frame);
+
+	if (rc == 0) {
+		*gps_time = sys_get_le32(&frame.data[frame.sf - 7]);
+	}
+	return rc;
+}
+
+static int usp_get_beacon_gateway(struct rzi_lorawan_beacon_gateway *gateway)
+{
+	struct rzi_usp_beacon_frame frame;
+	int rc = read_beacon(&frame);
+
+	if (rc != 0) {
+		return rc;
+	}
+	size_t offset = frame.sf - 1;
+	const uint8_t *gw = &frame.data[offset];
+
+	if (frame.size == offset || !beacon_crc_valid(gw, frame.size - offset) || gw[0] > 3) {
+		return -RZI_ERR_NO_DATA;
+	}
+	/* InfoDesc 0..2 identify antennas, 3 carries NetID and GatewayID. */
+	*gateway = (struct rzi_lorawan_beacon_gateway){.has_coordinates = gw[0] < 3};
+	if (gateway->has_coordinates) {
+		gateway->latitude = sys_get_le24(&gw[1]);
+		gateway->longitude = sys_get_le24(&gw[4]);
+	} else {
+		gateway->net_id = sys_get_le24(&gw[1]);
+		gateway->gateway_id = sys_get_le24(&gw[4]);
+	}
+	return 0;
+}
+#endif
+
 /* Starting or leaving a session clears readiness without a Class B notification. */
 void rzi_lorawan_usp_reset_class(void)
 {
 	class_b_status = RZI_LORAWAN_USP_CLASS_B_NOT_SELECTED;
+#ifdef CONFIG_LORA_BASICS_MODEM_CLASS_B
+	beacons_at_reset = rzi_usp_lbm_beacon_count(STACK_ID);
+#endif
 }
 
 static enum rzi_lorawan_class_b_state class_b_state(void)
@@ -182,6 +292,12 @@ static int usp_stop_class_b(void)
 }
 
 const struct rzi_lorawan_class_b_ops usp_class_b_ops = {
+#ifdef CONFIG_LORA_BASICS_MODEM_CLASS_B
+	.get_beacon_frequency = usp_get_beacon_frequency,
+	.get_beacon_data_rate = usp_get_beacon_data_rate,
+	.get_beacon_time = usp_get_beacon_time,
+	.get_beacon_gateway = usp_get_beacon_gateway,
+#endif
 	.get_ping_slot_periodicity = usp_get_ping_slot,
 	.set_ping_slot_periodicity = usp_set_ping_slot,
 	.get_state = usp_get_class_b_state,

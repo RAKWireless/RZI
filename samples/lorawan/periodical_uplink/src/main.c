@@ -203,14 +203,19 @@ static const struct rzi_lorawan_callbacks callbacks = {
 
 static void uplink_work_handler(struct k_work *work)
 {
-	enum rzi_lorawan_state state;
 	uint8_t payload[sizeof(uplink_counter)];
+	bool joined;
 	int rc;
 
 	ARG_UNUSED(work);
 
 	/* The session may have ended while the work was pending. */
-	if (rzi_lorawan_get_state(&state) != 0 || state != RZI_LORAWAN_STATE_JOINED) {
+	rc = rzi_lorawan_is_joined(&joined);
+	if (rc != 0) {
+		LOG_ERR("Session query failed: %s", rzi_err_str(rc));
+		return;
+	}
+	if (!joined) {
 		return;
 	}
 

@@ -6,6 +6,8 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/ztest.h>
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/crc.h>
 
 #include <rzi/boot.h>
 #include <rzi/err.h>
@@ -22,6 +24,14 @@
 LOG_MODULE_REGISTER(usp, 0);
 K_MUTEX_DEFINE(rac_api_mutex);
 
+extern unsigned int session_clears;
+extern unsigned int appkey_calls;
+extern unsigned int deveui_calls;
+extern unsigned int joineui_calls;
+extern unsigned int nwkkey_calls;
+extern uint8_t modem_nwkkey[16];
+extern uint8_t modem_appkey[16];
+extern bool fail_next_nwkkey;
 extern bool fail_rx_open;
 extern unsigned int open_count;
 static bool radio_ready = true;
@@ -36,7 +46,9 @@ static smtc_modem_event_t modem_event;
 static smtc_modem_status_mask_t modem_status;
 static smtc_modem_return_code_t region_result = SMTC_MODEM_RC_OK;
 static unsigned int region_sets;
-static bool modem_join_backoff_bypass;
+/* Start enabled so a missing reset during backend initialization is observable. */
+static bool modem_join_backoff_bypass = true;
+static smtc_modem_return_code_t bypass_query_result = SMTC_MODEM_RC_OK;
 static smtc_modem_class_t modem_class;
 static bool queue_startup_event = true;
 static smtc_modem_event_type_t startup_type = SMTC_MODEM_EVENT_RESET;
@@ -141,6 +153,13 @@ static void inject_modem_event(smtc_modem_event_t event)
 	rzi_usp_unlock();
 }
 
+smtc_modem_return_code_t smtc_modem_get_join_duty_cycle_backoff_bypass(uint8_t stack, bool *enable)
+{
+	zassert_equal(stack, RZI_LORAWAN_USP_STACK_ID);
+	*enable = modem_join_backoff_bypass;
+	return bypass_query_result;
+}
+
 smtc_modem_return_code_t smtc_modem_set_join_duty_cycle_backoff_bypass(uint8_t stack, bool enable)
 {
 	zassert_equal(stack, RZI_LORAWAN_USP_STACK_ID);
@@ -213,7 +232,10 @@ static void capture_event_type(const struct rzi_lorawan_event *event, void *unus
 static void assert_services_not_ready(void)
 {
 	enum rzi_lorawan_region region;
+	bool bypass = true;
 
+	zassert_equal(rzi_lorawan_get_join_backoff_bypass(&bypass), -RZI_ERR_NOT_READY);
+	zassert_true(bypass);
 	zassert_false(rzi_usp_is_ready());
 	zassert_equal(rzi_lora_set_modulation(RZI_LORA_MOD_LORA), -RZI_ERR_NOT_READY);
 	zassert_equal(rzi_lorawan_set_region(RZI_LORAWAN_REGION_US_915), -RZI_ERR_NOT_READY);
@@ -226,6 +248,7 @@ ZTEST(rzi_usp_platform, test_backend_initialization_failures_can_be_retried)
 {
 	const struct rzi_lorawan_callbacks callbacks = {.on_event = capture_event_type};
 	struct rzi_lora_config config;
+	bool bypass = true;
 	const char *before_init;
 	const char *after_init;
 	char expected[40];
@@ -303,7 +326,8 @@ ZTEST(rzi_usp_platform, test_backend_initialization_failures_can_be_retried)
 	zassert_equal(open_count, 2);
 	zassert_equal(region_sets, 2);
 	zassert_false(rzi_lora_receive_active());
-	zassert_false(modem_join_backoff_bypass);
+	zassert_ok(rzi_lorawan_get_join_backoff_bypass(&bypass));
+	zassert_false(bypass);
 	zassert_ok(rzi_lorawan_set_join_backoff_bypass(true));
 	zassert_ok(rzi_lora_set_modulation(RZI_LORA_MOD_FSK));
 	if (IS_ENABLED(TEST_P2P_FIRST)) {
@@ -314,7 +338,8 @@ ZTEST(rzi_usp_platform, test_backend_initialization_failures_can_be_retried)
 	zassert_equal(modem_calls, 4);
 	zassert_equal(open_count, 2);
 	zassert_equal(region_sets, 2);
-	zassert_true(modem_join_backoff_bypass);
+	zassert_ok(rzi_lorawan_get_join_backoff_bypass(&bypass));
+	zassert_true(bypass);
 	/* A subsequent event confirms the dispatcher did not replay startup events. */
 	inject_modem_event((smtc_modem_event_t){.event_type = SMTC_MODEM_EVENT_RESET});
 	inject_modem_event((smtc_modem_event_t){.event_type = SMTC_MODEM_EVENT_TEST_MODE});
@@ -364,14 +389,344 @@ bool rzi_usp_lbm_join_running(uint8_t stack_id)
 	return attempt_running;
 }
 
+extern struct rzi_usp_beacon_frame modem_beacon;
+extern uint32_t modem_beacon_count;
+extern uint32_t modem_beacon_freq;
+
+ZTEST(rzi_usp_platform, test_join_backoff_bypass_reads_modem)
+{
+	bool enabled = false;
+
+	zassert_equal(rzi_lorawan_get_join_backoff_bypass(NULL), -RZI_ERR_INVALID);
+	zassert_ok(rzi_lorawan_set_join_backoff_bypass(true));
+	zassert_ok(rzi_lorawan_get_join_backoff_bypass(&enabled));
+	zassert_true(enabled);
+	zassert_ok(rzi_lorawan_set_join_backoff_bypass(false));
+	zassert_ok(rzi_lorawan_get_join_backoff_bypass(&enabled));
+	zassert_false(enabled);
+
+	/* No RZI setter call when the modem changes the switch itself. */
+	modem_join_backoff_bypass = true;
+	bypass_query_result = SMTC_MODEM_RC_BUSY;
+	zassert_equal(rzi_lorawan_get_join_backoff_bypass(&enabled), -RZI_ERR_BUSY);
+	zassert_false(enabled);
+	bypass_query_result = SMTC_MODEM_RC_OK;
+	zassert_ok(rzi_lorawan_get_join_backoff_bypass(&enabled));
+	zassert_true(enabled);
+	zassert_ok(rzi_lorawan_set_join_backoff_bypass(false));
+}
+
+ZTEST(rzi_usp_platform, test_beacon_readback)
+{
+	/* SF9 layout with the two CRCs computed independently. */
+	static const uint8_t frame[] = {
+		0, 0, 0xcc, 2, 0, 0, 0xf6, 0x92, 0, 0, 0x20, 1, 3, 0x81, 0, 0xf9, 0x0f,
+	};
+	uint32_t value = 101;
+	enum rzi_lorawan_data_rate dr;
+	struct rzi_lorawan_beacon_gateway gw;
+
+	zassert_ok(rzi_init());
+	zassert_ok(rzi_lorawan_get_beacon_data_rate(&dr));
+	zassert_equal(dr, RZI_LORAWAN_DR_3);
+	zassert_ok(rzi_lorawan_get_beacon_frequency(&value));
+	zassert_equal(value, 869525000);
+	modem_beacon_freq = 0;
+	zassert_equal(rzi_lorawan_get_beacon_frequency(&value), -RZI_ERR_NO_DATA);
+	zassert_equal(value, 869525000);
+	modem_beacon_freq = 869525000;
+	zassert_equal(rzi_lorawan_get_beacon_time(&value), -RZI_ERR_NO_DATA);
+	zassert_equal(rzi_lorawan_get_beacon_gateway(&gw), -RZI_ERR_NO_DATA);
+	memcpy(modem_beacon.data, frame, sizeof(frame));
+	modem_beacon.size = sizeof(frame);
+	modem_beacon.sf = 9;
+	modem_beacon_count++;
+	zassert_ok(rzi_lorawan_get_beacon_time(&value));
+	zassert_equal(value, 716);
+	zassert_ok(rzi_lorawan_get_beacon_gateway(&gw));
+	zassert_true(gw.has_coordinates);
+	zassert_equal(gw.latitude, 0x012000);
+	zassert_equal(gw.longitude, 0x008103);
+	zassert_equal(gw.net_id, 0);
+
+	modem_beacon.data[8] = 3;
+	zassert_equal(rzi_lorawan_get_beacon_gateway(&gw), -RZI_ERR_NO_DATA);
+	zassert_true(gw.has_coordinates);
+	zassert_ok(rzi_lorawan_get_beacon_time(&value));
+	sys_put_le16(crc16_itu_t(0, &modem_beacon.data[8], 7), &modem_beacon.data[15]);
+	zassert_ok(rzi_lorawan_get_beacon_gateway(&gw));
+	zassert_false(gw.has_coordinates);
+	zassert_equal(gw.net_id, 0x012000);
+	zassert_equal(gw.gateway_id, 0x008103);
+	zassert_equal(gw.latitude, 0);
+	modem_beacon.data[8] = 4;
+	sys_put_le16(crc16_itu_t(0, &modem_beacon.data[8], 7), &modem_beacon.data[15]);
+	zassert_equal(rzi_lorawan_get_beacon_gateway(&gw), -RZI_ERR_NO_DATA);
+	modem_beacon.data[2] ^= 1;
+	zassert_equal(rzi_lorawan_get_beacon_time(&value), -RZI_ERR_NO_DATA);
+	zassert_equal(value, 716);
+	modem_beacon.data[2] ^= 1;
+	modem_beacon.size = 4;
+	zassert_equal(rzi_lorawan_get_beacon_time(&value), -RZI_ERR_NO_DATA);
+	modem_beacon.size = sizeof(frame);
+	zassert_ok(rzi_lorawan_backend.base.leave());
+	zassert_equal(rzi_lorawan_get_beacon_time(&value), -RZI_ERR_NO_DATA);
+}
+
+extern uint8_t modem_rx_delay_s;
+extern uint8_t modem_rx2_dr;
+extern uint16_t modem_nonce;
+
+ZTEST(rzi_usp_platform, test_lbm_receive_windows_power_and_nonce)
+{
+	uint32_t value;
+	enum rzi_lorawan_data_rate dr;
+	uint8_t power;
+	uint16_t nonce;
+
+	zassert_ok(rzi_init());
+	zassert_ok(rzi_lorawan_get_tx_power(&power));
+	zassert_equal((int8_t)power, -2);
+	for (int i = 0; i < 2; i++) {
+		zassert_ok(rzi_lorawan_get_dev_nonce(&nonce));
+		zassert_equal(nonce, 0);
+	}
+	modem_nonce = UINT16_MAX;
+	zassert_ok(rzi_lorawan_get_dev_nonce(&nonce));
+	zassert_equal(nonce, UINT16_MAX);
+	zassert_ok(rzi_lorawan_clear_settings());
+	zassert_ok(rzi_lorawan_get_dev_nonce(&nonce));
+	zassert_equal(nonce, UINT16_MAX);
+	zassert_equal(modem_nonce, UINT16_MAX);
+	zassert_ok(rzi_lorawan_get_rx1_delay(&value));
+	zassert_equal(value, 3000);
+	modem_rx_delay_s = 7;
+	zassert_ok(rzi_lorawan_get_rx2_delay(&value));
+	zassert_equal(value, 8000);
+	zassert_ok(rzi_lorawan_get_join_accept_delay1(&value));
+	zassert_equal(value, 5000);
+	zassert_ok(rzi_lorawan_get_join_accept_delay2(&value));
+	zassert_equal(value, 6000);
+	zassert_ok(rzi_lorawan_get_rx2_frequency(&value));
+	zassert_equal(value, 923300000);
+	zassert_ok(rzi_lorawan_get_rx2_data_rate(&dr));
+	zassert_equal(dr, RZI_LORAWAN_DR_8);
+	modem_rx2_dr = 16;
+	zassert_equal(rzi_lorawan_get_rx2_data_rate(&dr), -RZI_ERR_INVALID);
+	zassert_equal(dr, RZI_LORAWAN_DR_8);
+	modem_rx2_dr = 8;
+	zassert_equal(rzi_lorawan_get_tx_power(NULL), -RZI_ERR_INVALID);
+	zassert_equal(rzi_lorawan_get_rx1_delay(NULL), -RZI_ERR_INVALID);
+	zassert_equal(rzi_lorawan_get_join_accept_delay2(NULL), -RZI_ERR_INVALID);
+	zassert_equal(rzi_lorawan_get_rx2_frequency(NULL), -RZI_ERR_INVALID);
+	zassert_equal(rzi_lorawan_get_dev_nonce(NULL), -RZI_ERR_INVALID);
+}
+
+extern unsigned int lbt_writes;
+extern unsigned int fail_lbt_read;
+
+ZTEST(rzi_usp_platform, test_network_parameters_survive_lbt_toggle)
+{
+	bool enabled;
+	int16_t threshold;
+	uint32_t ms;
+	uint32_t bw;
+
+	zassert_ok(rzi_init());
+	zassert_ok(rzi_lorawan_set_public_network(false));
+	zassert_ok(rzi_lorawan_get_public_network(&enabled));
+	zassert_false(enabled);
+	zassert_ok(rzi_lorawan_set_public_network(true));
+	zassert_ok(rzi_lorawan_set_lbt_rssi(-95));
+	zassert_ok(rzi_lorawan_set_lbt_scan_time(11));
+	unsigned int writes = lbt_writes;
+
+	zassert_ok(rzi_lorawan_set_lbt(true));
+	zassert_ok(rzi_lorawan_get_lbt(&enabled));
+	zassert_true(enabled);
+	zassert_ok(rzi_lorawan_set_lbt(false));
+	/* Fail the snapshot and the read-modify-write independently. */
+	fail_lbt_read = 1;
+	zassert_equal(rzi_lorawan_set_lbt_rssi(-77), -RZI_ERR_IO);
+	fail_lbt_read = 2;
+	zassert_equal(rzi_lorawan_set_lbt_rssi(-78), -RZI_ERR_IO);
+	fail_lbt_read = 2;
+	zassert_equal(rzi_lorawan_set_lbt_scan_time(7), -RZI_ERR_IO);
+	zassert_equal(lbt_writes, writes);
+	zassert_equal(smtc_modem_lbt_get_parameters(0, &ms, &threshold, &bw), SMTC_MODEM_RC_OK);
+	zassert_equal(ms, 11);
+	zassert_equal(threshold, -95);
+	zassert_equal(bw, 125000);
+}
+
+extern uint8_t modem_dev_eui[8];
+extern uint8_t modem_join_eui[8];
+extern smtc_modem_region_t modem_read_region;
+extern bool fail_modem_read;
+
+extern bool modem_otaa;
+extern uint32_t modem_net_id;
+extern uint8_t modem_channels[9];
+
+ZTEST(rzi_usp_platform, test_live_net_id)
+{
+	uint32_t id = 0;
+
+	zassert_ok(rzi_init());
+	zassert_ok(rzi_lorawan_set_net_id(0x112233));
+	modem_status = 0;
+	modem_otaa = true;
+	modem_net_id = 0xabcdef;
+	zassert_ok(rzi_lorawan_get_net_id(&id));
+	zassert_equal(id, 0x112233);
+	modem_status = SMTC_MODEM_STATUS_JOINED;
+	zassert_ok(rzi_lorawan_get_net_id(&id));
+	zassert_equal(id, 0xabcdef);
+	modem_net_id = 0;
+	zassert_ok(rzi_lorawan_get_net_id(&id));
+	zassert_equal(id, 0);
+	status_result = SMTC_MODEM_RC_FAIL;
+	zassert_equal(rzi_lorawan_get_net_id(&id), -RZI_ERR_IO);
+	zassert_equal(id, 0);
+	status_result = SMTC_MODEM_RC_OK;
+	modem_otaa = false;
+	zassert_ok(rzi_lorawan_get_net_id(&id));
+	zassert_equal(id, 0x112233);
+	modem_status = 0;
+}
+
+ZTEST(rzi_usp_platform, test_live_identity_and_region)
+{
+	const uint8_t saved[8] = {0x11};
+	uint8_t out[8];
+	enum rzi_lorawan_region region;
+
+	zassert_ok(rzi_init());
+	zassert_ok(rzi_lorawan_clear_settings());
+	zassert_equal(rzi_lorawan_get_dev_eui(out, sizeof(out)), -RZI_ERR_NO_DATA);
+	zassert_equal(rzi_lorawan_get_app_eui(out, sizeof(out)), -RZI_ERR_NO_DATA);
+	zassert_ok(rzi_lorawan_set_dev_eui(saved, sizeof(saved)));
+	zassert_ok(rzi_lorawan_set_app_eui(saved, sizeof(saved)));
+	modem_dev_eui[0] = 0x22;
+	modem_join_eui[0] = 0x33;
+	modem_read_region = SMTC_MODEM_REGION_AU_915;
+	zassert_ok(rzi_lorawan_get_dev_eui(out, sizeof(out)));
+	zassert_mem_equal(out, modem_dev_eui, sizeof(out));
+	zassert_ok(rzi_lorawan_get_app_eui(out, sizeof(out)));
+	zassert_mem_equal(out, modem_join_eui, sizeof(out));
+	zassert_ok(rzi_lorawan_get_region(&region));
+	zassert_equal(region, RZI_LORAWAN_REGION_AU_915);
+
+	/* Even a failing modem that touched its output cannot leak a partial result. */
+	memcpy(out, saved, sizeof(out));
+	modem_read_region = SMTC_MODEM_REGION_EU_868;
+	fail_modem_read = true;
+	zassert_equal(rzi_lorawan_get_dev_eui(out, sizeof(out)), -RZI_ERR_IO);
+	zassert_equal(rzi_lorawan_get_app_eui(out, sizeof(out)), -RZI_ERR_IO);
+	zassert_mem_equal(out, saved, sizeof(out));
+	zassert_equal(rzi_lorawan_get_region(&region), -RZI_ERR_IO);
+	fail_modem_read = false;
+	modem_read_region = (smtc_modem_region_t)UINT8_MAX;
+	zassert_equal(rzi_lorawan_get_region(&region), -RZI_ERR_NOT_SUPPORTED);
+	zassert_equal(region, RZI_LORAWAN_REGION_AU_915);
+	modem_read_region = SMTC_MODEM_REGION_EU_868;
+	zassert_ok(rzi_lorawan_clear_settings());
+	zassert_ok(rzi_lorawan_set_dev_eui(saved, sizeof(saved)));
+}
+
+ZTEST(rzi_usp_platform, test_independent_otaa_updates)
+{
+	const uint8_t dev[8] = {1};
+	const uint8_t join[8] = {2};
+	const uint8_t app[16] = {3};
+	const uint8_t gen[16] = {4};
+	const uint8_t next[16] = {5};
+	uint8_t out[16];
+
+	zassert_ok(rzi_init());
+	zassert_ok(rzi_lorawan_clear_settings());
+	deveui_calls = joineui_calls = appkey_calls = nwkkey_calls = 0;
+	zassert_ok(rzi_lorawan_set_dev_eui(dev, sizeof(dev)));
+	zassert_equal(deveui_calls, 1);
+	zassert_equal(joineui_calls + appkey_calls + nwkkey_calls, 0);
+	zassert_ok(rzi_lorawan_set_app_eui(join, sizeof(join)));
+	zassert_ok(rzi_lorawan_set_app_eui(join, sizeof(join)));
+	zassert_equal(joineui_calls, 1);
+	zassert_mem_equal(modem_join_eui, join, sizeof(join));
+	zassert_equal(appkey_calls + nwkkey_calls, 0);
+	zassert_ok(rzi_lorawan_set_app_key(app, sizeof(app)));
+	zassert_equal(nwkkey_calls, 1);
+	zassert_equal(appkey_calls, 1);
+	zassert_mem_equal(modem_nwkkey, app, sizeof(app));
+	zassert_mem_equal(modem_appkey, app, sizeof(app));
+
+	memcpy(out, next, sizeof(out));
+	zassert_equal(rzi_lorawan_get_nwk_key(NULL, sizeof(out)), -RZI_ERR_INVALID);
+	zassert_equal(rzi_lorawan_set_nwk_key(next, sizeof(next) - 1), -RZI_ERR_INVALID);
+	zassert_equal(rzi_lorawan_set_nwk_key(next, sizeof(next)), -RZI_ERR_NOT_SUPPORTED);
+	zassert_equal(rzi_lorawan_get_nwk_key(out, sizeof(out)), -RZI_ERR_NOT_SUPPORTED);
+	zassert_mem_equal(out, next, sizeof(out));
+	zassert_equal(nwkkey_calls + appkey_calls, 2);
+	zassert_ok(rzi_lorawan_get_app_key(out, sizeof(out)));
+	zassert_mem_equal(out, app, sizeof(app));
+
+	zassert_ok(rzi_lorawan_set_gen_app_key(gen, sizeof(gen)));
+	zassert_equal(nwkkey_calls, 1);
+	zassert_equal(appkey_calls, 2);
+	zassert_ok(rzi_lorawan_set_app_key(next, sizeof(next)));
+	zassert_equal(nwkkey_calls, 2);
+	zassert_equal(appkey_calls, 2);
+	zassert_mem_equal(modem_nwkkey, next, sizeof(next));
+	zassert_mem_equal(modem_appkey, gen, sizeof(gen));
+	zassert_equal(deveui_calls, 1);
+	zassert_equal(joineui_calls, 1);
+	zassert_ok(rzi_lorawan_clear_settings());
+}
+
+ZTEST(rzi_usp_platform, test_otaa_partial_key_failure)
+{
+	const uint8_t old_key[16] = {0x45};
+	const uint8_t new_key[16] = {0x67};
+	uint8_t stored[16];
+
+	zassert_ok(rzi_init());
+	zassert_ok(rzi_lorawan_clear_settings());
+	zassert_ok(rzi_lorawan_set_app_key(old_key, sizeof(old_key)));
+	zassert_mem_equal(modem_appkey, old_key, sizeof(old_key));
+	unsigned int dev_before = deveui_calls;
+	unsigned int join_before = joineui_calls;
+
+	fail_next_nwkkey = true;
+	zassert_not_equal(rzi_lorawan_set_app_key(new_key, sizeof(new_key)), 0);
+	zassert_false(fail_next_nwkkey);
+	zassert_equal(deveui_calls, dev_before);
+	zassert_equal(joineui_calls, join_before);
+	zassert_mem_equal(modem_nwkkey, old_key, sizeof(old_key));
+	zassert_mem_equal(modem_appkey, old_key, sizeof(old_key));
+	zassert_ok(rzi_lorawan_get_app_key(stored, sizeof(stored)));
+	zassert_mem_equal(stored, old_key, sizeof(old_key));
+
+	unsigned int before = session_clears;
+	const uint8_t zeros[16] = {0};
+
+	zassert_ok(rzi_lorawan_clear_settings());
+	zassert_equal(session_clears, before + 1);
+	zassert_mem_equal(modem_appkey, zeros, sizeof(zeros));
+	zassert_equal(rzi_lorawan_get_app_key(stored, sizeof(stored)), -RZI_ERR_NO_DATA);
+	zassert_ok(rzi_lorawan_set_app_key(old_key, sizeof(old_key)));
+}
+
 ZTEST(rzi_usp_platform, test_join_cancellation_windows)
 {
 	const struct rzi_lorawan_join_config config = {.activation = RZI_LORAWAN_ACTIVATION_OTAA};
 	unsigned int before = leave_calls;
 
 	begin_capture();
+	unsigned int keys_before_join = appkey_calls;
+
 	/* A scheduled first attempt has not entered the supervisor yet. */
 	zassert_ok(rzi_lorawan_backend.base.join(&config));
+	zassert_equal(appkey_calls, keys_before_join);
 	zassert_ok(rzi_lorawan_backend.base.leave());
 	zassert_equal(leave_calls, before + 1);
 

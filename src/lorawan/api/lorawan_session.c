@@ -27,11 +27,23 @@ int rzi_lorawan_get_net_id(uint32_t *net_id)
 		return rc != 0 ? rc : -RZI_ERR_INVALID;
 	}
 	ops = session_ops();
-	if (rzi_lorawan_is_joined(&joined) == 0 && joined && ops != NULL &&
-	    ops->get_net_id != NULL) {
-		rc = ops->get_net_id(net_id);
-		if (rc == 0) {
-			return 0;
+	if (ops != NULL && ops->get_net_id != NULL) {
+		rc = rzi_lorawan_is_joined(&joined);
+		if (rc != 0 && rc != -RZI_ERR_NOT_READY) {
+			return rc;
+		}
+		if (rc == 0 && joined) {
+			uint32_t active;
+
+			rc = ops->get_net_id(&active);
+			if (rc == 0) {
+				*net_id = active;
+				return 0;
+			}
+			if (rc != -RZI_ERR_NO_DATA && rc != -RZI_ERR_NOT_SUPPORTED &&
+			    rc != -RZI_ERR_NOT_JOINED) {
+				return rc;
+			}
 		}
 	}
 	return rzi_lorawan_config_get_net_id(net_id);
@@ -53,19 +65,4 @@ int rzi_lorawan_get_dev_nonce(uint16_t *dev_nonce)
 		return -RZI_ERR_NOT_SUPPORTED;
 	}
 	return ops->get_dev_nonce(dev_nonce);
-}
-
-int rzi_lorawan_set_dev_nonce(uint16_t dev_nonce)
-{
-	const struct rzi_lorawan_session_ops *ops;
-	int rc = rzi_lorawan_check_ready();
-
-	if (rc != 0) {
-		return rc;
-	}
-	ops = session_ops();
-	if (ops == NULL || ops->set_dev_nonce == NULL) {
-		return -RZI_ERR_NOT_SUPPORTED;
-	}
-	return ops->set_dev_nonce(dev_nonce);
 }

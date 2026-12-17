@@ -32,7 +32,7 @@ LOG_MODULE_REGISTER(rzi_lorawan, LOG_LEVEL_WRN);
  * Serialize join, leave and uplink submission with session configuration.
  * Also protects the prejoin batch, its result and the last downlink metrics.
  */
-static K_MUTEX_DEFINE(lorawan_session_lock);
+K_MUTEX_DEFINE(lorawan_session_lock);
 
 /* One wakeup lets the dispatcher drain all queued events. */
 static K_SEM_DEFINE(lorawan_dispatch_wakeup, 0, 1);
@@ -533,6 +533,10 @@ static void dispatch_downlinks(struct rzi_lorawan_backend_event *event)
 	uint8_t data[RZI_LORAWAN_MAX_PAYLOAD];
 	uint8_t remaining;
 
+	if (rzi_lorawan_backend.base.get_downlink == NULL) {
+		LOG_ERR("Backend signaled DOWNDATA without get_downlink");
+		return;
+	}
 	do {
 		int rc = rzi_lorawan_backend.base.get_downlink(&result->downlink, data, &remaining);
 
@@ -567,7 +571,7 @@ static void dispatcher(void *unused1, void *unused2, void *unused3)
 K_THREAD_DEFINE(rzi_lorawan_dispatcher, CONFIG_RZI_LORAWAN_DISPATCHER_STACK_SIZE, dispatcher, NULL,
 		NULL, NULL, CONFIG_RZI_LORAWAN_DISPATCHER_PRIORITY, 0, 0);
 
-/* --- Thread context and public service state ------------------------------ */
+/* --- Thread context and service readiness --------------------------------- */
 
 int rzi_lorawan_check_thread(void)
 {
@@ -584,31 +588,9 @@ int rzi_lorawan_check_ready(void)
 	return rzi_radio_services_ready() ? 0 : -RZI_ERR_NOT_READY;
 }
 
-int rzi_lorawan_get_state(enum rzi_lorawan_state *state)
+bool rzi_lorawan_service_joined(void)
 {
-	if (state == NULL) {
-		return -RZI_ERR_INVALID;
-	}
-	if (!rzi_radio_services_ready()) {
-		*state = RZI_LORAWAN_STATE_NOT_READY;
-		return 0;
-	}
-	switch (get_service_state()) {
-	case RZI_LORAWAN_PHASE_STOPPED:
-	case RZI_LORAWAN_PHASE_STARTING:
-		*state = RZI_LORAWAN_STATE_NOT_READY;
-		break;
-	case RZI_LORAWAN_PHASE_READY:
-	case RZI_LORAWAN_PHASE_JOINING:
-		*state = RZI_LORAWAN_STATE_NOT_JOINED;
-		break;
-	case RZI_LORAWAN_PHASE_JOINED:
-		*state = RZI_LORAWAN_STATE_JOINED;
-		break;
-	default:
-		return -RZI_ERR_INVALID_STATE;
-	}
-	return 0;
+	return rzi_radio_services_ready() && get_service_state() == RZI_LORAWAN_PHASE_JOINED;
 }
 
 /* --- Configuration and backend requirements ------------------------------- */
@@ -645,11 +627,16 @@ int rzi_lorawan_set_region(enum rzi_lorawan_region region)
 		rc = base->set_region(region);
 	}
 	if (rc == 0) {
-		rc = rzi_lorawan_config_set_region(region);
+		/* LBM selects the public sync word whenever it applies a region. */
+		rc = rzi_lorawan_restore_public_network();
+		if (rc == 0) {
+			rc = rzi_lorawan_config_set_region(region);
+		}
 		if (rc == 0) {
 			configured_region = region;
 			region_config_valid = true;
-		} else if (base->set_region(configured_region) != 0) {
+		} else if (base->set_region(configured_region) != 0 ||
+			   rzi_lorawan_restore_public_network() != 0) {
 			/* Fail closed until a later set_region reconciles both values. */
 			region_config_valid = false;
 			rc = -RZI_ERR_IO;
@@ -657,19 +644,6 @@ int rzi_lorawan_set_region(enum rzi_lorawan_region region)
 	}
 	k_mutex_unlock(&lorawan_session_lock);
 	return rc;
-}
-
-int rzi_lorawan_set_join_backoff_bypass(bool enabled)
-{
-	int rc = rzi_lorawan_check_ready();
-
-	if (rc != 0) {
-		return rc;
-	}
-	if (!rzi_lorawan_backend.base.set_join_backoff_bypass) {
-		return -RZI_ERR_NOT_SUPPORTED;
-	}
-	return rzi_lorawan_backend.base.set_join_backoff_bypass(enabled);
 }
 
 static __maybe_unused bool capability_matches(uint32_t capability, const void *ops)
@@ -681,7 +655,12 @@ static void check_backend_contract(void)
 {
 	const struct rzi_lorawan_prejoin_ops *prejoin __maybe_unused = rzi_lorawan_backend.prejoin;
 	const struct rzi_lorawan_network_ops *net __maybe_unused = rzi_lorawan_backend.network;
+	const struct rzi_lorawan_credentials_ops *creds __maybe_unused =
+		rzi_lorawan_backend.credentials;
 
+	__ASSERT(creds == NULL || creds->clear_credentials == NULL ||
+			 creds->set_otaa_credentials != NULL,
+		 "clearing credentials requires OTAA rollback support");
 	__ASSERT(prejoin == NULL || prejoin->get_region_data_rates != NULL,
 		 "prejoin ops must provide regional data rates");
 	__ASSERT(prejoin == NULL || net == NULL || net->get_enabled_data_rates != NULL ||
@@ -729,6 +708,12 @@ int rzi_lorawan_prepare(void)
 	configured_region = region;
 	region_config_valid = true;
 	rc = rzi_lorawan_backend.base.is_joined(&joined);
+	if (rc == 0 && !joined) {
+		rc = rzi_lorawan_credentials_restore();
+	}
+	if (rc == 0) {
+		rc = rzi_lorawan_restore_network_settings();
+	}
 	if (rc != 0) {
 		transition_state(RZI_LORAWAN_PHASE_STOPPED);
 		k_mutex_unlock(&lorawan_session_lock);
@@ -759,7 +744,7 @@ int rzi_lorawan_join(void)
 
 	k_mutex_lock(&lorawan_session_lock, K_FOREVER);
 	rc = rzi_lorawan_check_ready();
-	if (rc == 0 && !region_config_valid) {
+	if (rc == 0 && (!region_config_valid || !rzi_lorawan_network_settings_valid())) {
 		rc = -RZI_ERR_NOT_READY;
 	}
 	if (rc == 0 && get_service_state() != RZI_LORAWAN_PHASE_READY) {
@@ -830,6 +815,9 @@ static int check_joined(void)
 
 	if (rc != 0) {
 		return rc;
+	}
+	if (!rzi_lorawan_network_settings_valid()) {
+		return -RZI_ERR_NOT_READY;
 	}
 	rc = rzi_lorawan_backend.base.is_joined(&joined);
 	if (rc != 0) {
@@ -966,6 +954,7 @@ uint32_t rzi_lorawan_get_capabilities(void)
 
 int rzi_lorawan_get_region(enum rzi_lorawan_region *region)
 {
+	enum rzi_lorawan_region actual;
 	int rc = rzi_lorawan_check_thread();
 
 	if (rc != 0) {
@@ -976,12 +965,16 @@ int rzi_lorawan_get_region(enum rzi_lorawan_region *region)
 	}
 	k_mutex_lock(&lorawan_session_lock, K_FOREVER);
 	if (get_service_state() == RZI_LORAWAN_PHASE_STOPPED) {
-		rc = rzi_lorawan_config_get_region(&configured_region);
-	} else if (!region_config_valid) {
+		rc = rzi_lorawan_config_get_region(&actual);
+	} else if (!region_config_valid || get_service_state() == RZI_LORAWAN_PHASE_STARTING) {
 		rc = -RZI_ERR_NOT_READY;
+	} else if (rzi_lorawan_backend.base.get_region != NULL) {
+		rc = rzi_lorawan_backend.base.get_region(&actual);
+	} else {
+		actual = configured_region;
 	}
 	if (rc == 0) {
-		*region = configured_region;
+		*region = actual;
 	}
 	k_mutex_unlock(&lorawan_session_lock);
 	return rc;
@@ -989,6 +982,7 @@ int rzi_lorawan_get_region(enum rzi_lorawan_region *region)
 
 int rzi_lorawan_get_class(enum rzi_lorawan_class *device_class)
 {
+	enum rzi_lorawan_class current;
 	int rc = rzi_lorawan_check_ready();
 
 	if (rc != 0) {
@@ -997,20 +991,27 @@ int rzi_lorawan_get_class(enum rzi_lorawan_class *device_class)
 	if (device_class == NULL) {
 		return -RZI_ERR_INVALID;
 	}
-	if (rzi_lorawan_backend.base.get_class != NULL) {
-		rc = rzi_lorawan_backend.base.get_class(device_class);
+
+	k_mutex_lock(&lorawan_session_lock, K_FOREVER);
+	if (rzi_lorawan_backend.prejoin && get_service_state() != RZI_LORAWAN_PHASE_JOINED) {
+		/* Reading a staged class must not apply it or take the Class C power lock. */
+		*device_class = (prejoin.requested & BIT(RZI_LORAWAN_PREJOIN_CLASS))
+					? prejoin.values[RZI_LORAWAN_PREJOIN_CLASS]
+					: RZI_LORAWAN_CLASS_A;
+	} else if (rzi_lorawan_backend.base.get_class == NULL) {
+		*device_class = configured_class;
+	} else {
+		rc = rzi_lorawan_backend.base.get_class(&current);
 		if (rc == 0) {
-			rzi_lorawan_note_class(*device_class);
-			return 0;
-		}
-		if (rc != -RZI_ERR_NOT_SUPPORTED) {
-			return rc;
+			note_class_locked(current);
+			*device_class = current;
+		} else if (rc == -RZI_ERR_NOT_SUPPORTED) {
+			*device_class = configured_class;
+			rc = 0;
 		}
 	}
-	k_mutex_lock(&lorawan_session_lock, K_FOREVER);
-	*device_class = configured_class;
 	k_mutex_unlock(&lorawan_session_lock);
-	return 0;
+	return rc;
 }
 
 /* --- Last downlink measurements ------------------------------------------- */

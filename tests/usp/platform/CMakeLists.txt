@@ -22,10 +22,15 @@ target_sources(app PRIVATE
   ../../../src/lorawan/lorawan_settings.c
   ../../../src/lorawan/api/lorawan_channel.c
   ../../../src/lorawan/api/lorawan_config.c
+  ../../../src/lorawan/api/lorawan_network.c
+  ../../../src/lorawan/api/lorawan_session.c
+  ../../../src/lorawan/api/lorawan_class_b.c
   ../../../src/lorawan/api/lorawan_credentials.c
   ../../../src/lorawan/api/lorawan_mac_commands.c
   ../../../src/lorawan/backend/usp/lorawan_backend_usp.c
   ../../../src/lorawan/backend/usp/lorawan_backend_usp_event.c
+  ../../../src/lorawan/backend/usp/lorawan_backend_usp_radio.c
+  ../../../src/lorawan/backend/usp/lorawan_backend_usp_session.c
   ../../../src/lorawan/backend/usp/lorawan_backend_usp_class.c
   ../../../src/lorawan/backend/usp/lorawan_backend_usp_mac.c
 )

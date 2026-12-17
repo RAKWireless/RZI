@@ -85,6 +85,20 @@ static int fake_init(enum rzi_lorawan_region region, rzi_lorawan_event_sink_t si
 	return 0;
 }
 
+static int fake_set_otaa(const struct rzi_lorawan_join_otaa *otaa, uint8_t fields)
+{
+	ARG_UNUSED(otaa);
+	ARG_UNUSED(fields);
+	return atomic_get(&joined) ? -RZI_ERR_BUSY : 0;
+}
+
+static int fake_clear_credentials(void)
+{
+	const struct rzi_lorawan_join_otaa empty = {0};
+
+	return fake_set_otaa(&empty, RZI_OTAA_ALL);
+}
+
 static int fake_join(const struct rzi_lorawan_join_config *config)
 {
 	const struct rzi_lorawan_backend_event event = {
@@ -140,6 +154,11 @@ static int fake_false(bool *value)
 	return 0;
 }
 
+static const struct rzi_lorawan_credentials_ops fake_credentials_ops = {
+	.set_otaa_credentials = fake_set_otaa,
+	.clear_credentials = fake_clear_credentials,
+};
+
 const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 	.base.init = fake_init,
 	.base.join = fake_join,
@@ -148,6 +167,7 @@ const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 	.base.set_class = fake_set_class,
 	.base.is_joined = fake_is_joined,
 	.base.is_busy = fake_false,
+	.credentials = &fake_credentials_ops,
 };
 #endif
 

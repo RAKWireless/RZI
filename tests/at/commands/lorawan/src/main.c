@@ -11,6 +11,9 @@
 #include <rzi/init.h>
 #include <rzi/at/at.h>
 #include <rzi/lorawan/lorawan.h>
+#if defined(CONFIG_RZI_STORAGE)
+#include <rzi/storage/storage.h>
+#endif
 
 #include "backend/lorawan_backend.h"
 #include "lorawan_service.h"
@@ -21,7 +24,6 @@
 #include <zephyr/logging/log_backend.h>
 #include "../../../../../src/at/at_priv.h"
 #include <zephyr/logging/log_ctrl.h>
-#include <rzi/storage/storage.h>
 #include <rzi/version.h>
 
 LOG_MODULE_REGISTER(at_log_test, LOG_LEVEL_INF);
@@ -136,6 +138,151 @@ static void complete_join(void)
 	fake_sink(&event);
 }
 
+static struct rzi_lorawan_join_otaa applied_otaa;
+static unsigned int otaa_calls;
+
+static int fake_set_otaa(const struct rzi_lorawan_join_otaa *otaa, uint8_t fields)
+{
+	if (fields & RZI_OTAA_DEV_EUI) {
+		memcpy(applied_otaa.dev_eui, otaa->dev_eui, sizeof(applied_otaa.dev_eui));
+	}
+	if (fields & RZI_OTAA_JOIN_EUI) {
+		memcpy(applied_otaa.join_eui, otaa->join_eui, sizeof(applied_otaa.join_eui));
+	}
+	if (fields & RZI_OTAA_NETWORK_KEY) {
+		memcpy(applied_otaa.network_key, otaa->network_key,
+		       sizeof(applied_otaa.network_key));
+	}
+	if (fields & RZI_OTAA_APPLICATION_KEY) {
+		memcpy(applied_otaa.application_key, otaa->application_key,
+		       sizeof(applied_otaa.application_key));
+	}
+	otaa_calls++;
+	return 0;
+}
+
+static bool override_eui_reads;
+
+static int fake_get_dev_eui(uint8_t eui[8])
+{
+	memcpy(eui, applied_otaa.dev_eui, 8);
+	if (override_eui_reads) {
+		eui[0] = 0x99;
+	}
+	return 0;
+}
+
+static int fake_get_join_eui(uint8_t eui[8])
+{
+	memcpy(eui, applied_otaa.join_eui, 8);
+	if (override_eui_reads) {
+		eui[0] = 0x88;
+	}
+	return 0;
+}
+
+static bool fake_public_network;
+
+static int fake_get_public_network(bool *value)
+{
+	*value = fake_public_network;
+	return 0;
+}
+
+static int fake_set_public_network(bool value)
+{
+	fake_public_network = value;
+	return 0;
+}
+
+static bool fake_lbt;
+
+static int fake_get_lbt(bool *value)
+{
+	*value = fake_lbt;
+	return 0;
+}
+
+static int fake_set_lbt(bool value)
+{
+	fake_lbt = value;
+	return 0;
+}
+
+static int16_t fake_lbt_rssi;
+
+static int fake_get_lbt_rssi(int16_t *value)
+{
+	*value = fake_lbt_rssi;
+	return 0;
+}
+
+static int fake_set_lbt_rssi(int16_t value)
+{
+	fake_lbt_rssi = value;
+	return 0;
+}
+
+static uint32_t fake_lbt_scan_time;
+
+static int fake_get_lbt_scan_time(uint32_t *value)
+{
+	*value = fake_lbt_scan_time;
+	return 0;
+}
+
+static int fake_set_lbt_scan_time(uint32_t value)
+{
+	fake_lbt_scan_time = value;
+	return 0;
+}
+
+static int fake_get_tx_power(uint8_t *value)
+{
+	*value = (uint8_t)-2;
+	return 0;
+}
+
+static int fake_get_rx_delay(bool join, bool second, uint32_t *delay_ms)
+{
+	*delay_ms = (join ? 5000 : 1000) + (second ? 1000 : 0);
+	return 0;
+}
+
+static int fake_get_dr(enum rzi_lorawan_data_rate *data_rate)
+{
+	*data_rate = RZI_LORAWAN_DR_3;
+	return 0;
+}
+
+static int fake_get_frequency(uint32_t *frequency_hz)
+{
+	*frequency_hz = 869525000;
+	return 0;
+}
+
+static const struct rzi_lorawan_network_ops fake_network_ops = {
+	.get_rx2_data_rate = fake_get_dr,
+	.get_rx2_frequency = fake_get_frequency,
+	.get_tx_power = fake_get_tx_power,
+	.get_rx_delay = fake_get_rx_delay,
+	.get_public_network = fake_get_public_network,
+	.set_public_network = fake_set_public_network,
+	.get_lbt = fake_get_lbt,
+	.set_lbt = fake_set_lbt,
+	.get_lbt_rssi = fake_get_lbt_rssi,
+	.set_lbt_rssi = fake_set_lbt_rssi,
+	.get_lbt_scan_time = fake_get_lbt_scan_time,
+	.set_lbt_scan_time = fake_set_lbt_scan_time,
+};
+
+static int fake_clear_credentials(void)
+{
+	const struct rzi_lorawan_join_otaa empty = {0};
+
+	return fake_set_otaa(&empty, RZI_OTAA_ALL);
+}
+
 static int fake_join(const struct rzi_lorawan_join_config *config)
 {
 	const struct rzi_lorawan_backend_event attempt_failed = {
@@ -227,7 +374,31 @@ static int fake_is_busy(bool *busy)
 }
 
 /* The test exercises class selection, not the Class B management commands. */
-static const struct rzi_lorawan_class_b_ops fake_class_b_ops;
+static int fake_get_beacon_time(uint32_t *gps_time)
+{
+	*gps_time = 1280;
+	return 0;
+}
+
+static int fake_get_beacon_gateway(struct rzi_lorawan_beacon_gateway *gateway)
+{
+	*gateway = (struct rzi_lorawan_beacon_gateway){.net_id = 7, .gateway_id = 42};
+	return 0;
+}
+
+static const struct rzi_lorawan_class_b_ops fake_class_b_ops = {
+	.get_beacon_time = fake_get_beacon_time,
+	.get_beacon_gateway = fake_get_beacon_gateway,
+	.get_beacon_data_rate = fake_get_dr,
+	.get_beacon_frequency = fake_get_frequency,
+};
+
+static const struct rzi_lorawan_credentials_ops fake_credentials_ops = {
+	.get_dev_eui = fake_get_dev_eui,
+	.get_join_eui = fake_get_join_eui,
+	.set_otaa_credentials = fake_set_otaa,
+	.clear_credentials = fake_clear_credentials,
+};
 
 const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 	.capabilities = RZI_LORAWAN_CAP_CLASS_B | RZI_LORAWAN_CAP_CLASS_C,
@@ -240,6 +411,8 @@ const struct rzi_lorawan_backend_api rzi_lorawan_backend = {
 	.base.set_class = fake_set_class,
 	.base.is_joined = fake_is_joined,
 	.base.is_busy = fake_is_busy,
+	.credentials = &fake_credentials_ops,
+	.network = &fake_network_ops,
 	.class_b = &fake_class_b_ops,
 };
 
@@ -297,9 +470,25 @@ static void *setup(void)
 	init_error = -RZI_ERR_TIMEOUT;
 	zassert_equal(rzi_init(), -RZI_ERR_TIMEOUT);
 	zassert_equal(init_calls, 1);
+#if defined(CONFIG_RZI_STORAGE)
+	/* This backend lacks CSMA. A firmware downgrade must leave both keys intact. */
+	const uint8_t params[] = {3, 1, 5};
+	uint8_t stored[3];
+	uint8_t enabled = 1;
+
+	zassert_ok(rzi_storage_write("lorawan", "csmap", params, sizeof(params)));
+	zassert_ok(rzi_storage_write("lorawan", "csma", &enabled, sizeof(enabled)));
+#endif
 	init_error = 0;
 	zassert_ok(rzi_init());
 	zassert_equal(init_calls, 2);
+#if defined(CONFIG_RZI_STORAGE)
+	zassert_equal(rzi_lorawan_set_csma(false), -RZI_ERR_NOT_SUPPORTED);
+	zassert_ok(rzi_storage_read("lorawan", "csmap", stored, sizeof(stored)));
+	zassert_mem_equal(stored, params, sizeof(params));
+	zassert_ok(rzi_storage_read("lorawan", "csma", &enabled, sizeof(enabled)));
+	zassert_equal(enabled, 1);
+#endif
 	return NULL;
 }
 
@@ -439,6 +628,51 @@ ZTEST(rzi_at_lorawan_command, test_api_and_at_share_configuration)
 	send_command_until("AT+NETID=654321\r", "\r\nOK\r\n");
 	zassert_ok(rzi_lorawan_get_net_id(&net_id));
 	zassert_equal(net_id, 0x654321);
+	send_command_until("AT+TXP=?\r", "AT+TXP=-2");
+	send_command_until("AT+RX1DL=?\r", "AT+RX1DL=1");
+	send_command_until("AT+RX2DL=?\r", "AT+RX2DL=2");
+	send_command_until("AT+JN1DL=?\r", "AT+JN1DL=5");
+	send_command_until("AT+JN2DL=?\r", "AT+JN2DL=6");
+	send_command_until("AT+RX2DR=?\r", "AT+RX2DR=3");
+	send_command_until("AT+RX2FQ=?\r", "AT+RX2FQ=869525000");
+	send_command_until("AT+BFREQ=?\r", "BCON: 3, 869.525");
+	send_command_until("AT+BTIME=?\r", "BTIME: 1280");
+	send_command_until("AT+BGW=?\r", "BGW: 0, 7, 42, 0, 0");
+	send_command_until("AT+TXP=3\r", "AT_ERROR");
+	send_command_until("AT+RX2DL=3\r", "AT_ERROR");
+
+	bool enabled;
+	int16_t rssi;
+	uint32_t scan;
+
+	zassert_ok(rzi_lorawan_set_public_network(false));
+	send_command_until("AT+PNM=?\r", "AT+PNM=0");
+	send_command_until("AT+PNM=1\r", "\r\nOK\r\n");
+	zassert_ok(rzi_lorawan_get_public_network(&enabled));
+	zassert_true(enabled);
+	send_command_until("AT+LBTRSSI=-95\r", "\r\nOK\r\n");
+	send_command_until("AT+LBTSCANTIME=11\r", "\r\nOK\r\n");
+	send_command_until("AT+LBT=1\r", "\r\nOK\r\n");
+	send_command_until("AT+LBTRSSI=-32769\r", "AT_PARAM_ERROR");
+	send_command_until("AT+LBTRSSI=32768\r", "AT_PARAM_ERROR");
+	send_command_until("AT+LBTSCANTIME=0\r", "AT_PARAM_ERROR");
+#if defined(CONFIG_RZI_AT_NVM)
+	fail_storage_write = true;
+	send_command_until("AT+LBTRSSI=-75\r", "AT_ERROR");
+	send_command_until("AT+PNM=0\r", "AT_ERROR");
+	fail_storage_write = false;
+	send_command_until("AT+PNM=?\r", "AT+PNM=1");
+#endif
+	zassert_ok(rzi_lorawan_get_lbt(&enabled));
+	zassert_true(enabled);
+	zassert_ok(rzi_lorawan_get_lbt_rssi(&rssi));
+	zassert_equal(rssi, -95);
+	zassert_ok(rzi_lorawan_get_lbt_scan_time(&scan));
+	zassert_equal(scan, 11);
+	zassert_ok(rzi_lorawan_set_lbt(false));
+	send_command_until("AT+LBT=?\r", "AT+LBT=0");
+	send_command_until("AT+LBTRSSI=?\r", "AT+LBTRSSI=-95");
+	send_command_until("AT+LBTSCANTIME=?\r", "AT+LBTSCANTIME=11");
 	zassert_ok(rzi_lorawan_set_region(RZI_LORAWAN_REGION_US_915));
 	send_command_until("AT+BAND=?\r", "AT+BAND=5");
 	send_command_until("AT+BAND=4\r", "\r\nOK\r\n");
@@ -458,7 +692,6 @@ ZTEST(rzi_at_lorawan_command, test_at_owned_settings_keep_old_value_on_save_erro
 }
 #endif
 
-/* Runs before the service starts; the channel commands work on the stored mask. */
 ZTEST(rzi_at_lorawan_command, test_channel_commands)
 {
 	send_command_until("AT+MASK=?\r", "AT_ERROR");
@@ -501,7 +734,10 @@ ZTEST(rzi_at_lorawan_command, test_rui3_compatible_otaa_workflow)
 		0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
 	};
 	const char *failed;
+	uint8_t gen_key[16];
+	int gen_rc = rzi_lorawan_get_gen_app_key(gen_key, sizeof(gen_key));
 
+	zassert_true(gen_rc == 0 || gen_rc == -RZI_ERR_NO_DATA);
 	send_command_until("AT+NWM=?\r", "AT+NWM=1");
 	send_command_until("AT+NWM=0\r", "AT_ERROR");
 	send_command_until("AT+DEVEUI?\r", "AT+DEVEUI: get or set the device EUI (8 bytes in hex)");
@@ -512,9 +748,20 @@ ZTEST(rzi_at_lorawan_command, test_rui3_compatible_otaa_workflow)
 	send_command_until("AT+DEVEUI=11223344556677GG\r", "AT_PARAM_ERROR");
 	send_command_until("AT+DEVEUI=?\r", "AT+DEVEUI=1122334455667788");
 	send_command_until("AT+APPEUI=0102030405060708\r", "\r\nOK\r\n");
+	override_eui_reads = true;
+	send_command_until("AT+DEVEUI=?\r", "AT+DEVEUI=9922334455667788");
+	send_command_until("AT+APPEUI=?\r", "AT+APPEUI=8802030405060708");
+	override_eui_reads = false;
 	send_command_until("AT+APPKEY=00112233445566778899AABBCCDDEEFF\r", "\r\nOK\r\n");
-	send_command_until("AT+NWKKEY=?\r", "AT+NWKKEY=00112233445566778899AABBCCDDEEFF");
+	zassert_mem_equal(applied_otaa.network_key, expected_app_key, sizeof(expected_app_key));
+	zassert_mem_equal(applied_otaa.application_key, gen_rc == 0 ? gen_key : expected_app_key,
+			  sizeof(expected_app_key));
+	send_command_until("AT+NWKKEY=?\r", "\r\nAT_ERROR\r\n");
+	send_command_until("AT+NWKKEY=FFEEDDCCBBAA99887766554433221100\r", "\r\nAT_ERROR\r\n");
+	send_command_until("AT+APPKEY=?\r", "AT+APPKEY=00112233445566778899AABBCCDDEEFF");
+	zassert_mem_equal(applied_otaa.network_key, expected_app_key, sizeof(expected_app_key));
 	send_command_until("AT+GENAPPKEY=00112233445566778899AABBCCDDEEAA\r", "\r\nOK\r\n");
+	unsigned int before_join = otaa_calls;
 	send_command_until("AT+JOIN=1:0:6:1\r", "AT_PARAM_ERROR");
 	send_command_until("AT+JOIN=0:1:7:2\r", "\r\nOK\r\n");
 	send_command_until("AT+JOIN=?\r", "AT+JOIN=1:0:8:0");
@@ -554,17 +801,16 @@ ZTEST(rzi_at_lorawan_command, test_rui3_compatible_otaa_workflow)
 	zassert_equal(atomic_get(&class_calls), 2);
 	send_command_until("AT+CLASS=?\r", "AT+CLASS=C");
 
+	zassert_equal(otaa_calls, before_join);
+	send_command_until("AT+DEVEUI=1122334455667788\r", "AT_BUSY_ERROR");
 	zassert_equal(received_join_config.activation, RZI_LORAWAN_ACTIVATION_OTAA);
 	zassert_false(received_join_config.channel_mask_set);
-	zassert_mem_equal(received_join_config.otaa.dev_eui, expected_dev_eui,
-			  sizeof(expected_dev_eui));
-	zassert_mem_equal(received_join_config.otaa.join_eui, expected_join_eui,
-			  sizeof(expected_join_eui));
-	zassert_mem_equal(received_join_config.otaa.application_key, expected_app_key,
+	zassert_mem_equal(applied_otaa.dev_eui, expected_dev_eui, sizeof(expected_dev_eui));
+	zassert_mem_equal(applied_otaa.join_eui, expected_join_eui, sizeof(expected_join_eui));
+	zassert_mem_equal(applied_otaa.application_key, expected_app_key,
 			  sizeof(expected_app_key) - 1);
-	zassert_equal(received_join_config.otaa.application_key[15], 0xaa);
-	zassert_mem_equal(received_join_config.otaa.network_key, expected_app_key,
-			  sizeof(expected_app_key));
+	zassert_equal(applied_otaa.application_key[15], 0xaa);
+	zassert_mem_equal(applied_otaa.network_key, expected_app_key, sizeof(expected_app_key));
 
 	send_command_until("AT+NJS=?\r", "AT+NJS=1");
 	send_command_until("AT+CFM=1\r", "\r\nOK\r\n");

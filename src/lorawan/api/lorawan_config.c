@@ -4,6 +4,7 @@
  * @file
  * @brief Public access to cached, service-owned LoRaWAN configuration.
  */
+#include <zephyr/kernel.h>
 #include <rzi/lorawan/lorawan.h>
 #include "../../common/radio_band.h"
 #include "../lorawan_priv.h"
@@ -125,5 +126,11 @@ int rzi_lorawan_clear_settings(void)
 {
 	int rc = rzi_lorawan_check_thread();
 
-	return rc != 0 ? rc : rzi_lorawan_credentials_clear_settings();
+	if (rc != 0) {
+		return rc;
+	}
+	k_mutex_lock(&lorawan_session_lock, K_FOREVER);
+	rc = rzi_lorawan_credentials_clear_settings();
+	k_mutex_unlock(&lorawan_session_lock);
+	return rc;
 }
