@@ -52,12 +52,17 @@ __must_check int rzi_lorawan_set_certification_mode(bool enabled);
 /**
  * @brief Read whether the LoRaWAN certification FPort is enabled.
  *
- * @param[out] enabled True when the certification port is processed.
+ * The port permission is independent of certification mode. Both must be
+ * enabled for the modem to process new certification commands.
+ *
+ * @param[out] enabled FPort 224 permission on success.
  *
  * @retval 0 Value stored.
  * @retval -RZI_ERR_INVALID enabled is NULL.
  * @retval -RZI_ERR_NOT_READY The service is not active.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not support this setting.
+ * @retval -RZI_ERR_BUSY The modem is busy.
+ * @retval -RZI_ERR_IO The backend operation failed.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
  * @note Thread context only.
@@ -67,11 +72,17 @@ __must_check int rzi_lorawan_get_certification_port_enabled(bool *enabled);
 /**
  * @brief Enable or disable the LoRaWAN certification FPort.
  *
- * @param enabled True to process the certification port.
+ * The permission defaults to true at modem service startup. Changing it
+ * does not start or stop certification mode. While in certification mode,
+ * a disabled port discards new FPort 224 commands before parsing.
+ *
+ * @param enabled True to allow new certification commands on FPort 224.
  *
  * @retval 0 Setting applied.
  * @retval -RZI_ERR_NOT_READY The service is not active.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not support this setting.
+ * @retval -RZI_ERR_BUSY The modem is busy.
+ * @retval -RZI_ERR_IO The backend operation failed.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
  * @note Thread context only.

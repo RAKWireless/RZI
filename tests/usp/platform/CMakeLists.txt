@@ -20,6 +20,7 @@ target_sources(app PRIVATE
   ../../../src/lorawan/lorawan.c
   ../../../src/lorawan/lorawan_callbacks.c
   ../../../src/lorawan/lorawan_settings.c
+  ../../../src/lorawan/api/lorawan_certification.c
   ../../../src/lorawan/api/lorawan_channel.c
   ../../../src/lorawan/api/lorawan_config.c
   ../../../src/lorawan/api/lorawan_network.c
@@ -54,6 +55,10 @@ target_compile_definitions(app PRIVATE
   CONFIG_RZI_LORAWAN_MAX_CALLBACKS=2
   CONFIG_RZI_LORAWAN_DISPATCHER_STACK_SIZE=2048 CONFIG_RZI_LORAWAN_DISPATCHER_PRIORITY=10
 )
+if(NOT TEST_NO_CERTIFICATION)
+  target_compile_definitions(app PRIVATE CONFIG_LORA_BASICS_MODEM_CERTIFICATION=1)
+  target_sources(app PRIVATE ../../../src/lorawan/backend/usp/lorawan_backend_usp_certification.c)
+endif()
 if(TEST_SCRATCH_SWAP)
   target_compile_definitions(app PRIVATE
     CONFIG_MCUBOOT_IMG_MANAGER=1 CONFIG_MCUBOOT_BOOTLOADER_MODE_SWAP_SCRATCH=1

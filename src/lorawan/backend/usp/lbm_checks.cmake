@@ -42,6 +42,15 @@ rzi_check_lbm_prototype(lorawan_packages/fragmented_data_block_transport/lorawan
 rzi_check_lbm_prototype(smtc_modem_crypto/smtc_secure_element/smtc_secure_element.h
   "^smtc_se_return_code_t smtc_secure_element_get_key\\( smtc_se_key_identifier_t key_id")
 
+if(CONFIG_LORA_BASICS_MODEM_CERTIFICATION)
+  file(STRINGS ${RZI_LBM_DIR}/smtc_modem_api/smtc_modem_api.h cert_port_api
+       REGEX "^smtc_modem_return_code_t smtc_modem_set_certification_port_enabled\\(")
+  if(NOT cert_port_api)
+    message(FATAL_ERROR "USP certification port control requires the RZI usp/0019 patch. "
+                        "See rzi/doc/architecture/west-patch.md.")
+  endif()
+endif()
+
 file(STRINGS ${RZI_LBM_DIR}/smtc_modem_api/smtc_modem_api.h found
      REGEX "^smtc_modem_return_code_t smtc_modem_set_channel_mask\\(")
 if(NOT found)

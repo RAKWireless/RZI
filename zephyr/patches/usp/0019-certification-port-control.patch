@@ -1,0 +1,145 @@
+diff --git a/protocols/lbm_lib/smtc_modem_api/smtc_modem_api.h b/protocols/lbm_lib/smtc_modem_api/smtc_modem_api.h
+--- a/protocols/lbm_lib/smtc_modem_api/smtc_modem_api.h
++++ b/protocols/lbm_lib/smtc_modem_api/smtc_modem_api.h
+@@ -937,6 +937,18 @@
+ smtc_modem_return_code_t smtc_modem_set_certification_mode( uint8_t stack_id, bool enable );
+ 
+ /**
++ * @brief Read the independent FPort 224 command permission for this stack.
++ * @remark The permission defaults to true at service startup.
++ */
++smtc_modem_return_code_t smtc_modem_get_certification_port_enabled( uint8_t stack_id, bool* enabled );
++
++/**
++ * @brief Allow or discard new FPort 224 commands without changing certification mode.
++ * @remark Commands still require certification mode to be enabled.
++ */
++smtc_modem_return_code_t smtc_modem_set_certification_port_enabled( uint8_t stack_id, bool enabled );
++
++/**
+  * @brief Request an immediate LoRaWAN uplink
+  *
+  * @remark It has higher priority than all other services and is not subject to duty cycle restrictions, if any
+diff --git a/protocols/lbm_lib/smtc_modem_core/smtc_modem.c b/protocols/lbm_lib/smtc_modem_core/smtc_modem.c
+--- a/protocols/lbm_lib/smtc_modem_core/smtc_modem.c
++++ b/protocols/lbm_lib/smtc_modem_core/smtc_modem.c
+@@ -1073,6 +1073,36 @@
+ #endif
+ }
+ 
++smtc_modem_return_code_t smtc_modem_get_certification_port_enabled( uint8_t stack_id, bool* enabled )
++{
++    RETURN_BUSY_IF_TEST_MODE( );
++    RETURN_INVALID_IF_NULL( enabled );
++#if defined( ADD_LBM_CERTIFICATION )
++    if( lorawan_certification_get_port_enabled( stack_id, enabled ) == LORAWAN_CERTIFICATION_OK )
++    {
++        return SMTC_MODEM_RC_OK;
++    }
++#else
++    ( void ) stack_id;
++#endif
++    return SMTC_MODEM_RC_FAIL;
++}
++
++smtc_modem_return_code_t smtc_modem_set_certification_port_enabled( uint8_t stack_id, bool enabled )
++{
++    RETURN_BUSY_IF_TEST_MODE( );
++#if defined( ADD_LBM_CERTIFICATION )
++    if( lorawan_certification_set_port_enabled( stack_id, enabled ) == LORAWAN_CERTIFICATION_OK )
++    {
++        return SMTC_MODEM_RC_OK;
++    }
++#else
++    ( void ) stack_id;
++    ( void ) enabled;
++#endif
++    return SMTC_MODEM_RC_FAIL;
++}
++
+ smtc_modem_return_code_t smtc_modem_request_emergency_uplink( uint8_t stack_id, uint8_t fport, bool confirmed,
+                                                               const uint8_t* payload, uint8_t payload_length )
+ {
+diff --git a/protocols/lbm_lib/smtc_modem_core/lorawan_packages/lorawan_certification/lorawan_certification.c b/protocols/lbm_lib/smtc_modem_core/lorawan_packages/lorawan_certification/lorawan_certification.c
+--- a/protocols/lbm_lib/smtc_modem_core/lorawan_packages/lorawan_certification/lorawan_certification.c
++++ b/protocols/lbm_lib/smtc_modem_core/lorawan_packages/lorawan_certification/lorawan_certification.c
+@@ -221,6 +221,7 @@
+     ctx->task_id        = task_id;
+     ctx->stack_id       = CURRENT_STACK;
+     ctx->enabled        = lorawan_api_modem_certification_is_enabled( CURRENT_STACK );
++    ctx->port_enabled   = true;
+ 
+     if( ctx->enabled == true )
+     {
+@@ -260,6 +261,32 @@
+         return LORAWAN_CERTIFICATION_ERROR;
+     }
+     *enabled = ctx->enabled;
++    return LORAWAN_CERTIFICATION_OK;
++}
++
++lorawan_certification_ret_t lorawan_certification_get_port_enabled( uint8_t stack_id, bool* enabled )
++{
++    IS_VALID_STACK_ID( stack_id );
++    uint8_t                  id;
++    lorawan_certification_t* ctx = lorawan_certification_get_ctx_from_stack_id( stack_id, &id );
++    if( ctx == NULL || enabled == NULL )
++    {
++        return LORAWAN_CERTIFICATION_ERROR;
++    }
++    *enabled = ctx->port_enabled;
++    return LORAWAN_CERTIFICATION_OK;
++}
++
++lorawan_certification_ret_t lorawan_certification_set_port_enabled( uint8_t stack_id, bool enabled )
++{
++    IS_VALID_STACK_ID( stack_id );
++    uint8_t                  id;
++    lorawan_certification_t* ctx = lorawan_certification_get_ctx_from_stack_id( stack_id, &id );
++    if( ctx == NULL )
++    {
++        return LORAWAN_CERTIFICATION_ERROR;
++    }
++    ctx->port_enabled = enabled;
+     return LORAWAN_CERTIFICATION_OK;
+ }
+ 
+@@ -472,6 +499,14 @@
+     }
+     else
+     {
++        // A disabled certification port must neither run commands nor forward them to the application.
++        if( ( lorawan_certification_obj[service_id].port_enabled == false ) &&
++            ( rx_down_data->rx_metadata.rx_fport_present == true ) &&
++            ( rx_down_data->rx_metadata.rx_fport == LORAWAN_CERTIFICATION_FPORT ) )
++        {
++            return MODEM_DOWNLINK_CONSUMED;
++        }
++
+         // count empty packet (like ACK) and all downlink frames except from Fport 0
+         if( ( rx_down_data->rx_metadata.rx_ack_bit == true ) ||
+             ( ( rx_down_data->rx_metadata.rx_fport_present == true ) && ( rx_down_data->rx_metadata.rx_fport != 0 ) ) )
+diff --git a/protocols/lbm_lib/smtc_modem_core/lorawan_packages/lorawan_certification/lorawan_certification.h b/protocols/lbm_lib/smtc_modem_core/lorawan_packages/lorawan_certification/lorawan_certification.h
+--- a/protocols/lbm_lib/smtc_modem_core/lorawan_packages/lorawan_certification/lorawan_certification.h
++++ b/protocols/lbm_lib/smtc_modem_core/lorawan_packages/lorawan_certification/lorawan_certification.h
+@@ -261,6 +261,7 @@
+     uint8_t  stack_id;
+     uint8_t  task_id;
+     bool     enabled;           //!> LoRaWAN Certification is enable or not
++    bool     port_enabled;      //!> Process FPort 224 commands while certification is active
+     uint16_t rx_app_cnt;        //!> Count each uplink frame
+     uint16_t ul_periodicity_s;  //!> Uplink periodicity
+     bool     frame_type;        //!> false = Unconfirmed, true = Confirmed
+@@ -326,6 +327,12 @@
+  */
+ lorawan_certification_ret_t lorawan_certification_set_enabled( uint8_t stack_id, bool enabled );
+ 
++/** Read the FPort 224 permission independently of certification mode. */
++lorawan_certification_ret_t lorawan_certification_get_port_enabled( uint8_t stack_id, bool* enabled );
++
++/** Change the FPort 224 permission for the current service lifetime. */
++lorawan_certification_ret_t lorawan_certification_set_port_enabled( uint8_t stack_id, bool enabled );
++
+ #ifdef __cplusplus
+ }
+ #endif

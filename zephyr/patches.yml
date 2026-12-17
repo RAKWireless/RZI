@@ -118,6 +118,18 @@ patches:
       (ADD_LBM_CERTIFICATION, ADD_LBM_TEST_MODE), elide empty service loops,
       and skip test-mode busy checks when ADD_LBM_TEST_MODE is disabled.
 
+  - path: usp/0019-certification-port-control.patch
+    sha256sum: d5fe115931b26771558e536cf7c399ead8e8d0df347b08806e46264700a58338
+    module: usp
+    author: rzi
+    email: patches@rzi.local
+    date: 2026-12-17
+    upstreamable: true
+    apply-command: git apply
+    comments: |
+      Control certification commands on FPort 224 independently of the
+      certification service. Keep the permission in the service context.
+
   - path: usp_zephyr/0005-stm32wl-subghz-radio.patch
     sha256sum: 1918961136fe1791d9abc29aee44bc07c2e4a786590195600322d7dd8e5f3bfc
     module: usp_zephyr

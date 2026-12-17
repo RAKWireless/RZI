@@ -12,6 +12,7 @@
 #include <rzi/boot.h>
 #include <rzi/err.h>
 #include <rzi/init.h>
+#include <rzi/lorawan/certification.h>
 #include <rzi/lora/lora.h>
 
 #include <lora_basics_modem_version.h>
@@ -396,6 +397,44 @@ extern struct rzi_usp_beacon_frame modem_beacon;
 extern uint32_t modem_beacon_count;
 extern uint32_t modem_beacon_freq;
 
+#ifdef CONFIG_LORA_BASICS_MODEM_CERTIFICATION
+static bool modem_cert_mode;
+static bool modem_cert_port = true;
+static smtc_modem_return_code_t cert_port_result = SMTC_MODEM_RC_OK;
+
+smtc_modem_return_code_t smtc_modem_get_certification_mode(uint8_t stack, bool *enabled)
+{
+	zassert_equal(stack, RZI_LORAWAN_USP_STACK_ID);
+	*enabled = modem_cert_mode;
+	return SMTC_MODEM_RC_OK;
+}
+
+smtc_modem_return_code_t smtc_modem_set_certification_mode(uint8_t stack, bool enabled)
+{
+	zassert_equal(stack, RZI_LORAWAN_USP_STACK_ID);
+	modem_cert_mode = enabled;
+	/* lr1mac_core_certification_set() updates the bypass at the same time. */
+	modem_join_backoff_bypass = enabled;
+	return SMTC_MODEM_RC_OK;
+}
+
+smtc_modem_return_code_t smtc_modem_get_certification_port_enabled(uint8_t stack, bool *enabled)
+{
+	zassert_equal(stack, RZI_LORAWAN_USP_STACK_ID);
+	*enabled = modem_cert_port;
+	return cert_port_result;
+}
+
+smtc_modem_return_code_t smtc_modem_set_certification_port_enabled(uint8_t stack, bool enabled)
+{
+	zassert_equal(stack, RZI_LORAWAN_USP_STACK_ID);
+	if (cert_port_result == SMTC_MODEM_RC_OK) {
+		modem_cert_port = enabled;
+	}
+	return cert_port_result;
+}
+#endif
+
 ZTEST(rzi_usp_platform, test_join_backoff_bypass_reads_modem)
 {
 	bool enabled = false;
@@ -417,6 +456,46 @@ ZTEST(rzi_usp_platform, test_join_backoff_bypass_reads_modem)
 	zassert_ok(rzi_lorawan_get_join_backoff_bypass(&enabled));
 	zassert_true(enabled);
 	zassert_ok(rzi_lorawan_set_join_backoff_bypass(false));
+}
+
+ZTEST(rzi_usp_platform, test_certification_port_control)
+{
+	bool enabled = false;
+
+	zassert_equal(rzi_lorawan_get_certification_port_enabled(NULL), -RZI_ERR_INVALID);
+#ifdef CONFIG_LORA_BASICS_MODEM_CERTIFICATION
+	zassert_ok(rzi_lorawan_get_certification_port_enabled(&enabled));
+	zassert_true(enabled);
+	zassert_ok(rzi_lorawan_set_certification_port_enabled(false));
+	zassert_false(modem_cert_port);
+	zassert_false(modem_cert_mode);
+	zassert_ok(rzi_lorawan_set_join_backoff_bypass(false));
+	zassert_ok(rzi_lorawan_set_certification_mode(true));
+	zassert_ok(rzi_lorawan_get_join_backoff_bypass(&enabled));
+	zassert_true(enabled);
+	zassert_ok(rzi_lorawan_get_certification_port_enabled(&enabled));
+	zassert_false(enabled);
+	cert_port_result = SMTC_MODEM_RC_BUSY;
+	zassert_equal(rzi_lorawan_set_certification_port_enabled(true), -RZI_ERR_BUSY);
+	zassert_false(modem_cert_port);
+	enabled = true;
+	zassert_equal(rzi_lorawan_get_certification_port_enabled(&enabled), -RZI_ERR_BUSY);
+	zassert_true(enabled);
+	cert_port_result = SMTC_MODEM_RC_OK;
+	modem_cert_port = true;
+	zassert_ok(rzi_lorawan_get_certification_port_enabled(&enabled));
+	zassert_true(enabled);
+	zassert_ok(rzi_lorawan_set_certification_port_enabled(false));
+	zassert_true(modem_cert_mode);
+	zassert_ok(rzi_lorawan_set_certification_mode(false));
+	zassert_ok(rzi_lorawan_get_join_backoff_bypass(&enabled));
+	zassert_false(enabled);
+	zassert_ok(rzi_lorawan_set_certification_port_enabled(true));
+	zassert_false(modem_cert_mode);
+#else
+	zassert_equal(rzi_lorawan_get_certification_port_enabled(&enabled), -RZI_ERR_NOT_SUPPORTED);
+	zassert_equal(rzi_lorawan_set_certification_port_enabled(false), -RZI_ERR_NOT_SUPPORTED);
+#endif
 }
 
 ZTEST(rzi_usp_platform, test_beacon_readback)

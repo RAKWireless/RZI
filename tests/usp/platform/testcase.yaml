@@ -13,3 +13,5 @@ tests:
     extra_args: TEST_DEFER_SERVICES=ON
   rzi.usp.platform.p2p_first:
     extra_args: TEST_P2P_FIRST=ON
+  rzi.usp.platform.no_certification:
+    extra_args: TEST_NO_CERTIFICATION=ON
