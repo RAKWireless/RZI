@@ -1107,10 +1107,13 @@ __must_check int rzi_lorawan_get_link_check_mode(enum rzi_lorawan_link_check_mod
  * ONCE and EVERY_UPLINK trigger a request immediately. On successful
  * submission, ONCE returns to DISABLED. EVERY_UPLINK also schedules a
  * request for each subsequent uplink accepted by the backend.
+ * A rejected immediate request leaves the previous scheduling policy intact.
  *
  * @param mode Scheduling policy.
  *
  * @retval 0 Mode applied or the immediate request was accepted.
+ * @retval -RZI_ERR_BUSY The modem is busy.
+ * @retval -RZI_ERR_IO The modem rejected the request.
  * @retval -RZI_ERR_INVALID mode is invalid.
  * @retval -RZI_ERR_NOT_READY The service is not active.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not support LinkCheckReq.
@@ -1157,7 +1160,8 @@ __must_check int rzi_lorawan_get_device_time_enabled(bool *enabled);
 /**
  * @brief Enable or disable DeviceTimeReq on subsequent accepted uplinks.
  *
- * Enabling also requests the time immediately.
+ * Enabling requests the time immediately. If submission fails, the previous
+ * automatic request policy remains in force. Disabling sends no request.
  * Completion is reported through on_event() as RZI_LORAWAN_EVENT_LORAWAN_MAC_TIME.
  * Read lorawan_mac_time.status to check whether the network answered.
  *
@@ -1166,6 +1170,8 @@ __must_check int rzi_lorawan_get_device_time_enabled(bool *enabled);
  * @retval 0 Setting stored.
  * @retval -RZI_ERR_NOT_READY The service is not active.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not support DeviceTimeReq.
+ * @retval -RZI_ERR_BUSY The modem is busy.
+ * @retval -RZI_ERR_IO The modem rejected the request.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
  * @note Thread context only.

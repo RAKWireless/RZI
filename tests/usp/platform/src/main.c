@@ -868,6 +868,56 @@ smtc_modem_trig_lorawan_mac_request(uint8_t stack_id, smtc_modem_lorawan_mac_req
 	return mac_submit_result;
 }
 
+ZTEST(rzi_usp_platform, test_rejected_mac_requests_preserve_uplink_policy)
+{
+	enum rzi_lorawan_link_check_mode mode;
+	bool enabled;
+	const uint8_t data = 1;
+	const smtc_modem_event_t done = {
+		.event_type = SMTC_MODEM_EVENT_TXDONE,
+		.event_data.txdone.status = SMTC_MODEM_EVENT_TXDONE_SENT,
+	};
+
+	zassert_ok(rzi_lorawan_request_link_check(RZI_LORAWAN_LINK_CHECK_DISABLED));
+	zassert_ok(rzi_lorawan_request_device_time(false));
+	mac_submit_result = SMTC_MODEM_RC_BUSY;
+	zassert_equal(rzi_lorawan_request_link_check(RZI_LORAWAN_LINK_CHECK_EVERY_UPLINK),
+		      -RZI_ERR_BUSY);
+	zassert_equal(rzi_lorawan_request_device_time(true), -RZI_ERR_BUSY);
+	zassert_ok(rzi_lorawan_get_link_check_mode(&mode));
+	zassert_equal(mode, RZI_LORAWAN_LINK_CHECK_DISABLED);
+	zassert_ok(rzi_lorawan_get_device_time_enabled(&enabled));
+	zassert_false(enabled);
+
+	mac_submit_result = SMTC_MODEM_RC_OK;
+	mac_submissions = 0;
+	zassert_ok(rzi_lorawan_backend.base.send(1, &data, 1, RZI_LORAWAN_MSG_UNCONFIRMED));
+	zassert_equal(mac_submissions, 0);
+	inject_modem_event(done);
+
+	zassert_ok(rzi_lorawan_request_link_check(RZI_LORAWAN_LINK_CHECK_EVERY_UPLINK));
+	zassert_ok(rzi_lorawan_request_device_time(true));
+	mac_submit_result = SMTC_MODEM_RC_FAIL;
+	zassert_equal(rzi_lorawan_request_link_check(RZI_LORAWAN_LINK_CHECK_ONCE), -RZI_ERR_IO);
+	zassert_equal(rzi_lorawan_request_device_time(true), -RZI_ERR_IO);
+	zassert_ok(rzi_lorawan_get_link_check_mode(&mode));
+	zassert_equal(mode, RZI_LORAWAN_LINK_CHECK_EVERY_UPLINK);
+	zassert_ok(rzi_lorawan_get_device_time_enabled(&enabled));
+	zassert_true(enabled);
+
+	mac_submit_result = SMTC_MODEM_RC_OK;
+	mac_submissions = 0;
+	zassert_ok(rzi_lorawan_backend.base.send(1, &data, 1, RZI_LORAWAN_MSG_UNCONFIRMED));
+	zassert_equal(mac_submissions, 1);
+	zassert_equal(last_mac_request, SMTC_MODEM_LORAWAN_MAC_REQ_LINK_CHECK |
+						SMTC_MODEM_LORAWAN_MAC_REQ_DEVICE_TIME);
+	inject_modem_event(done);
+	zassert_ok(rzi_lorawan_request_link_check(RZI_LORAWAN_LINK_CHECK_ONCE));
+	zassert_ok(rzi_lorawan_get_link_check_mode(&mode));
+	zassert_equal(mode, RZI_LORAWAN_LINK_CHECK_DISABLED);
+	zassert_ok(rzi_lorawan_request_device_time(false));
+}
+
 ZTEST(rzi_usp_platform, test_mac_requests_follow_only_accepted_uplinks)
 {
 	const uint8_t payload[] = {1};
