@@ -221,6 +221,8 @@ On RAK3372-F, the STM32WLE5 on-chip SUBGHZ radio
 (`st,stm32wl-subghz-radio`) uses the USP driver patch
 `zephyr/patches/usp_zephyr/0005-stm32wl-subghz-radio.patch`.
 
+<a id="serial-recovery-at-reset"></a>
+
 ### Serial recovery at reset
 
 With MCUboot selected, sysbuild enables a 500 ms SMP window on RAK3372,

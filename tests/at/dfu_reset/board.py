@@ -80,7 +80,7 @@ def probe(port, deadline):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("port", help="MCUboot serial port, e.g. COM8 or /dev/ttyACM0")
     args = parser.parse_args()
     print("Press RESET within 15 s. Waiting for MCUboot SMP...", flush=True)
