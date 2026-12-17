@@ -185,10 +185,14 @@ struct rzi_lorawan_backend_api {
     struct rzi_lorawan_base_ops base;  /* Embedded baseline table. */
 
     /* Optional tables may be NULL. */
+    const struct rzi_lorawan_credentials_ops *credentials;
+    const struct rzi_lorawan_prejoin_ops *prejoin;
+
     const struct rzi_lorawan_network_ops *network;
-    const struct rzi_lorawan_class_b_ops *class_b;
     const struct rzi_lorawan_session_ops *session;
     const struct rzi_lorawan_mac_ops *mac;
+
+    const struct rzi_lorawan_class_b_ops *class_b;
     const struct rzi_lorawan_multicast_ops *multicast;
     const struct rzi_lorawan_certification_ops *certification;
 #ifdef CONFIG_RZI_LORAWAN_FUOTA
@@ -197,7 +201,9 @@ struct rzi_lorawan_backend_api {
 };
 ```
 
-A NULL domain table/member means unavailable. The base table also permits NULL get_class and get_protocol_version members.
+The base table requires `init`, `join`, `leave`, `send`, `set_class`, `is_joined` and `is_busy`. A backend that signals DOWNDATA must also provide `get_downlink`. Without `get_region` or `get_class`, the service reports the configured value. Missing `set_region`, `send_tracked` or `get_protocol_version` operations return NOT_SUPPORTED.
+
+The credentials table allows independent DevEUI and JoinEUI readers. The service uses the stored value when a reader is absent. A backend that clears credentials must support OTAA writes so the service can recover from a partial clear.
 
 Source: [contract](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/lorawan_backend.h). See [Chapter 4](backend-coverage.md#backends) for groups/selection.
 

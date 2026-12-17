@@ -13,7 +13,7 @@ authoritative contract. Counts include conditional and unavailable functions.
 | [3. Call paths](call-paths.md) | Initialization, join, traffic, domain dispatch. |
 | [4. Backend coverage](backend-coverage.md) | USP ops, support limits, build selection, resource budgets. |
 | [5. Errors](errors.md) | Sources, conversion, delivery, error catalog. |
-| [Public index](public-index.md) | 165 declarations across 11 service/foundation headers. |
+| [Public index](public-index.md) | 166 declarations across 10 service/foundation headers. |
 | [Troubleshooting](troubleshooting.md) | Rejection, failure, unknown outcomes, recovery evidence. |
 
 The complete [183-entry RUI3 migration mapping](../compatibility/rui3-mapping.md)

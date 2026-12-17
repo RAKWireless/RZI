@@ -4,17 +4,16 @@ Status: normative
 
 <a id="surface"></a>
 
-These 11 headers declare 165 functions, counting getters/setters separately. Macros, enums, callback fields, private symbols, and the two AT headers are excluded. Counts include placeholders/conditional entries, not 165 supported operations.
+These 10 headers declare 166 functions, counting getters/setters separately. Macros, enums, callback fields, private symbols, and the two AT headers are excluded. Counts include placeholders and conditional entries.
 
 | Service | Headers and counts | Total | Responsibility |
 | --- | --- | --- | --- |
 | Common | [init.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/init.h) (1), [version.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/version.h) (1), [err.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/err.h) (2) | 4 | Init, version, errors. |
-| LoRaWAN | [lorawan.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/lorawan.h) (113), [multicast.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/multicast.h) (5), [certification.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/certification.h) (4), [fuota.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/fuota.h) (6) | 128 | Activation, traffic, link control, packages, updates. |
+| LoRaWAN | [lorawan.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/lorawan.h) (110), [multicast.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/multicast.h) (6), [certification.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/certification.h) (4), [fuota.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/fuota.h) (11) | 131 | Activation, traffic, link control, packages, updates. |
 | Raw LoRa / FSK | [lora.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lora/lora.h) (17) | 17 | Configuration, traffic, tests. |
 | Storage | [storage.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/storage/storage.h) (8) | 8 | Values, records, capacity. |
 | Power | [power.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/power/power.h) (6) | 6 | PM switch, references, sleep. |
-| Network Mode | [network_mode.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/network_mode.h) (2) | 2 | Persistent mode. |
-| Total | 11 headers | 165 | Service/foundation surface. |
+| Total | 10 headers | 166 | Service/foundation surface. |
 
 <a id="function-index"></a>
 
@@ -51,14 +50,14 @@ rzi_err_from_errno()
 </details>
 
 <details>
-<summary>lorawan/lorawan.h · 113 functions</summary>
+<summary>lorawan/lorawan.h · 110 functions</summary>
 
 ```text
 rzi_lorawan_register_callbacks()
 rzi_lorawan_unregister_callbacks()
 rzi_lorawan_set_region()
 rzi_lorawan_set_join_backoff_bypass()
-rzi_lorawan_get_state()
+rzi_lorawan_get_join_backoff_bypass()
 rzi_lorawan_get_confirmed()
 rzi_lorawan_set_confirmed()
 rzi_lorawan_get_retries()
@@ -87,6 +86,7 @@ rzi_lorawan_get_join_backoff()
 rzi_lorawan_join()
 rzi_lorawan_leave()
 rzi_lorawan_send()
+rzi_lorawan_send_tracked()
 rzi_lorawan_get_link_check_mode()
 rzi_lorawan_request_link_check()
 rzi_lorawan_request_ping_slot_info()
@@ -146,17 +146,13 @@ rzi_lorawan_get_crystal_error()
 rzi_lorawan_set_crystal_error()
 rzi_lorawan_send_empty()
 rzi_lorawan_get_channel_mask()
+rzi_lorawan_get_active_channel_mask()
 rzi_lorawan_set_channel_mask()
-rzi_lorawan_get_sub_band()
-rzi_lorawan_set_sub_band()
-rzi_lorawan_get_fixed_channel()
-rzi_lorawan_set_fixed_channel()
 rzi_lorawan_get_last_rssi()
 rzi_lorawan_get_last_snr()
 rzi_lorawan_get_protocol_version()
 rzi_lorawan_get_net_id()
 rzi_lorawan_get_dev_nonce()
-rzi_lorawan_set_dev_nonce()
 rzi_lorawan_query_tx_possible()
 rzi_lorawan_is_busy()
 rzi_lorawan_get_ping_slot_periodicity()
@@ -172,13 +168,14 @@ rzi_lorawan_stop_class_b()
 </details>
 
 <details>
-<summary>lorawan/multicast.h · 5 functions</summary>
+<summary>lorawan/multicast.h · 6 functions</summary>
 
 ```text
 rzi_lorawan_add_multicast_session()
 rzi_lorawan_remove_multicast_session()
 rzi_lorawan_get_multicast_count()
 rzi_lorawan_get_multicast_session()
+rzi_lorawan_list_multicast_sessions()
 rzi_lorawan_clear_multicast_sessions()
 ```
 
@@ -197,12 +194,17 @@ rzi_lorawan_set_certification_port_enabled()
 </details>
 
 <details>
-<summary>lorawan/fuota.h · 6 functions</summary>
+<summary>lorawan/fuota.h · 11 functions</summary>
 
 ```text
+rzi_fuota_process()
 rzi_fuota_register_callbacks()
 rzi_fuota_init()
 rzi_fuota_get_status()
+rzi_fuota_plain_reboot_pending()
+rzi_fuota_set_device_code()
+rzi_fuota_get_round()
+rzi_fuota_uplink_allowed()
 rzi_fuota_set_expected_size()
 rzi_fuota_read_image()
 rzi_fuota_apply()
@@ -261,16 +263,6 @@ rzi_power_lock_get()
 rzi_power_lock_put()
 rzi_power_get_lock_mask()
 rzi_power_sleep()
-```
-
-</details>
-
-<details>
-<summary>network_mode.h · 2 functions</summary>
-
-```text
-rzi_get_network_mode()
-rzi_set_network_mode()
 ```
 
 </details>

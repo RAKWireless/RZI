@@ -66,6 +66,11 @@ successful OTAA or ABP session. The last accepted uplink policy wins.
 An invalid replacement leaves the previous value intact. A join in progress
 returns `-RZI_ERR_BUSY`. Once joined, setters apply immediately.
 
+Before and during join, `rzi_lorawan_get_class()` returns the pending class
+or Class A if none was requested. Reading it neither consumes the request
+nor activates the Class C power lock. After activation, USP queries the modem.
+A query error leaves the output unchanged.
+
 The service applies the policy before NbTrans, and an explicitly supplied ping
 period before Class B. Selecting B alone uses the modem's current period.
 Check Class B readiness separately. Applications that need per-setting diagnostics
@@ -94,13 +99,20 @@ needed for AT-owned system settings and also enables the public storage service.
 | Setting | Public API | AT command |
 | --- | --- | --- |
 | Region | `rzi_lorawan_get/set_region` | `BAND` |
+| Public or private sync word | `rzi_lorawan_get/set_public_network` | `PNM` |
+| Listen before talk | `rzi_lorawan_get/set_lbt` | `LBT` |
+| LBT threshold in dBm | `rzi_lorawan_get/set_lbt_rssi` | `LBTRSSI` |
+| LBT duration in ms | `rzi_lorawan_get/set_lbt_scan_time` | `LBTSCANTIME` |
+| CSMA switch | `rzi_lorawan_get/set_csma` | C only |
+| CSMA parameters | `rzi_lorawan_get/set_csma_params` | C only |
 | Default confirmation mode | `rzi_lorawan_get/set_confirmed` | `CFM` |
 | Retry policy, 0–7 | `rzi_lorawan_get/set_retries` | `RETY` |
 | Configured NetID fallback | `rzi_lorawan_get/set_net_id` | `NETID` |
 | Credentials, activation, channel mask | Existing credential/join/channel APIs | Corresponding commands |
 
-Storage errors propagate to both API and AT callers. All credential and shared
-configuration setters commit storage before publishing a new RAM value.
+Storage errors propagate to both API and AT callers. Setters update the
+RZI configuration cache after a successful save. For parameters applied to the
+modem first, a failed save triggers rollback.
 A central schema in `src/lorawan/lorawan_settings.c` owns keys, defaults,
 validation, and the reset manifest. The service reads only the `lorawan`
 namespace. First reads validate and cache values without writing defaults.
@@ -109,22 +121,53 @@ Use the service APIs to keep the cache consistent. A zero channel mask clears
 the channel restriction.
 
 `rzi_init()` loads the saved region or a board-compatible default. Use
-`rzi_lorawan_get_region()` to read it. To select a different region, call
+`rzi_lorawan_get_region()` to read the saved selection before startup or the
+actual modem region once initialized. To select a different region, call
 `rzi_lorawan_set_region()` before joining. The service applies the new
 region before saving it. A failed save rolls the modem back. If rollback
 also fails, set a valid region successfully before joining.
 
+The public/private network setting (`AT+PNM`), LBT and CSMA require an initialized service.
+RZI reads the current value, applies the change, then saves it if storage
+is enabled. A modem error prevents the save. A failed save restores the
+previous value. If that rollback fails, join and uplink submission return
+`-RZI_ERR_NOT_READY` until the affected setter succeeds or startup restores
+the saved configuration. Other successful setters cannot clear this error.
+
+On startup, absent settings leave modem defaults intact. The service restores
+the public/private sync word after region selection and after a region rollback.
+The service restores LBT threshold and duration before the enable switch.
+Toggling LBT preserves both parameters. Changing either parameter preserves
+the other and the modem bandwidth. Clearing settings removes the saved
+overrides. Reboot to restore the modem defaults.
+
+With `CONFIG_LORA_BASICS_MODEM_CSMA`, the switch and the parameter group
+are saved independently when RZI storage is enabled. Both counts must be
+1–6 even when backoff is off. Changing the switch preserves the group.
+Startup restores the group before the switch. Builds without CSMA skip
+these keys and return `-RZI_ERR_NOT_SUPPORTED` for CSMA operations.
+
 `rzi_lorawan_send()` still accepts an explicit confirmed/unconfirmed type;
 call `get_confirmed()` when the application wants the stored default. `RETY`
 remains stored policy only, as before: it does not implement backend retries
-or replace `NbTrans`. Configuring NetID does not change a joined network's
-NetID; `get_net_id()` prefers the active session and otherwise reads the fallback.
+or replace `NbTrans`.
 
-`rzi_lorawan_clear_settings()` deletes registered credentials and settings in
-`lorawan`. Reboot after success to discard runtime state and reload defaults.
-The service caches are cleared after a successful reset; a join sequence in
-progress returns BUSY. Partial reset failures require retry and are not an
-atomic transaction across all keys. AT factory reset delegates to this API.
+`rzi_lorawan_get_net_id()` reads the 24-bit NetID received in the current
+OTAA Join-Accept, including zero. Before initialization, after leave, during
+ABP or when the backend has no NetID query, it uses the stored fallback.
+A missing fallback returns `-RZI_ERR_NO_DATA`. Modem errors propagate.
+`rzi_lorawan_set_net_id()` only updates the fallback. Reading a session
+leaves that setting and the stored root keys unchanged.
+
+`rzi_lorawan_clear_settings()` clears the idle modem's EUIs, root keys,
+unicast session keys and DevAddr before deleting registered `lorawan` settings.
+Before backend startup only storage and caches need clearing. While joining
+or joined, leave first or the call returns `-RZI_ERR_BUSY`. A modem error
+prevents deletion. If storage fails, retry the clear before reading or writing
+saved settings again. On restart, the first settings access completes any
+[marked deletion](storage.md#security-and-reset-limits) before using saved values.
+Reboot after success to reload application defaults.
+AT factory reset delegates to this API.
 Protocol-stack contexts, including
 DevNonce, remain owned by the backend. Other setters such as ADR, class and
 P2P radio configuration retain their existing runtime-only behavior.
@@ -163,28 +206,30 @@ the current session, settings, subscriptions and pending results.
 - For development tests only, configure the join backoff override after
   initialization. It has its own modem constraints.
 
-The public lifecycle states are:
+### Checking activation
 
-```text
-NOT_READY -> NOT_JOINED -> JOINED
-                 ^            |
-                 +------------+
-```
+The public lifecycle getter and its enum have been removed. Use
+`rzi_lorawan_is_joined(&joined)` in thread context to read the modem's
+session status. Move queries from an ISR to a worker. Check the return
+code before reading `joined`. An uninitialized service returns
+`-RZI_ERR_NOT_READY`. A successful query with `joined == false` covers both
+an idle device and one still trying to join.
 
-`rzi_lorawan_get_state()` reports `NOT_READY` until initialization succeeds.
-Once the backend is ready, it reports `NOT_JOINED` both before activation and while
-a join request is in flight. A successful `join()` return means the request was
-accepted. During activation another join request and changes to supported prejoin
-settings return `-RZI_ERR_BUSY`. The query is available from any context. The state is
-updated before the callback for the operation that caused it. Transitions are
-not delivered as callback events.
+A successful `join()` return means the request was accepted. During activation
+another join request and changes to supported prejoin settings return
+`-RZI_ERR_BUSY`. `JOINFAIL` reports one failed attempt while the backend
+manages retries.
 
-`JOINED` reports successful
-activation and changes the service state to `RZI_LORAWAN_STATE_JOINED`.
-`JOINFAIL` reports one failed attempt while the backend stays in
-charge of retries.
+The modem can report an active session before the service has applied prejoin
+settings. Wait for `RZI_LORAWAN_EVENT_JOINED` and check the prejoin result
+before sending the first uplink.
 
 ### Join-backoff status
+
+Use `rzi_lorawan_get_join_backoff_bypass(&enabled)` to read the modem's
+current switch. USP initializes it to false on each boot. Repeating
+`rzi_init()` on a running service preserves the switch. Changing certification
+mode can also change the switch. Reading it leaves the retry policy untouched.
 
 After `rzi_init()` returns, applications may query
 `rzi_lorawan_get_join_backoff(uint32_t *remaining_s)` before, during, or after
@@ -208,14 +253,35 @@ public RZI header and do not depend on LBM types or headers.
 
 ## 4. Activation
 
-Credentials and the join mode are stored with `rzi_lorawan_set_*` /
-`rzi_lorawan_set_activation()` and applied on the next `rzi_lorawan_join()`. The
-backend still receives one private join configuration:
+Call `rzi_init()` before setting DevEUI, AppEUI (JoinEUI), AppKey
+or GenAppKey. Applications that previously provisioned these before startup
+must move those calls after initialization. While joining or joined, call
+`rzi_lorawan_leave()` first. Otherwise the setters return `-RZI_ERR_BUSY`.
 
-- OTAA: DevEUI, AppEUI (JoinEUI), and AppKey. AppKey is both the LoRaWAN
-  1.0.x AppKey and the NwkKey. `rzi_lorawan_set_gen_app_key()` stores the
-  USP/LBM GenAppKey; when it is unset, join copies AppKey into that field.
-- ABP: `dev_addr`, NwkSKey, and AppSKey.
+Each change updates only the affected backend fields before RZI saves
+the corresponding setting. For example, changing AppEUI updates JoinEUI
+alone. Startup restores the complete set. A normal join reuses it.
+With `CONFIG_RZI_STORAGE`, startup restores the saved identity and root keys.
+Without storage, changes last until reboot. DevEUI and AppEUI getters read
+the saved configuration before initialization and the modem once ready.
+They return `-RZI_ERR_NO_DATA` for missing identifiers. A modem read error
+leaves the output unchanged. AppKey and GenAppKey getters read committed
+RZI settings. On LoRaWAN 1.0.4, AppKey supplies the LBM network key and,
+until GenAppKey is configured, the LBM application key. GenAppKey updates
+only the application key.
+
+LoRaWAN 1.0.4 has no independent NwkKey. Valid calls to
+`rzi_lorawan_get_nwk_key()` and `rzi_lorawan_set_nwk_key()` return
+`-RZI_ERR_NOT_SUPPORTED` without changing the output buffer, modem or
+storage. Migrate former alias calls to `rzi_lorawan_get_app_key()` and
+`rzi_lorawan_set_app_key()`.
+
+On failure RZI restores the affected fields. A failed rollback blocks
+OTAA join with `-RZI_ERR_NOT_READY` until the affected fields are repaired
+or startup restores the saved credentials. Updating an unrelated field
+does not clear this error. Reconfigure credentials after clearing settings. Normal OTAA join uses the
+installed credentials. ABP still applies DevAddr, NwkSKey and AppSKey together
+at activation.
 
 `rzi_lorawan_get_dev_addr()`, `rzi_lorawan_get_nwk_skey()`, and
 `rzi_lorawan_get_app_skey()` follow RUI3. ABP returns the stored values.
@@ -265,7 +331,8 @@ advertise baseline operations. Typical applications call the API and handle
 |---|---|---|
 | USP | Class B, Class C, and multicast when the matching `CONFIG_LORA_BASICS_MODEM_*` option is enabled | Adds FUOTA, which also selects Class B, Class C, multicast, and ALCSync |
 
-`AT+APPKEY` and `AT+NWKKEY` address the same network root key.
+On LoRaWAN 1.0.4 use `AT+APPKEY`. Both reads and writes of `AT+NWKKEY`
+return `AT_ERROR`.
 Use `AT+GENAPPKEY` or `rzi_lorawan_set_gen_app_key()` to provision an
 independent ChirpStack GenAppKey before join.
 
@@ -338,6 +405,13 @@ Two stack status events report conditions LoRa Basics Modem detects on its own:
   Test each reason independently with `&`.
 
 ### MAC request results
+
+`rzi_lorawan_request_link_check()` and `rzi_lorawan_request_device_time()`
+commit a new automatic request policy only after the modem accepts the
+immediate request. If it fails, the previous policy continues on subsequent
+uplinks. A successful one-shot LinkCheck leaves the policy disabled. Disabling
+either policy sends no request. An unanswered request was already accepted
+and does not roll back the policy.
 
 The event type selects the payload. The `status` field of each MAC request
 result uses `RZI_LORAWAN_EVENT_MAC_REQUEST_ANSWERED` or
@@ -415,19 +489,126 @@ without the control returns `-RZI_ERR_NOT_SUPPORTED`.
 - `rzi_lorawan_set_crystal_error()`: crystal error in ppm used to widen
   receive windows.
 
-Parameters LoRa Basics Modem takes from the regional parameters and network
-MAC commands stay in the header for RUI3 compatibility but return
-`-RZI_ERR_NOT_SUPPORTED` on every current backend: TX power, RX1/RX2
-delays, RX2 data rate and frequency, and join-accept delays. Duty-cycle
-control is implemented by USP as described above.
+USP reads the following values from LBM after service initialization. These
+queries leave the modem state and RZI storage unchanged.
 
-US915 and AU915 uplink channels can be limited before join. The core stores
-one 72-channel mask with the credentials (storage key `chmask`) and passes it
-to the backend at the next join. `rzi_lorawan_set_sub_band()` (LoRaWAN FSB)
-and `rzi_lorawan_set_fixed_channel()` both write that mask. A LinkADRReq from
-the network replaces it until the next join. With USP this needs the
-`usp/0003` LBM patch. CN470 and the other regions return
-`-RZI_ERR_NOT_SUPPORTED`.
+| Getter suffix | Result |
+| --- | --- |
+| `get_rx1_delay`, `get_rx2_delay` | Current RX1 delay in ms and that delay plus 1000 ms |
+| `get_join_accept_delay1`, `get_join_accept_delay2` | Regional first join window in ms and that delay plus 1000 ms |
+| `get_rx2_data_rate`, `get_rx2_frequency` | Current RX2 data-rate index and frequency in Hz |
+| `get_tx_power` | Raw `uint8_t` from `lorawan_api_next_power_get()`. Cast to `int8_t` for signed dBm. |
+| `get_dev_nonce` | Current LBM counter, including 0 and 65535. Reading never increments it. |
+
+The seven power and window setters still return `-RZI_ERR_NOT_SUPPORTED`.
+DevNonce is read-only. Clearing application settings preserves the counter.
+The DevNonce setter and its LLEXT export were removed. Remove calls to
+that setter and rebuild affected applications and extensions.
+
+With `CONFIG_LORA_BASICS_MODEM_CLASS_B`, `get_beacon_data_rate` returns
+the regional index. `get_beacon_frequency` reports a network override,
+the fixed regional frequency or the next hopping frequency in Hz. Hopping
+without a scheduled beacon or synchronized time returns `-RZI_ERR_NO_DATA`.
+
+`get_beacon_time` reads GPS seconds from the available beacon in the current
+session. `get_beacon_gateway` checks the gateway CRC separately and returns
+raw 24-bit coordinates or network and gateway IDs. Missing or invalid data
+returns `-RZI_ERR_NO_DATA`. A bad gateway field leaves a valid time readable.
+See [LoRaWAN 1.0.4 beacon fields](https://read.uberflip.com/i/1428395-ts001-1-0-4-lorawan-l2-1-0-4-specification/67).
+
+### Channel selection
+
+US915 and AU915 use one 72-channel uplink mask. The core stores the mask
+with the credentials (key `chmask`) and passes it to the backend at the
+next join. USP applies the selection through the `usp/0003` LBM patch.
+
+The fixed-frequency uplink getter and setter have been removed from the
+C API and LLEXT exports. Rebuild extensions that used those symbols after
+switching to channel groups. An upgrade preserves the stored mask, even
+if a previous firmware version selected a single channel. To clear that
+restriction, use the all-channel mask below or `AT+MASK=0000`.
+
+To migrate from the removed sub-band calls, select channels with
+`rzi_lorawan_set_channel_mask()` and compare the saved mask returned by
+`rzi_lorawan_get_channel_mask()` with the desired selection. For sub-band
+*n* (1 through 8), enable eight consecutive channels starting at
+`8 * (n - 1)` and the 500 kHz channel `63 + n`. For example, sub-band 2
+selects channels 8–15 and 65, equivalent to `AT+CHE=2` or `AT+MASK=0002`.
+
+```c
+const uint16_t mask[] = {0xff00, 0, 0, 0, 0x0002};
+int rc = rzi_lorawan_set_channel_mask(mask, ARRAY_SIZE(mask));
+```
+
+The C setter stores exactly the selected channels. Only group commands
+expand a block to include its paired 500 kHz channel. Firmware upgrades
+preserve the saved bits. To add the paired channel to an older selection,
+write the group again. To restore all channels, pass
+`{0xffff, 0xffff, 0xffff, 0xffff, 0x00ff}`.
+
+| US915 / AU915 query | Source | Available |
+| --- | --- | --- |
+| `rzi_lorawan_get_channel_mask()` | Exact saved selection for the next join | Before and after initialization |
+| `AT+MASK=?` and `AT+CHE=?` | Group summary of the saved mask | Before and after join |
+| `rzi_lorawan_get_active_channel_mask()` | Channels currently enabled in the MAC, including accepted LinkADRReq changes | After initialization, including before join |
+
+Both C queries use at least five 16-bit words. Channel 0 is bit 0 of word 0
+and channel 71 is bit 7 of word 4. Extra words are cleared. Other regions
+return `-RZI_ERR_NOT_SUPPORTED`. The live query excludes temporary transmit
+rotation and pending MAC changes. It never changes the saved selection.
+
+### Certification commands on FPort 224
+
+With `CONFIG_LORA_BASICS_MODEM_CERTIFICATION`, the USP certification package
+accepts new FPort 224 commands only when certification mode and the port
+permission are both enabled. `rzi_lorawan_get_certification_port_enabled()`
+reads this permission from the modem. It defaults to enabled at service
+startup and survives mode changes within that run.
+
+Use `rzi_lorawan_set_certification_port_enabled(false)` to discard new
+FPort 224 commands while certification mode continues. This leaves other
+ports and previously scheduled operations alone. Enabling the port does
+not start certification mode. Both port functions return
+`-RZI_ERR_NOT_SUPPORTED` when the package is omitted.
+
+### Multicast sessions
+
+Join and select Class B or C before adding a session. To read the whole
+list, pass an array of public metadata records. USP reads all four shared
+group slots under one modem lock and returns entries in ascending group ID
+order. A session created by a modem package such as FUOTA also appears.
+
+```c
+struct rzi_lorawan_multicast_info sessions[RZI_LORAWAN_MAX_MULTICAST_SESSIONS];
+size_t count;
+int rc = rzi_lorawan_list_multicast_sessions(sessions, ARRAY_SIZE(sessions), &count);
+
+if (rc == 0) {
+    for (size_t i = 0; i < count; ++i) {
+        const struct rzi_lorawan_multicast_info *s = &sessions[i];
+        printk("Group %u, address %08X, %s\n", (unsigned int)s->group_id, s->dev_addr,
+               s->state == RZI_LORAWAN_MULTICAST_RUNNING ? "running" : "waiting for beacon");
+    }
+}
+```
+
+Use the group ID and address to identify a session. For example, the first
+entry can have group ID 2 if slots 0 and 1 are free. Each entry includes
+class, frequency in Hz, data rate, and Class B periodicity. Class C reports
+periodicity zero. The list contains no key fields. Stopped groups drop out
+immediately. Class A and unjoined devices report zero sessions.
+
+Capacity is measured in entries. A short array returns `-RZI_ERR_NO_RESOURCE`
+and the required count without writing any entries. Other errors preserve
+both outputs. The original `rzi_lorawan_get_multicast_count()` and
+`rzi_lorawan_get_multicast_session()` each read the modem independently, so
+an index can change between calls. The indexed getter zeros both key arrays.
+
+Adding a session checks the same occupied slots and addresses before writing
+group credentials. For Class B, supply a periodicity of 0 through 7.
+An out-of-range value returns `-RZI_ERR_INVALID` before writing credentials
+or allocating a slot. Class C ignores periodicity. Removal uses the current
+group address.
 
 ## 6. Callbacks and concurrency
 
@@ -559,6 +740,9 @@ A new backend implements the lifecycle operations and fills in the tables it
 has. Applications should not have to change the public call flow.
 
 ## 9. Compatibility policy
+
+The [SDK migration guide](../compatibility/sdk-migration.md) lists the
+removed functions and types, replacement calls and LLEXT export changes.
 
 Migrate old applications to one `rzi_init()` call and optional
 `rzi_lorawan_set_region()`. Remove per-service startup and teardown calls.

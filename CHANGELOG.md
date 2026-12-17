@@ -8,6 +8,10 @@ Initial release of RZI, a C SDK for RAKWireless devices running Zephyr.
 - Board definitions and examples for RAK3172, RAK3362, RAK3372-F and RAK4631.
 - Firmware updates over the air (FUOTA) on RAK3372-F.
 
+Applications and LLEXT extensions built from earlier development snapshots
+can follow the [SDK migration guide](doc/compatibility/sdk-migration.md)
+for removed functions, replacement queries and AT compatibility.
+
 ### Fixed
 
 - Retry a transient FUOTA fragment Flash write once when readback confirms

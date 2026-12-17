@@ -67,7 +67,11 @@ follows the RUI3 domains where they are useful:
 
 - `key_id`: identifiers and root keys;
 - `join_send`: activation, uplink, and downlink;
-- `network_management`: network mode, region, and device class.
+- `network_management` handles region, device class and the public/private
+  network setting (`AT+PNM`).
+
+The separate `AT+NWM` command keeps the AT radio preference in
+`src/at/commands/at_network_mode.c` and is available with either radio package.
 
 Each domain owns native `struct rzi_at_command` descriptors. The descriptor is
 the single source of truth for the command name, help, allowed operations, and
