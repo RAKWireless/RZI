@@ -6,6 +6,7 @@
  */
 
 #include <stdio.h>
+#include <string.h>
 
 #include <zephyr/sys/util.h>
 
@@ -26,61 +27,74 @@ static int parse_dev_addr(const char *hex, uint32_t *dev_addr)
 	return 0;
 }
 
+/* Keep the request immutable and reuse the AT parsers without linking scanf. */
+static bool take_field(const char **cursor, char *field, size_t capacity)
+{
+	const char *end = strchr(*cursor, ':');
+
+	if (end == NULL || end == *cursor || (size_t)(end - *cursor) >= capacity) {
+		return false;
+	}
+	size_t len = (size_t)(end - *cursor);
+
+	memcpy(field, *cursor, len);
+	field[len] = '\0';
+	*cursor = end + 1;
+	return true;
+}
+
 static int handle_addmulc(const struct rzi_at_request *request, void *user_data)
 {
 	struct rzi_lorawan_multicast_session session = {
 		.group_id = -1,
 	};
-	char class_letter;
-	char dev_addr[9];
-	char nwk_skey[33];
-	char app_skey[33];
-	char frequency[11];
-	char dr[11];
-	char periodicity[11];
-	char trailing;
+	const char *cursor = request->argument;
+	char class_letter = cursor[0];
+	char hex[33];
+	char decimal[11];
 	uint32_t data_rate;
 	int rc;
 
 	ARG_UNUSED(user_data);
-	/* Scan decimal text only. A numeric scanf conversion can overflow before validation. */
-	if (sscanf(request->argument,
-		   "%c:%8[0-9A-Fa-f]:%32[0-9A-Fa-f]:%32[0-9A-Fa-f]:"
-		   "%10[0-9]:%10[0-9]:%10[0-9]%c",
-		   &class_letter, dev_addr, nwk_skey, app_skey, frequency, dr, periodicity,
-		   &trailing) != 7) {
+	if ((class_letter != 'B' && class_letter != 'C') || cursor[1] != ':') {
 		return -RZI_ERR_INVALID;
 	}
-	if (rzi_at_parse_uint32(frequency, UINT32_MAX, &session.frequency_hz) != 0 ||
-	    session.frequency_hz == 0U ||
-	    rzi_at_parse_uint32(dr, RZI_LORAWAN_DR_15, &data_rate) != 0) {
+	cursor += 2;
+	if (!take_field(&cursor, hex, sizeof(hex)) || parse_dev_addr(hex, &session.dev_addr) != 0 ||
+	    !take_field(&cursor, hex, sizeof(hex)) ||
+	    rzi_at_lorawan_hex_to_bin(hex, session.network_session_key,
+				      sizeof(session.network_session_key)) != 0 ||
+	    !take_field(&cursor, hex, sizeof(hex)) ||
+	    rzi_at_lorawan_hex_to_bin(hex, session.application_session_key,
+				      sizeof(session.application_session_key)) != 0) {
+		return -RZI_ERR_INVALID;
+	}
+	if (!take_field(&cursor, decimal, sizeof(decimal)) ||
+	    rzi_at_parse_uint32(decimal, UINT32_MAX, &session.frequency_hz) != 0 ||
+	    session.frequency_hz == 0U || !take_field(&cursor, decimal, sizeof(decimal)) ||
+	    rzi_at_parse_uint32(decimal, RZI_LORAWAN_DR_15, &data_rate) != 0) {
 		return -RZI_ERR_INVALID;
 	}
 	session.data_rate = (enum rzi_lorawan_data_rate)data_rate;
+	/* Class C ignores the value but still requires one to ten decimal digits. */
+	if (*cursor == '\0' || strlen(cursor) >= sizeof(decimal)) {
+		return -RZI_ERR_INVALID;
+	}
 	if (class_letter == 'B') {
 		uint32_t period;
 
-		if (rzi_at_parse_uint32(periodicity, 7U, &period) != 0) {
+		if (rzi_at_parse_uint32(cursor, 7U, &period) != 0) {
 			return -RZI_ERR_INVALID;
 		}
 		session.periodicity = (uint16_t)period;
 		session.device_class = RZI_LORAWAN_CLASS_B;
-	} else if (class_letter == 'C') {
-		session.device_class = RZI_LORAWAN_CLASS_C;
 	} else {
-		return -RZI_ERR_INVALID;
-	}
-	rc = parse_dev_addr(dev_addr, &session.dev_addr);
-	if (rc == 0) {
-		rc = rzi_at_lorawan_hex_to_bin(nwk_skey, session.network_session_key,
-					       sizeof(session.network_session_key));
-	}
-	if (rc == 0) {
-		rc = rzi_at_lorawan_hex_to_bin(app_skey, session.application_session_key,
-					       sizeof(session.application_session_key));
-	}
-	if (rc != 0) {
-		return -RZI_ERR_INVALID;
+		for (; *cursor; ++cursor) {
+			if (*cursor < '0' || *cursor > '9') {
+				return -RZI_ERR_INVALID;
+			}
+		}
+		session.device_class = RZI_LORAWAN_CLASS_C;
 	}
 	rc = rzi_lorawan_add_multicast_session(&session);
 	return rc != 0 ? rc : rzi_at_respond_status(RZI_AT_STATUS_OK);

@@ -401,6 +401,11 @@ static uint16_t multicast_periodicity;
 
 static int fake_multicast_add(const struct rzi_lorawan_multicast_session *session)
 {
+	zassert_equal(session->dev_addr, 0x01020304U);
+	zassert_equal(session->network_session_key[0], 0x00);
+	zassert_equal(session->network_session_key[15], 0xff);
+	zassert_equal(session->application_session_key[0], 0xff);
+	zassert_equal(session->application_session_key[15], 0x00);
 	multicast_adds++;
 	multicast_frequency = session->frequency_hz;
 	multicast_dr = session->data_rate;
@@ -761,6 +766,24 @@ ZTEST(rzi_at_lorawan_command, test_multicast_list_uses_one_snapshot)
 	send_command_until("AT+LSTMULC=?\r", "AT_BUSY_ERROR");
 	multicast_list_error = 0;
 	zassert_equal(multicast_lists, 3);
+}
+
+ZTEST(rzi_at_lorawan_command, test_multicast_field_boundaries)
+{
+	multicast_adds = 0;
+	send_command_until(ADDMULC("BB", "7"), "AT_PARAM_ERROR");
+	send_command_until("AT+ADDMULC=B:01020304:\r", "AT_PARAM_ERROR");
+	send_command_until("AT+ADDMULC=B:01020304:00112233445566778899AABBCCDDEEF:"
+			   "FFEEDDCCBBAA99887766554433221100:869525000:3:7\r",
+			   "AT_PARAM_ERROR");
+	send_command_until("AT+ADDMULC=C:01020304:00112233445566778899AABBCCDDEEFF:"
+			   "FFEEDDCCBBAA99887766554433221100F:869525000:3:0\r",
+			   "AT_PARAM_ERROR");
+	send_command_until(ADDMULC_ARGS("B", "00869525000", "3", "7"), "AT_PARAM_ERROR");
+	send_command_until(ADDMULC_ARGS("B", "869525000", "00000000003", "7"), "AT_PARAM_ERROR");
+	send_command_until(ADDMULC("C", ""), "AT_PARAM_ERROR");
+	send_command_until(ADDMULC("C", "00000000000"), "AT_PARAM_ERROR");
+	zassert_equal(multicast_adds, 0);
 }
 
 ZTEST(rzi_at_lorawan_command, test_multicast_invalid_frequency_and_dr)
