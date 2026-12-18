@@ -25,7 +25,7 @@ LoRaWAN has one embedded base table and nine optional domain tables. Assignments
 | [certification](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/ops/lorawan_certification_ops.h) | Mode/port | 4 / 4 | Requires CERTIFICATION; no separate capability bit. |
 | [fuota](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/ops/lorawan_fuota_ops.h) | Sync, images, reboot, multicast stop | 5 / 5 | Requires RZI_LORAWAN_FUOTA; backend owns packages. |
 | **LoRaWAN total** | Ten groups | **92 / 92** | Maximum assigned union. |
-| [Raw LoRa](https://github.com/RAKWireless/RZI/blob/main/src/lora/backend/lora_backend_usp.c) | RAC traffic, configuration, tests, poll | 15 / 15 | 8 assignments without TEST_MODE; separate from LoRaWAN total. |
+| [Raw LoRa](https://github.com/RAKWireless/RZI/blob/main/src/lora/backend/lora_backend_usp.c) | RAC traffic, configuration, tests | 14 / 14 | All seven test operations use RAC, including builds without LBM test mode. The radio dispatcher drains completions separately. |
 
 After `base.init`, the service checks for an active session. If idle, it restores OTAA fields through `credentials->set_otaa_credentials`. It then restores network settings before entering READY or JOINED. Later credential changes apply only the affected fields. If `credentials->clear_credentials` fails, the service uses the OTAA setter to restore the prior credentials. Channel masks enter through the join configuration. Class C uses a capability bit and `base.set_class`.
 

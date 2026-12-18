@@ -8,13 +8,13 @@ Overview
 ********
 
 This sample transmits a continuous-wave (CW) carrier at a fixed frequency and
-power through ``rzi_lora_test_cw()``, then stops it with
-``rzi_lora_test_stop()``. Use it with a spectrum analyzer or power meter to
+power through ``rzi_lora_test_cw()``. The backend stops a timed carrier
+automatically. Use it with a spectrum analyzer or power meter to
 check output power, frequency accuracy and the matching network, for example
 during RF certification.
 
-The raw LoRa service initializes USP. The carrier test uses LoRa Basics
-Modem test mode.
+The raw LoRa service uses the USP radio access controller (RAC).
+This sample disables the LBM certification and test packages.
 
 Requirements
 ************
@@ -78,11 +78,10 @@ On the console UART at 115200 baud, with timestamps omitted:
 .. code-block:: console
 
    <inf> rzi_tx_cw: RZI continuous-wave test: 868100000 Hz, 14 dBm
-   <inf> rzi_tx_cw: Carrier on for 10 s
-   <inf> rzi_tx_cw: Carrier off
+   <inf> rzi_tx_cw: Carrier requested for 10 s
 
-The instrument shows a single tone at the configured frequency while
-``Carrier on`` is active. Reset the board to transmit again.
+The instrument shows a single tone at the configured frequency for
+the requested duration. Reset the board to transmit again.
 
 Troubleshooting
 ***************

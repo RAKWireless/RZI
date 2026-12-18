@@ -90,7 +90,7 @@ test. Remove old service startup, stop and teardown calls.
 
 | Kconfig | Radio |
 |---|---|
-| `CONFIG_RZI_LORA_BACKEND_USP` | USP radio access controller (RAC); LBM test mode for certification tests |
+| `CONFIG_RZI_LORA_BACKEND_USP` | USP radio access controller (RAC) for normal traffic and all seven radio test operations |
 | `CONFIG_RZI_LORA_BACKEND_TEST` | Software loopback for Ztest only |
 
 With USP, P2P send and receive run as RAC transactions at
@@ -98,10 +98,27 @@ With USP, P2P send and receive run as RAC transactions at
 radio task. They share the radio with a running LoRaWAN session: LoRaWAN
 preempts them, an aborted transmission completes with `-RZI_ERR_BUSY`, and
 continuous or timed receive is rescheduled after the preemption until its
-deadline. Shared test receive uses the same RAC path. Exclusive CW, RSSI
-and packet transmit tests require an idle LoRaWAN session. A dual-service
-device returns busy for ordinary P2P while an exclusive test is active.
-Call `rzi_lora_test_stop()` to end the test and release the radio.
+deadline.
+
+## Radio tests on USP
+
+The seven test operations work with `CONFIG_LORA_BASICS_MODEM_TEST_MODE=n`.
+LoRaWAN certification keeps its own LBM test mode for TS224 continuous wave.
+Neither path sends a LoRaWAN radio-test event to applications.
+
+| Operation | Behavior |
+|---|---|
+| `test_rssi` and `test_get_rssi` | Lock radio access via RAC and sample the channel for 100 ms at 125 kHz. Read the average in dBm after completion. Cancellation discards partial data. |
+| `test_tone` and `test_cw` | Tone uses the configured frequency and power. CW uses explicit values and starts its timer at the radio grant. Zero duration means continuous transmission. |
+| `test_tx` | Send one 16-byte packet at a time. Stop on completion, preemption or submission failure. Test packets do not trigger ordinary TX callbacks. |
+| `test_rx` | Count valid packets across receive windows and deliver them through the P2P receive callback. LoRaWAN can preempt the receiver. |
+| `test_stop` | Cancel a running test and preserve ordinary RX. If cancellation is pending, retry after BUSY. An idle stop succeeds. |
+
+Packet count zero requests continuous operation. A finite test releases the
+radio on completion. CW, tone, RSSI and packet TX require idle P2P and
+LoRaWAN sessions. During these exclusive tests, ordinary P2P operations,
+LoRaWAN activation and region changes return `-RZI_ERR_BUSY`.
+Call `rzi_lora_test_stop()` for an early stop.
 
 The dual-service AT package starts LoRa P2P on demand with the default
 preference. Select FSK with `AT+NWM=2`. See the

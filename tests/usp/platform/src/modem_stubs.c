@@ -18,6 +18,43 @@ uint32_t smtc_modem_hal_get_time_in_ms(void)
 	return k_uptime_get_32();
 }
 
+void smtc_modem_hal_start_radio_tcxo(void)
+{
+}
+
+void smtc_modem_hal_set_ant_switch(bool tx)
+{
+	ARG_UNUSED(tx);
+}
+
+ralf_t *smtc_rac_get_radio(void)
+{
+	return NULL;
+}
+
+radio_planner_t *smtc_rac_get_rp(void)
+{
+	return NULL;
+}
+
+void rp_disable_failsafe(radio_planner_t *rp, bool disable)
+{
+	ARG_UNUSED(rp);
+	ARG_UNUSED(disable);
+}
+
+smtc_rac_return_code_t smtc_rac_lock_radio_access(uint8_t id, smtc_rac_scheduler_config_t cfg)
+{
+	ARG_UNUSED(id);
+	ARG_UNUSED(cfg);
+	return SMTC_RAC_NOT_SUPPORTED;
+}
+
+smtc_rac_return_code_t smtc_rac_unlock_radio_access(uint8_t id)
+{
+	return smtc_rac_abort_radio_submit(id);
+}
+
 bool fail_rx_open;
 unsigned int open_count;
 

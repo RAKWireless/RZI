@@ -10,7 +10,7 @@ LOG_MODULE_REGISTER(rzi_tx_cw, LOG_LEVEL_INF);
 
 int main(void)
 {
-	const uint32_t duration_ms = CONFIG_APP_TX_CW_DURATION_S * MSEC_PER_SEC;
+	const uint32_t duration_ms = (uint32_t)CONFIG_APP_TX_CW_DURATION_S * MSEC_PER_SEC;
 	int rc;
 
 	rc = rzi_init();
@@ -36,13 +36,6 @@ int main(void)
 		LOG_INF("Carrier on until reset");
 		return 0;
 	}
-	LOG_INF("Carrier on for %d s", CONFIG_APP_TX_CW_DURATION_S);
-	k_sleep(K_MSEC(duration_ms));
-	rc = rzi_lora_test_stop();
-	if (rc != 0) {
-		LOG_ERR("Carrier stop failed: %s", rzi_err_str(rc));
-		return rc;
-	}
-	LOG_INF("Carrier off");
+	LOG_INF("Carrier requested for %d s", CONFIG_APP_TX_CW_DURATION_S);
 	return 0;
 }

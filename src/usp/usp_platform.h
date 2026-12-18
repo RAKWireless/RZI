@@ -34,6 +34,9 @@ void rzi_usp_unlock(void);
 /** True only after the public initializer has successfully started the platform. */
 bool rzi_usp_is_ready(void);
 
+/** True while a P2P test excludes network activation. Caller holds the USP lock. */
+bool rzi_lora_usp_test_active(void);
+
 /** Built-in LoRaWAN consumer, called under the USP lock. */
 void rzi_lorawan_usp_on_event(const smtc_modem_event_t *event);
 /** Map an LBM return code to 0 or a negative RZI_ERR_* value. */

@@ -14,6 +14,7 @@ config APP_TX_CW_POWER_DBM
 
 config APP_TX_CW_DURATION_S
 	int "Carrier duration in seconds"
+	range 0 4294967
 	default 10
 	help
 	  The carrier stops after this many seconds. Zero keeps it on until

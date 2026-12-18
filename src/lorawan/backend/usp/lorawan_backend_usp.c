@@ -186,6 +186,11 @@ static int usp_set_region(enum rzi_lorawan_region value)
 	if (rc != 0) {
 		return rc;
 	}
+#ifdef CONFIG_RZI_LORA_BACKEND_USP
+	if (rzi_lora_usp_test_active()) {
+		return rzi_lorawan_usp_unlock(-RZI_ERR_BUSY);
+	}
+#endif
 	rc = apply_region(selected);
 	if (rc == 0) {
 		rzi_lorawan_usp_reset_class();
@@ -300,6 +305,11 @@ static int usp_join(const struct rzi_lorawan_join_config *config)
 	if (rc != 0) {
 		return rc;
 	}
+#ifdef CONFIG_RZI_LORA_BACKEND_USP
+	if (rzi_lora_usp_test_active()) {
+		return rzi_lorawan_usp_unlock(-RZI_ERR_BUSY);
+	}
+#endif
 	if (config->activation == RZI_LORAWAN_ACTIVATION_ABP) {
 		rc = configure_channel_mask(config);
 		if (rc != 0) {

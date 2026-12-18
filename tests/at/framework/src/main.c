@@ -506,6 +506,10 @@ ZTEST(rzi_at_framework, test_p2p_and_radio_test_commands)
 	send_command_until("AT+TRSSI\r", "\r\nOK\r\n");
 	send_command_until("AT+TTX=1\r", "\r\nOK\r\n");
 	send_command_until("AT+TOFF\r", "\r\nOK\r\n");
+	send_command_until("AT+TTX=4294967296\r", "\r\nAT_PARAM_ERROR\r\n");
+	send_command_until("AT+TRX=-1\r", "\r\nAT_PARAM_ERROR\r\n");
+	send_command_until("AT+CW=868000000:14:4294967296\r", "\r\nAT_PARAM_ERROR\r\n");
+	send_command_until("AT+CW=868000000:270:100\r", "\r\nAT_PARAM_ERROR\r\n");
 	send_command_until("AT+CW=868000000:14:100\r", "\r\nOK\r\n");
 }
 #endif

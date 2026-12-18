@@ -53,18 +53,17 @@ static int handle_ttone(const struct rzi_at_request *request, void *user_data)
 
 static int handle_count(const struct rzi_at_request *request, int (*fn)(uint32_t))
 {
-	long parsed;
+	uint32_t parsed;
 	int rc;
 
-	rc = rzi_at_lora_parse_long(request->argument, &parsed);
-	if (rc != 0 || parsed < 0) {
+	if (rzi_at_parse_uint32(request->argument, UINT32_MAX, &parsed) != 0) {
 		return -RZI_ERR_INVALID;
 	}
 	rc = ensure_radio();
 	if (rc != 0) {
 		return rc;
 	}
-	return respond_ok(fn((uint32_t)parsed));
+	return respond_ok(fn(parsed));
 }
 
 static int handle_ttx(const struct rzi_at_request *request, void *user_data)
@@ -130,32 +129,25 @@ static int handle_hop(const struct rzi_at_request *request, int (*fn)(uint32_t))
 {
 	const char *cursor = request->argument;
 	char *end;
-	unsigned long values[4];
-	size_t count = 0;
+	uint32_t packets;
 	int rc;
 
-	while (*cursor != '\0' && count < ARRAY_SIZE(values)) {
-		values[count] = strtoul(cursor, &end, 10);
-		if (end == cursor) {
-			return -RZI_ERR_INVALID;
-		}
-		++count;
-		if (*end == '\0') {
-			break;
-		}
-		if (*end != ':') {
+	/* The first three legacy fields describe hopping. RAC uses one frequency. */
+	for (size_t i = 0; i < 3; i++) {
+		(void)strtoul(cursor, &end, 10);
+		if (end == cursor || *end != ':') {
 			return -RZI_ERR_INVALID;
 		}
 		cursor = end + 1;
 	}
-	if (count != 4U) {
+	if (rzi_at_parse_uint32(cursor, UINT32_MAX, &packets) != 0) {
 		return -RZI_ERR_INVALID;
 	}
 	rc = ensure_radio();
 	if (rc != 0) {
 		return rc;
 	}
-	return respond_ok(fn((uint32_t)values[3]));
+	return respond_ok(fn(packets));
 }
 
 static int handle_tth(const struct rzi_at_request *request, void *user_data)
@@ -183,29 +175,28 @@ static int handle_cw(const struct rzi_at_request *request, void *user_data)
 	const char *cursor = request->argument;
 	unsigned long frequency;
 	long power;
-	unsigned long duration;
+	uint32_t duration;
 	int rc;
 
 	ARG_UNUSED(user_data);
 	frequency = strtoul(cursor, &end, 10);
-	if (end == cursor || *end != ':') {
+	if (end == cursor || *end != ':' || *cursor == '-' || frequency > UINT32_MAX) {
 		return -RZI_ERR_INVALID;
 	}
 	cursor = end + 1;
 	power = strtol(cursor, &end, 10);
-	if (end == cursor || *end != ':') {
+	if (end == cursor || *end != ':' || power < INT8_MIN || power > INT8_MAX) {
 		return -RZI_ERR_INVALID;
 	}
 	cursor = end + 1;
-	duration = strtoul(cursor, &end, 10);
-	if (end == cursor || *end != '\0') {
+	if (rzi_at_parse_uint32(cursor, UINT32_MAX, &duration) != 0) {
 		return -RZI_ERR_INVALID;
 	}
 	rc = ensure_radio();
 	if (rc != 0) {
 		return rc;
 	}
-	return respond_ok(rzi_lora_test_cw((uint32_t)frequency, (int8_t)power, (uint32_t)duration));
+	return respond_ok(rzi_lora_test_cw((uint32_t)frequency, (int8_t)power, duration));
 }
 
 static const struct rzi_at_command commands[] = {

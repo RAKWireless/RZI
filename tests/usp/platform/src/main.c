@@ -1074,6 +1074,46 @@ ZTEST(rzi_usp_platform, test_otaa_partial_key_failure)
 	zassert_ok(rzi_lorawan_set_app_key(old_key, sizeof(old_key)));
 }
 
+ZTEST(rzi_usp_platform, test_exclusive_radio_test_blocks_both_activations)
+{
+	struct rzi_lorawan_join_config config = {.activation = RZI_LORAWAN_ACTIVATION_OTAA};
+
+	begin_capture();
+	zassert_ok(rzi_lora_test_tone());
+	zassert_equal(rzi_lorawan_backend.base.set_region(RZI_LORAWAN_REGION_EU_868),
+		      -RZI_ERR_BUSY);
+	zassert_equal(rzi_lorawan_backend.base.join(&config), -RZI_ERR_BUSY);
+	config.activation = RZI_LORAWAN_ACTIVATION_ABP;
+	zassert_equal(rzi_lorawan_backend.base.join(&config), -RZI_ERR_BUSY);
+	zassert_ok(rzi_lora_test_stop());
+	config.activation = RZI_LORAWAN_ACTIVATION_OTAA;
+	zassert_ok(rzi_lorawan_backend.base.join(&config));
+	end_capture();
+}
+
+ZTEST(rzi_usp_platform, test_raw_radio_tests_without_lbm_test_mode)
+{
+	struct rzi_lora_config config;
+	int16_t rssi = 42;
+
+	zassert_ok(rzi_init());
+	zassert_ok(rzi_lora_get_config(&config));
+	zassert_ok(rzi_lora_test_cw(config.frequency_hz, 10, 20));
+	zassert_equal(rzi_lora_test_tx(1), -RZI_ERR_BUSY);
+	zassert_ok(rzi_lora_test_stop());
+	zassert_ok(rzi_lora_test_tx(2));
+	zassert_equal(rzi_lora_test_rx(2), -RZI_ERR_BUSY);
+	zassert_ok(rzi_lora_test_stop());
+	zassert_ok(rzi_lora_test_rx(2));
+	zassert_true(rzi_lora_receive_active());
+	zassert_ok(rzi_lora_test_stop());
+	zassert_false(rzi_lora_receive_active());
+	/* This platform stub rejects direct radio access. */
+	zassert_equal(rzi_lora_test_rssi(), -RZI_ERR_NOT_SUPPORTED);
+	zassert_equal(rzi_lora_test_get_rssi(&rssi), -RZI_ERR_NOT_READY);
+	zassert_equal(rssi, 42);
+}
+
 ZTEST(rzi_usp_platform, test_join_cancellation_windows)
 {
 	const struct rzi_lorawan_join_config config = {.activation = RZI_LORAWAN_ACTIVATION_OTAA};
