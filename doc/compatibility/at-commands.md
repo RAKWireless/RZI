@@ -69,7 +69,8 @@ accepted, not that the radio operation has completed.
 - `AT+VER?` returns help; `AT+VER=?` returns
   `AT+VER=RZI_<version>_<board>`. The value is RZI-specific, as firmware version
   strings are product-specific in RUI3 as well.
-- `AT+FIRMWAREVER`, `AT+CLIVER`, `AT+APIVER` report `RZI_VERSION_STRING`.
+- `AT+FIRMWAREVER=?` returns the same value as `AT+VER=?`, including the board name.
+  `AT+CLIVER=?` and `AT+APIVER=?` return the SDK version alone.
 - `AT+HWMODEL` reports `CONFIG_BOARD`; `AT+HWID` reports `CONFIG_SOC`.
 - `AT+SN` and `AT+FSN` report a serial derived from `hwinfo` when available.
 - `AT+ALIAS` stores an operator name (max 16 characters).

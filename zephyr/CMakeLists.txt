@@ -34,6 +34,17 @@ if(CONFIG_RZI)
 
   zephyr_include_directories(${ZEPHYR_CURRENT_MODULE_DIR}/include)
 
+  set(rzi_version_script ${ZEPHYR_CURRENT_MODULE_DIR}/tools/builds/rzi_version.py)
+  set(rzi_version_header ${ZEPHYR_BINARY_DIR}/include/generated/rzi/version_generated.h)
+  add_custom_command(
+    OUTPUT ${rzi_version_header}
+    COMMAND ${PYTHON_EXECUTABLE} ${rzi_version_script} --header ${rzi_version_header}
+    DEPENDS ${rzi_version_script} ${ZEPHYR_CURRENT_MODULE_DIR}/CHANGELOG.md
+    VERBATIM
+  )
+  add_custom_target(rzi_version_h DEPENDS ${rzi_version_header})
+  add_dependencies(zephyr_generated_headers rzi_version_h)
+
   add_subdirectory(
     ${ZEPHYR_CURRENT_MODULE_DIR}/src/common
     ${CMAKE_CURRENT_BINARY_DIR}/rzi-common

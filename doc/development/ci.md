@@ -24,7 +24,7 @@ west workspace and install the Zephyr SDK for the jobs that need them.
 
 | Job | What it proves |
 |---|---|
-| Compliance | `tools/ci/check-compliance.sh` (Zephyr `check_compliance.py`), `tools/ci/check-style.sh --no-checkpatch` (clang-format, `@file` / `@brief`), no backend symbols in `include/rzi/`, ASCII-only source, `reuse lint`, version strings in sync (`version.h`, `Doxyfile`, `module.yml` CPE / PURL) |
+| Compliance | `tools/ci/check-compliance.sh` (Zephyr `check_compliance.py`), `tools/ci/check-style.sh --no-checkpatch` (clang-format, `@file` / `@brief`), no backend symbols in `include/rzi/`, ASCII-only source, `reuse lint`, `module.yml` CPE / PURL match `CHANGELOG.md` |
 | Workflow validation | Checksum-verified actionlint checks workflow syntax and expressions |
 | CI required | Every validation job explicitly succeeded; the stable required check for branch protection |
 | Twister (native_sim) | CI tooling tests with MCUboot and HPatchLite, then `west twister -T rzi/tests --integration` on the host |

@@ -39,7 +39,7 @@ jobs:
         working-directory: rzi
         run: |
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]
-          version="$(grep -oP 'RZI_VERSION_STRING "\K[^"]+' include/rzi/version.h)"
+          version="$(python3 tools/builds/rzi_version.py)"
           [[ "$GITHUB_REF_NAME" == "v${version}" ]]
           git merge-base --is-ancestor HEAD origin/main
 
@@ -162,9 +162,9 @@ jobs:
       - name: The tag matches the RZI version
         working-directory: rzi
         run: |
-          version="$(grep -oP 'RZI_VERSION_STRING "\K[^"]+' include/rzi/version.h)"
+          version="$(python3 tools/builds/rzi_version.py)"
           if [[ "${GITHUB_REF_NAME}" != "v${version}" ]]; then
-            echo "::error::tag ${GITHUB_REF_NAME} does not match RZI_VERSION_STRING ${version}"
+            echo "::error::tag ${GITHUB_REF_NAME} does not match CHANGELOG.md version ${version}"
             exit 1
           fi
 

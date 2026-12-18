@@ -9,6 +9,7 @@
 #include <zephyr/ztest.h>
 
 #include <rzi/init.h>
+#include <rzi/version.h>
 #include <rzi/at/at.h>
 #include "../../../../src/at/at_priv.h"
 #if defined(CONFIG_RZI_AT_NVM)
@@ -223,7 +224,7 @@ ZTEST(rzi_at_framework, test_debug_legacy_operations)
 ZTEST(rzi_at_framework, test_command_name_is_case_insensitive)
 {
 	send_command("at+ver=?\r");
-	zassert_not_null(strstr(output, "AT+VER=RZI_0.1.0_"));
+	zassert_not_null(strstr(output, "AT+VER=RZI_" RZI_VERSION_STRING "_" CONFIG_BOARD));
 }
 
 ZTEST(rzi_at_framework, test_application_commands_and_help)

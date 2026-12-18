@@ -17,7 +17,7 @@ tests:
 boards:
   - .
 # Copied into west spdx SBOMs so scanners can match CVEs against RZI.
-# The version must match RZI_VERSION_STRING in include/rzi/version.h.
+# The version must match the first release heading in CHANGELOG.md.
 security:
   external-references:
     - cpe:2.3:a:rakwireless:rzi:0.1.0:*:*:*:*:*:*:*

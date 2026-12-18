@@ -5,7 +5,7 @@
 # Generate with: tools/docs/generate-doxygen.sh
 
 PROJECT_NAME           = "RZI"
-PROJECT_NUMBER         = 0.1.0
+PROJECT_NUMBER         = $(RZI_VERSION)
 PROJECT_BRIEF          = "RAK Zephyr Integration SDK"
 OUTPUT_DIRECTORY       = doxygen
 CREATE_SUBDIRS         = NO

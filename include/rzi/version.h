@@ -7,21 +7,18 @@
 #ifndef RZI_VERSION_H
 #define RZI_VERSION_H
 
+#include <rzi/version_generated.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/** RZI SDK semantic-version major component. */
-#define RZI_VERSION_MAJOR  0
-/** RZI SDK semantic-version minor component. */
-#define RZI_VERSION_MINOR  1
-/** RZI SDK semantic-version patch component. */
-#define RZI_VERSION_PATCH  0
-/** Canonical RZI SDK semantic-version string. */
-#define RZI_VERSION_STRING "0.1.0"
-
 /** @defgroup rzi_version RZI SDK version
  *  @brief Process-wide RZI SDK version query.
+ *
+ *  The build generates RZI_VERSION_STRING and its numeric components
+ *  RZI_VERSION_MAJOR, RZI_VERSION_MINOR and RZI_VERSION_PATCH from CHANGELOG.md.
+ *
  *  @since 0.1.0
  *  @version 0.1.0
  *  @{

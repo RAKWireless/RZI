@@ -152,13 +152,6 @@ def git(*args: str) -> str:
     return result.stdout.strip()
 
 
-def read_version(path: Path) -> str:
-    match = re.search(r'#define\s+RZI_VERSION_STRING\s+"([^"]+)"', path.read_text("utf-8"))
-    if not match:
-        raise SystemExit(f"RZI_VERSION_STRING not found in {path}")
-    return match.group(1)
-
-
 def module_references(path: Path) -> tuple[str, str]:
     """Return the (CPE, PURL) declared in zephyr/module.yml."""
     data = yaml.safe_load(path.read_text("utf-8"))
@@ -567,7 +560,9 @@ def main() -> None:
             )
         tree = git("stash", "create")
 
-    version = read_version(REPO_ROOT / "include" / "rzi" / "version.h")
+    version = subprocess.check_output(
+        [sys.executable, REPO_ROOT / "tools/builds/rzi_version.py"], text=True
+    ).strip()
     cpe, purl = module_references(REPO_ROOT / "zephyr" / "module.yml")
     if f":{version}:" not in cpe or not purl.endswith(f"@v{version}"):
         raise SystemExit(f"zephyr/module.yml references do not match RZI version {version}")

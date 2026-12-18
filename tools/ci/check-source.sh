@@ -12,7 +12,6 @@ if LC_ALL=C grep -rnP '[^\x00-\x7F]' src include; then
     echo "non-ASCII text in source" >&2
     exit 1
 fi
-version="$(grep -oP 'RZI_VERSION_STRING "\K[^"]+' include/rzi/version.h)"
-grep -q "PROJECT_NUMBER         = ${version}" doc/Doxyfile
-grep -q "cpe:2.3:a:rakwireless:rzi:${version}:" zephyr/module.yml
-grep -q "pkg:github/RAKWireless/RZI@v${version}$" zephyr/module.yml
+version="$(python3 tools/builds/rzi_version.py)"
+grep -Fq "cpe:2.3:a:rakwireless:rzi:${version}:" zephyr/module.yml
+grep -Fxq "    - pkg:github/RAKWireless/RZI@v${version}" zephyr/module.yml

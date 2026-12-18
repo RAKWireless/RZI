@@ -44,7 +44,7 @@ What it records:
 
 | Element | Source |
 |---|---|
-| RZI version | `RZI_VERSION_STRING` in `include/rzi/version.h` |
+| RZI version | First version heading in `CHANGELOG.md` |
 | RZI CPE / PURL | `security.external-references` in `zephyr/module.yml` |
 | Source archive hash | SHA-256 and SHA-512 of the archive above |
 | Every tracked file | Path, SHA-256, license and copyright from REUSE |
@@ -200,7 +200,9 @@ Release images: `samples/at` on RAK4631 and RAK3362, and
 
 ## Version bumps
 
-`RZI_VERSION_STRING`, `PROJECT_NUMBER` in `doc/Doxyfile`, and the CPE / PURL
-in `zephyr/module.yml` must change together; the Compliance job checks it.
+The firmware build, Doxygen, release checks and module SBOM all read the
+first heading such as `## V1.2.3 - Unreleased` in `CHANGELOG.md` through
+`python3 tools/builds/rzi_version.py`. Keep the static CPE and PURL in
+`zephyr/module.yml` in sync for west SPDX. The Compliance job checks both.
 When a `west.yml` revision changes, update the tag in its trailing comment
 (`revision: <sha> # v1.2.1`); the SBOM takes the version from it.

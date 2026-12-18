@@ -158,11 +158,12 @@ read-only permissions and checkouts do not retain credentials.
 
 ## Release procedure
 
-1. Open a version PR against `develop`. Update `include/rzi/version.h`,
-   `doc/Doxyfile` and `zephyr/module.yml` together. Move the relevant
-   `Unreleased` entries
-   in [CHANGELOG.md](https://github.com/RAKWireless/RZI/blob/main/CHANGELOG.md) into the release's version section,
-   use the actual release date, and retain `Unreleased` for future work.
+1. Open a version PR against `develop`. The first level-two heading in
+   [CHANGELOG.md](https://github.com/RAKWireless/RZI/blob/main/CHANGELOG.md)
+   sets the SDK version. Replace `Unreleased` in `## V1.2.3 - Unreleased`
+   with the release date. Keep that release first on the tagged commit.
+   When starting the next version on `develop`, prepend a new versioned
+   `Unreleased` heading and update the CPE and PURL in `zephyr/module.yml`.
    Summarize the first release by capability. For subsequent releases,
    include user-visible changes and any required upgrade steps.
 2. Once the version PR lands, open the release PR from `develop` to `main`.

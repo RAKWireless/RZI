@@ -26,7 +26,8 @@ fi
 mkdir -p "${OUT}"
 (
 	cd "${REPO}/doc"
-	doxygen "${DOXYFILE}"
+	version="$(python3 "${REPO}/tools/builds/rzi_version.py")"
+	RZI_VERSION="${version}" doxygen "${DOXYFILE}"
 )
 
 python3 "${REPO}/tools/docs/resolve-doxygen-links.py" "${OUT}/html"
