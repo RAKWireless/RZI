@@ -483,6 +483,8 @@ including the `AT+NWM` preference. An AT build without this option can
 still persist shared LoRaWAN settings when RZI Storage is enabled.
 Class, ADR, DR and the MAC request policies are runtime choices.
 
+<a id="factory-reset"></a>
+
 ### Factory reset
 
 Use `AT+JOIN=0` and wait for `OK` before issuing `ATR` or `AT+FACTORY`

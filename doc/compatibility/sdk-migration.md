@@ -31,6 +31,8 @@ The AT adapter retains `AT+NWM` and the existing version 1 record at
 P2P modulation on a dual-service image. `AT+PNM` controls the LoRaWAN
 public/private sync word independently.
 
+<a id="activation-timing"></a>
+
 ## Activation timing
 
 | Previous check | Current behavior |
