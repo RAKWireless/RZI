@@ -25,16 +25,18 @@ extern "C" {
  * @brief Eagerly initialize compiled-in shared RZI infrastructure.
  *
  * Prepares storage, the shared radio engine and all enabled LoRaWAN and
- * P2P services. No join, send, receive or test is started by this call.
- * Start the AT worker separately after successful initialization.
+ * P2P services. With CONFIG_RZI_AT_ADAPTER_UART, starts the AT worker on
+ * the rzi-at-uart devicetree alias after the radio services are ready.
+ * Register commands needed from the first request before calling this API.
  *
- * With MCUboot scratch swap and image management enabled, the last step
- * confirms the running image before the application joins a network unless
+ * With MCUboot scratch swap and image management enabled, this call
+ * confirms the running image before starting UART AT unless
  * CONFIG_RZI_MCUBOOT_DEFER_CONFIRM delegates confirmation to the application.
  * Failures before confirmation leave a test image eligible for rollback.
  *
  * Repeated calls preserve sessions, settings and callbacks. Retry this
- * entry point if startup fails. Check for success before using radio APIs.
+ * entry point if startup fails. A UART failure after image confirmation
+ * leaves the image confirmed. Check for success before using radio APIs.
  *
  * @retval 0 Shared infrastructure initialized.
  * @retval -RZI_ERR_ISR Called from an ISR.

@@ -109,8 +109,9 @@ __must_check int rzi_boot_get_status(struct rzi_boot_status *status);
 /**
  * @brief Keep the running test image.
  *
- * rzi_init() calls this after preparing all enabled services on scratch-swap
- * builds with image management. Applications using rzi_init() need no extra call.
+ * On scratch-swap builds with image management, rzi_init() calls this
+ * after storage and radio setup and before UART AT startup, unless
+ * CONFIG_RZI_MCUBOOT_DEFER_CONFIRM delegates confirmation to the application.
  * Call from a thread. Confirmation is permanent and applies only to the
  * running image. An already confirmed image needs no flash write.
  *

@@ -9,6 +9,9 @@ Initial release of RZI, a C SDK for RAKWireless devices running Zephyr.
 - Firmware updates over the air (FUOTA) on RAK3372-F.
 - Applications and modules can register and remove AT command groups
   independently before or after AT initialization.
+- With `CONFIG_RZI_AT_ADAPTER_UART=y`, `rzi_init()` now starts AT on
+  `rzi-at-uart`. Remove the separate `rzi_at_uart_init()` call and register
+  custom commands with `rzi_at_register_commands()`.
 
 Applications and LLEXT extensions built from earlier development snapshots
 can follow the [SDK migration guide](doc/compatibility/sdk-migration.md)

@@ -43,7 +43,8 @@ config RZI_AT_ADAPTER_UART
 	select UART_INTERRUPT_DRIVEN
 	default n
 	help
-	  Bind the AT framework to one application-selected interrupt UART.
+	  Start the AT service on the interrupt-driven rzi-at-uart devicetree
+	  alias during rzi_init(). Leave this disabled for a custom transport.
 
 config RZI_AT_ECHO
 	bool "Echo AT input characters"

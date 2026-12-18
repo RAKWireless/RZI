@@ -61,8 +61,9 @@ through devicetree, following the standard Zephyr convention:
   including one on external SPI flash.
 
 Boards without either definition fail at build time instead of writing to a
-wrong address at runtime. The sample calls ``rzi_init()`` before starting
-the AT worker and publishing the boot event. If you missed the boot line,
+wrong address at runtime. With ``CONFIG_RZI_AT_ADAPTER_UART=y``,
+``rzi_init()`` starts the AT worker after radio setup. The sample then
+publishes the boot event. If you missed the boot line,
 send ``AT`` and wait for ``OK``.
 
 Write ``AT+BAND`` while the service is idle. There is no need to change
@@ -79,9 +80,13 @@ For ABP select ``AT+NJM=0`` and provision DevAddr, NwkSKey and AppSKey.
 Application command example
 ***************************
 
-The sample passes the static ``user_commands`` array in ``src/main.c`` to
-``rzi_at_uart_init()``. This adds ``AT+LED`` to the sample and to its ``AT?``
-listing. Other applications keep their own command sets.
+The sample registers the static ``user_commands`` array in ``src/main.c`` with
+``rzi_at_register_commands()`` before calling ``rzi_init()``. This makes
+``AT+LED`` available from the first request and adds it to ``AT?``.
+
+Modules can register additional arrays independently. To remove the LED
+command, call ``rzi_at_unregister_commands(user_commands)``. Keep the array
+and its handler context valid until removal succeeds.
 
 * ``AT+LED=1`` turns on the board's ``led0`` and returns ``OK``.
 * ``AT+LED=0`` turns it off and returns ``OK``.

@@ -5,6 +5,15 @@ development snapshots. For a RUI3 application, start with the
 [RUI3 service mapping](rui3-mapping.md). For a serial host, see the
 [AT command reference](at-commands.md).
 
+## UART AT startup
+
+With `CONFIG_RZI_AT_ADAPTER_UART=y`, define the `rzi-at-uart` devicetree
+alias and remove the application call to `rzi_at_uart_init()`. Register
+application commands with `rzi_at_register_commands(commands, ARRAY_SIZE(commands))`
+before `rzi_init()` to handle the first request. Retry `rzi_init()` on a
+UART startup failure. For a custom transport, disable the UART adapter and
+call `rzi_at_init()` after `rzi_init()`.
+
 ## Removed C interfaces
 
 All eight functions below have also left the LLEXT export table. Update the

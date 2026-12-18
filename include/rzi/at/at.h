@@ -112,6 +112,9 @@ struct rzi_at_io {
 /**
  * @brief Initialize the process-wide AT service with an I/O binding.
  *
+ * For a custom transport, disable CONFIG_RZI_AT_ADAPTER_UART and call this
+ * function after rzi_init(). With that adapter enabled, rzi_init() starts AT.
+ *
  * The service copies the I/O binding and borrows the application command
  * array. Keep the descriptors, names, help strings and user data valid for
  * the service lifetime. Command names must be unique across all groups.

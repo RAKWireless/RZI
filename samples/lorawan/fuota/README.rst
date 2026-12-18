@@ -15,9 +15,9 @@ to the log acknowledgment and retry policy. After the boot report is acknowledge
 or exhausts its retries, the first FUOTA result (FPort 101, type 0x03) becomes
 eligible for transmission five seconds later. Image confirmation still occurs
 as soon as the sample joins.
-``rzi_init()`` initializes FUOTA coordination when
-``CONFIG_RZI_LORAWAN_FUOTA`` is enabled. The application registers FUOTA
-callbacks to observe session state and completion, and skips its periodic
+The sample prepares its journal and registers its FUOTA and LoRaWAN callbacks
+before calling ``rzi_init()``. This call initializes FUOTA coordination and
+starts the AT port selected by ``rzi-at-uart``. The sample skips its periodic
 uplink while ``rzi_fuota_uplink_allowed()`` is false. RZI and the USP backend
 handle clock sync and Class C multicast. At the natural multicast timeout,
 an original Class A device polls for fragment status for up to 35 seconds.

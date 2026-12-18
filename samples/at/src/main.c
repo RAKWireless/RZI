@@ -11,18 +11,11 @@
 #include <zephyr/sys/util.h>
 
 #include <rzi/at/at.h>
-#include <rzi/at/uart.h>
 #include <rzi/err.h>
 #include <rzi/init.h>
 #include <rzi/version.h>
 
 #define AT_UART_NODE DT_ALIAS(rzi_at_uart)
-
-#if !DT_NODE_EXISTS(AT_UART_NODE)
-#error "The board overlay must define the rzi-at-uart alias"
-#endif
-
-static const struct device *const at_uart = DEVICE_DT_GET(AT_UART_NODE);
 
 /* --- Application commands ------------------------------------------------- */
 
@@ -65,30 +58,24 @@ static const struct rzi_at_command user_commands[] = {
 
 int main(void)
 {
-	if (!device_is_ready(at_uart)) {
-		return -RZI_ERR_NO_DEVICE;
-	}
-
-	/* Give a USB CDC host time to open the port before the service
-	 * starts; on a plain UART this returns immediately.
-	 */
-	if (DT_NODE_HAS_COMPAT(AT_UART_NODE, zephyr_cdc_acm_uart)) {
-		uint32_t dtr = 0;
-
-		for (int i = 0; i < 100 && dtr == 0; i++) {
-			(void)uart_line_ctrl_get(at_uart, UART_LINE_CTRL_DTR, &dtr);
-			k_msleep(100);
-		}
-	}
-
-	int rc = rzi_init();
+	int rc = rzi_at_register_commands(user_commands, ARRAY_SIZE(user_commands));
 
 	if (rc != 0) {
 		return rc;
 	}
 
-	/* AT extensions may use the radio as soon as the worker starts. */
-	rc = rzi_at_uart_init(at_uart, user_commands, ARRAY_SIZE(user_commands));
+	/* Give a USB host time to open the port for the boot event. */
+#if DT_NODE_HAS_COMPAT(AT_UART_NODE, zephyr_cdc_acm_uart)
+	const struct device *uart = DEVICE_DT_GET(AT_UART_NODE);
+	uint32_t dtr = 0;
+
+	for (int i = 0; i < 100 && device_is_ready(uart) && dtr == 0; ++i) {
+		(void)uart_line_ctrl_get(uart, UART_LINE_CTRL_DTR, &dtr);
+		k_msleep(100);
+	}
+#endif
+
+	rc = rzi_init();
 	if (rc != 0) {
 		return rc;
 	}

@@ -422,8 +422,11 @@ allowed operations, and handlers have one source of truth.
 `CONFIG_RZI_AT` does not depend on LoRaWAN or UART. Command packages such as
 `CONFIG_RZI_AT_COMMAND_LORAWAN` depend only on the RZI service they expose, and
 adapters such as `CONFIG_RZI_AT_ADAPTER_UART` are selected independently.
-Each enabled package exposes read-only command groups. The AT service
-accepts one optional application command array at initialization. See
+Each enabled package exposes read-only command groups. With the UART adapter
+enabled, `rzi_init()` starts AT on the `rzi-at-uart` alias after radio setup.
+Custom transports pass an optional permanent command array to `rzi_at_init()`. Modules
+can register and remove additional arrays independently. The registry borrows
+each array and protects it while a handler runs or help is written. See
 [Extending commands](../api/at-framework.md#extending-commands).
 
 ## 10. Configuration and NVM

@@ -253,7 +253,8 @@ rzi_at_uart_init()
   operation unless initialization and processing are distinct lifecycle
   phases. `rzi_init()` prepares shared infrastructure and attaches the
   enabled LoRaWAN and raw LoRa services once. Keep radio transactions
-  explicit. Initialize AT separately with the application transport.
+  explicit. When the UART AT adapter is enabled, `rzi_init()` starts it
+  after radio setup. Initialize custom AT transports separately.
 - Use `stop` to end active processing while retaining configuration,
   subscribers, and resources intended for restart. Use `deinit` only when it
   additionally releases backend resources or callback references. A successful
