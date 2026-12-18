@@ -3,6 +3,7 @@
 
 #include <errno.h>
 #include <string.h>
+#include <sys/types.h>
 
 #include <zephyr/irq_offload.h>
 #include <zephyr/kernel.h>
@@ -215,6 +216,49 @@ ZTEST(rzi_at_framework, test_boot_requires_serial_recovery)
 	send_command_until("AT+BOOT\r", "\r\nAT_ERROR\r\n");
 }
 
+#if defined(CONFIG_RZI_AT_UID)
+static ssize_t uid_result;
+
+ssize_t __wrap_z_impl_hwinfo_get_device_id(uint8_t *buffer, size_t length)
+{
+	static const uint8_t uid[] = {
+		0x00, 0x01, 0xab, 0xcd, 0x12, 0x34, 0x56, 0x78, 0x90, 0xef, 0x00, 0xff,
+	};
+
+	if (uid_result < 0) {
+		return uid_result;
+	}
+	size_t count = MIN(sizeof(uid), MIN(length, (size_t)uid_result));
+
+	memcpy(buffer, uid, count);
+	return count;
+}
+#endif
+
+ZTEST(rzi_at_framework, test_uid_query)
+{
+#if defined(CONFIG_RZI_AT_UID)
+	uid_result = CONFIG_RZI_AT_UID_SIZE;
+	send_command("AT+UID=?\r");
+#if CONFIG_RZI_AT_UID_SIZE == 8
+	zassert_str_equal(output, "\r\nAT+UID=0001abcd12345678\r\nOK\r\n");
+#else
+	zassert_str_equal(output, "\r\nAT+UID=0001abcd1234567890ef00ff\r\nOK\r\n");
+#endif
+	send_command_until("AT+UID\r", "\r\nAT_PARAM_ERROR\r\n");
+	send_command_until("AT+UID=1\r", "\r\nAT_PARAM_ERROR\r\n");
+	send_command_until("AT?\r", "\r\nOK\r\n");
+	zassert_is_null(strstr(output, "AT+UID"));
+
+	uid_result = CONFIG_RZI_AT_UID_SIZE - 4;
+	send_command_until("AT+UID=?\r", "\r\nAT_ERROR\r\n");
+	uid_result = -EIO;
+	send_command_until("AT+UID=?\r", "\r\nAT_ERROR\r\n");
+#else
+	send_command_until("AT+UID=?\r", "\r\nAT_ERROR\r\n");
+#endif
+}
+
 /* Zephyr binary descriptors from a simulated MCUboot image. */
 static uint8_t boot_descriptors[] = {
 	0x46, 0x60, 0xa4, 0x7e, 0x5a, 0x3e, 0x86, 0xb9, 0x00, 0x18, 0x06, 0x00,
@@ -266,6 +310,16 @@ ZTEST(rzi_at_framework, test_command_name_is_case_insensitive)
 {
 	send_command("at+ver=?\r");
 	zassert_not_null(strstr(output, "AT+VER=RZI_" RZI_VERSION_STRING "_" CONFIG_BOARD));
+}
+
+ZTEST(rzi_at_framework, test_factory_serial_hidden_but_readable)
+{
+	send_command_until("AT?\r", "\r\nOK\r\n");
+	zassert_not_null(strstr(output, "AT+SN: "));
+	zassert_is_null(strstr(output, "AT+FSN"));
+	send_command_until("AT+FSN?\r", "\r\nAT_ERROR\r\n");
+	send_command_until("AT+FSN=?\r", "\r\nOK\r\n");
+	zassert_not_null(strstr(output, "\r\nAT+FSN="));
 }
 
 ZTEST(rzi_at_framework, test_application_commands_and_help)
@@ -540,11 +594,73 @@ ZTEST(rzi_at_framework, test_lock_refuses_bare_commands)
 	zassert_true(rzi_at_is_locked());
 }
 
-#if defined(CONFIG_RZI_AT_NVM)
-/* The AT-owned keys belong to the system commands, not to the LoRaWAN package. */
-ZTEST(rzi_at_framework, test_factory_reset_deletes_system_keys)
+ZTEST(rzi_at_framework, test_unprovisioned_serial_number_is_empty)
 {
-	static const char *const keys[] = {"alias", "sn", "pword", "lpm"};
+#if defined(CONFIG_RZI_AT_NVM)
+	int rc = rzi_storage_delete("rzi", "sn");
+
+	zassert_true(rc == 0 || rc == -RZI_ERR_NOT_FOUND);
+	zassert_ok(rzi_at_system_extension.init());
+#endif
+	send_command_until("AT+SN=?\r", "\r\nAT+SN=\r\nOK\r\n");
+	send_command_until("AT+FSN=?\r", "\r\nAT+FSN=\r\nOK\r\n");
+}
+
+#if defined(CONFIG_RZI_AT_NVM)
+ZTEST(rzi_at_framework, test_serial_number_storage_lengths)
+{
+	static const char serial[] = "Ab123456789012345Z";
+	static const char legacy[17] = "0123456789ABCDEF";
+	static const char overlong[] = "Ab123456789012345ZX";
+
+	/* Exercise the same settings load used when the AT service starts. */
+	for (size_t size = 18; size <= sizeof(serial); ++size) {
+		zassert_ok(rzi_storage_write("rzi", "sn", serial, size));
+		zassert_ok(rzi_at_system_extension.init());
+		send_command_until("AT+SN=?\r", "\r\nAT+SN=Ab123456789012345Z\r\nOK\r\n");
+		send_command_until("AT+FSN=?\r", "\r\nAT+FSN=Ab123456789012345Z\r\nOK\r\n");
+	}
+
+	zassert_ok(rzi_storage_write("rzi", "sn", legacy, sizeof(legacy)));
+	zassert_ok(rzi_at_system_extension.init());
+	send_command_until("AT+SN=?\r", "\r\nAT+SN=0123456789ABCDEF\r\nOK\r\n");
+	send_command_until("AT+FSN=?\r", "\r\nAT+FSN=0123456789ABCDEF\r\nOK\r\n");
+
+	zassert_ok(rzi_storage_write("rzi", "sn", overlong, strlen(overlong)));
+	zassert_ok(rzi_at_system_extension.init());
+	send_command_until("AT+SN=?\r", "\r\nAT+SN=\r\nOK\r\n");
+	zassert_ok(rzi_storage_delete("rzi", "sn"));
+}
+
+ZTEST(rzi_at_framework, test_alias_still_limited_to_16_characters)
+{
+	send_command_until("AT+ALIAS=0123456789ABCDEF\r", "\r\nOK\r\n");
+	send_command_until("AT+ALIAS=0123456789ABCDEFG\r", "\r\nAT_PARAM_ERROR\r\n");
+	zassert_ok(rzi_at_system_extension.init());
+	send_command_until("AT+ALIAS=?\r", "\r\nAT+ALIAS=0123456789ABCDEF\r\nOK\r\n");
+	zassert_ok(rzi_storage_delete("rzi", "alias"));
+}
+
+ZTEST(rzi_at_framework, test_factory_reset_preserves_serial_number)
+{
+	static const char serial[18] = "Ab123456789012345Z";
+	char stored[sizeof(serial)];
+
+	zassert_ok(rzi_storage_write("rzi", "sn", serial, sizeof(serial)));
+	zassert_ok(rzi_at_registry_factory_reset());
+	zassert_ok(rzi_storage_read("rzi", "sn", stored, sizeof(stored)));
+	zassert_mem_equal(stored, serial, sizeof(serial));
+
+	zassert_ok(rzi_at_system_extension.init());
+	send_command_until("AT+SN=?\r", "\r\nAT+SN=Ab123456789012345Z\r\nOK\r\n");
+	send_command_until("AT+FSN=?\r", "\r\nAT+FSN=Ab123456789012345Z\r\nOK\r\n");
+	zassert_ok(rzi_storage_delete("rzi", "sn"));
+	zassert_ok(rzi_at_system_extension.init());
+}
+
+ZTEST(rzi_at_framework, test_factory_reset_deletes_system_settings)
+{
+	static const char *const keys[] = {"alias", "pword", "lpm"};
 	char value[17] = "x";
 
 	for (size_t i = 0; i < ARRAY_SIZE(keys); ++i) {

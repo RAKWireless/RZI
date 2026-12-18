@@ -9,6 +9,26 @@ tests:
       - native_sim/native/64
     integration_platforms:
       - native_sim/native/64
+  rzi.at.framework.uid:
+    tags:
+      - rzi
+      - at
+    platform_allow:
+      - native_sim/native/64
+    integration_platforms:
+      - native_sim/native/64
+    extra_configs:
+      - CONFIG_RZI_AT_UID_SIZE=12
+  rzi.at.framework.uid_nordic:
+    tags:
+      - rzi
+      - at
+    platform_allow:
+      - native_sim/native/64
+    integration_platforms:
+      - native_sim/native/64
+    extra_configs:
+      - CONFIG_RZI_AT_UID_SIZE=8
   rzi.at.framework.raw_lora:
     tags:
       - rzi

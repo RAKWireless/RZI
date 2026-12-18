@@ -272,7 +272,8 @@ Do not add these as `rzi_lorawan_*`:
 
 RUI3 source of truth: `component/service/lora/service_lora*.h`.
 Out of product scope for RAK4631 / RAK3372: cellular, bootloader-only
-commands, RAK3172 `AT+UID`, and transparent / binary API modes.
+commands, and transparent / binary API modes. See [AT command compatibility](at-commands.md)
+for the STM32 and Nordic `AT+UID=?` queries.
 
 | Status | Meaning |
 |---|---|

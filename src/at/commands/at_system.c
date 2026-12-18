@@ -8,7 +8,6 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/types.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/reboot.h>
@@ -50,7 +49,9 @@
 #define RZI_ATCMD_APIVER      "APIVER"
 #define RZI_ATCMD_HWMODEL     "HWMODEL"
 #define RZI_ATCMD_HWID        "HWID"
+#define RZI_ATCMD_UID         "UID"
 #define RZI_ATCMD_SN          "SN"
+#define RZI_ATCMD_FSN         "FSN"
 #define RZI_ATCMD_ALIAS       "ALIAS"
 #define RZI_ATCMD_BUILDTIME   "BUILDTIME"
 #define RZI_ATCMD_REPOINFO    "REPOINFO"
@@ -149,11 +150,32 @@ static int save_string(const char *key, const char *value, size_t max_len)
 }
 
 #if defined(CONFIG_RZI_AT_NVM)
+static void load_serial_number(void)
+{
+	/* RUI3 stores 18 bytes. Older RZI records used a 17-byte string slot. */
+	char stored[SN_MAX + 1U] = {0};
+	int rc = rzi_storage_read("rzi", "sn", stored, SN_MAX);
+
+	if (rc == -RZI_ERR_TOO_LARGE) {
+		rc = rzi_storage_read("rzi", "sn", stored, 17U);
+	}
+	if (rc == -RZI_ERR_TOO_LARGE) {
+		/* Also accept an 18-character C string including its terminator. */
+		rc = rzi_storage_read("rzi", "sn", stored, sizeof(stored));
+	}
+	serial_number[0] = '\0';
+	if (rc == 0 && stored[SN_MAX] == '\0') {
+		memcpy(serial_number, stored, sizeof(serial_number));
+	}
+}
+
 static int extension_factory_reset(void)
 {
-	/* AT-owned system settings; radio settings belong to the service. */
+	/* Preserve the factory serial number across both ATR and AT+FACTORY. */
 	static const char *const keys[] = {
-		"alias",          "sn", "pword", "lpm",
+		"alias",
+		"pword",
+		"lpm",
 #if defined(CONFIG_RZI_AT_DEBUG_LOG)
 		RZI_AT_DEBUG_KEY,
 #endif
@@ -170,30 +192,6 @@ static int extension_factory_reset(void)
 	return result;
 }
 #endif
-
-static void fill_serial_from_hwinfo(void)
-{
-	uint8_t id[8] = {0};
-	static const char digits[] = "0123456789ABCDEF";
-	ssize_t n = -RZI_ERR_NOT_SUPPORTED;
-	size_t count;
-
-#if defined(CONFIG_HWINFO)
-	n = hwinfo_get_device_id(id, sizeof(id));
-#endif
-	count = n > 0 ? MIN((size_t)n, 9U) : 0U;
-
-	if (count == 0U) {
-		strncpy(serial_number, CONFIG_BOARD, SN_MAX);
-		serial_number[SN_MAX] = '\0';
-		return;
-	}
-	for (size_t i = 0; i < count; ++i) {
-		serial_number[i * 2U] = digits[id[i] >> 4];
-		serial_number[i * 2U + 1U] = digits[id[i] & 0x0f];
-	}
-	serial_number[count * 2U] = '\0';
-}
 
 static int handle_version(const struct rzi_at_request *request, void *user_data)
 {
@@ -237,14 +235,32 @@ static int handle_hwid(const struct rzi_at_request *request, void *user_data)
 	return rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_HWID, "%s"), CONFIG_SOC);
 }
 
+#if defined(CONFIG_RZI_AT_UID)
+static int handle_uid(const struct rzi_at_request *request, void *user_data)
+{
+	uint8_t uid[CONFIG_RZI_AT_UID_SIZE];
+	char hex[2 * sizeof(uid) + 1];
+
+	ARG_UNUSED(user_data);
+	if (request->operation != RZI_AT_OP_READ) {
+		return -RZI_ERR_INVALID;
+	}
+
+	/* Both STM32 and Nordic HWINFO return the most significant word first. */
+	if (hwinfo_get_device_id(uid, sizeof(uid)) != sizeof(uid)) {
+		return -RZI_ERR_IO;
+	}
+	bin2hex(uid, sizeof(uid), hex, sizeof(hex));
+	return rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_UID, "%s"), hex);
+}
+#endif
+
 static int handle_sn(const struct rzi_at_request *request, void *user_data)
 {
+	const char *name = user_data;
+
 	ARG_UNUSED(request);
-	ARG_UNUSED(user_data);
-	if (serial_number[0] == '\0') {
-		fill_serial_from_hwinfo();
-	}
-	return rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_SN, "%s"), serial_number);
+	return rzi_at_respond_value("AT+%s=%s", name, serial_number);
 }
 
 static int handle_alias(const struct rzi_at_request *request, void *user_data)
@@ -576,17 +592,27 @@ static const struct rzi_at_command commands[] = {
 		.allowed_operations = RZI_AT_ALLOW_READ,
 		.handler = handle_hwid,
 	},
+#if defined(CONFIG_RZI_AT_UID)
+	{
+		.name = RZI_ATCMD_UID,
+		/* Hidden from AT? and reject run/write with RUI3's AT_PARAM_ERROR. */
+		.allowed_operations = RZI_AT_ALLOW_READ | RZI_AT_ALLOW_RUN | RZI_AT_ALLOW_WRITE,
+		.handler = handle_uid,
+	},
+#endif
 	{
 		.name = RZI_ATCMD_SN,
 		.help = "get the serial number of the device (max 18 char)",
 		.allowed_operations = RZI_AT_ALLOW_READ,
 		.handler = handle_sn,
+		.user_data = RZI_ATCMD_SN,
 	},
 	{
-		.name = "FSN",
-		.help = "get the factory serial number of the device",
+		.name = RZI_ATCMD_FSN,
+		.help = NULL, /* Keep the factory query out of AT? like RUI3. */
 		.allowed_operations = RZI_AT_ALLOW_READ,
 		.handler = handle_sn,
+		.user_data = RZI_ATCMD_FSN,
 	},
 	{
 		.name = RZI_ATCMD_ALIAS,
@@ -709,7 +735,9 @@ static int load_system_settings(void)
 	char stored[9] = {0};
 
 	(void)load_string("alias", alias_name, ALIAS_MAX);
-	(void)load_string("sn", serial_number, SN_MAX);
+#if defined(CONFIG_RZI_AT_NVM)
+	load_serial_number();
+#endif
 	if (load_string("pword", stored, 8U) == 0 && stored[0] != '\0') {
 		ignore_result(rzi_at_set_password(stored));
 	}

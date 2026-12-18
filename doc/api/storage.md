@@ -76,6 +76,14 @@ exact-size reads, missing-key deletion, garbage collection, and retention
 when rerun with the same simulator flash file. Hardware reset and power-cut
 testing remain separate acceptance checks.
 
+## AT serial number
+
+With `CONFIG_RZI_AT_NVM=y`, the AT service loads `rzi/sn` at initialization.
+Use an 18-byte field, padded with zeros for shorter serial numbers. All
+18 bytes can hold characters. The reader also accepts legacy 17-byte
+records and 19-byte records with a trailing NUL. Both `ATR` and `AT+FACTORY`
+preserve `rzi/sn`. The alias remains limited to 16 characters.
+
 ## LoRaWAN credentials
 
 The LoRaWAN service uses namespace `lorawan` when `CONFIG_RZI_STORAGE=y`.

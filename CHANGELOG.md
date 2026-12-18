@@ -16,6 +16,12 @@ Initial release of RZI, a C SDK for RAKWireless devices running Zephyr.
   `rzi-at-uart`. Remove the separate `rzi_at_uart_init()` call and register
   custom commands with `rzi_at_register_commands()`.
 
+### Added
+
+- `AT+UID=?` reads the full MCU device ID in lowercase hexadecimal.
+  RAK3172, RAK3372 and RAK3372-F return 24 digits in RUI3 order.
+  RAK4631 and RAK3362 return 16 digits from the Nordic device ID.
+
 ### Changed
 
 - `AT+BOOTVER=?` now reports the installed MCUboot version, for example
@@ -38,6 +44,13 @@ delivers P2P callbacks automatically and shares one thread with LoRaWAN.
 
 ### Fixed
 
+- `AT+SN=?` and `AT+FSN=?` now read all 18 characters of a stored serial
+  number. Hosts parsing the factory query should expect `AT+FSN=` in the
+  response. Earlier builds returned `AT+SN=` for both queries.
+  The `AT?` list now shows `AT+SN` and hides `AT+FSN`.
+  Both queries return an empty value when no serial number is stored.
+  `ATR` and `AT+FACTORY` preserve the stored serial number.
+  Hosts that need the MCU identifier can use `AT+UID=?` on supported boards.
 - RAK4631 counts USB enumeration toward the startup window. A bootable
   board returns to the application if the host never opens the port.
 - Retry a transient FUOTA fragment Flash write once when readback confirms

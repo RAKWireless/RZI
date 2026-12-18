@@ -12,6 +12,18 @@ config RZI_AT
 
 if RZI_AT
 
+config RZI_AT_UID_SIZE
+	int
+	default 12 if BOARD_RAK3172 || BOARD_RAK3372_F
+	default 8 if BOARD_RAK4631 || BOARD_RAK3362
+	default 0
+	help
+	  Full device ID size in bytes. Reject a short HWINFO read instead
+	  of reporting a truncated identifier. Zero disables the query.
+
+config RZI_AT_UID
+	def_bool HWINFO && RZI_AT_UID_SIZE > 0
+
 config RZI_AT_DFU
 	def_bool BOARD_RAK3372_F && BOOTLOADER_MCUBOOT && $(dt_nodelabel_enabled,dfu_boot_mode)
 	select HWINFO

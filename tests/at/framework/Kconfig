@@ -3,6 +3,11 @@
 
 source "Kconfig.zephyr"
 
+config RZI_AT_UID_SIZE
+	int "Simulated MCU device ID size in bytes"
+	range 0 12
+	depends on HWINFO
+
 config TEST_PROVIDE_PM_HOOKS
 	bool
 	default y

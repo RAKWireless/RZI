@@ -62,7 +62,7 @@ accepted, not that the radio operation has completed.
 ### Compatible
 
 - `AT` checks communication and returns `OK`.
-- `AT?` lists every registered command and its help text.
+- `AT?` lists registered commands that provide help text.
 - `ATE` toggles input echo; `ATE?` returns help.
 - `ATZ?` returns help; `ATZ` performs a cold reboot.
 - `ATR?` returns help. `ATR` requests a [factory reset](#factory-reset).
@@ -72,7 +72,20 @@ accepted, not that the radio operation has completed.
 - `AT+FIRMWAREVER=?` returns the same value as `AT+VER=?`, including the board name.
   `AT+CLIVER=?` and `AT+APIVER=?` return the SDK version alone.
 - `AT+HWMODEL` reports `CONFIG_BOARD`; `AT+HWID` reports `CONFIG_SOC`.
-- `AT+SN` and `AT+FSN` report a serial derived from `hwinfo` when available.
+- `AT+UID=?` reads the full MCU ID with `CONFIG_HWINFO=y`. The response uses
+  lowercase hexadecimal, most significant word first, with leading zeros.
+  RAK3172, RAK3372 and RAK3372-F follow RUI3's STM32 word order UID2, UID1,
+  UID0 (24 digits). RZI extends the query to RAK4631 and RAK3362 using
+  Nordic DEVICEID[1], DEVICEID[0] (16 digits). For example,
+  `AT+UID=0001abcd12345678` is followed by `OK`. This read-only command is
+  hidden from `AT?`. A failed or incomplete read returns `AT_ERROR` without
+  falling back to the serial number or board name.
+- `AT+SN=?` and `AT+FSN=?` read the same [stored serial number](../api/storage.md#at-serial-number)
+  of up to 18 characters. Each response uses the requested command name.
+  Both commands are read-only. Only `AT+SN` appears in `AT?`.
+  The factory query `AT+FSN=?` remains available without help text.
+  Without a stored serial, the response is `AT+SN=` or `AT+FSN=` followed
+  by `OK`. Use `AT+UID=?` to read the MCU identifier on supported boards.
 - `AT+ALIAS` stores an operator name (max 16 characters).
 - `AT+BUILDTIME` and `AT+REPOINFO` report build information.
 - `AT+BOOTVER=?` reads the [installed MCUboot version](../architecture/boot.md#installed-mcuboot-version).
@@ -503,7 +516,8 @@ Use `AT+JOIN=0` and wait for `OK` before issuing `ATR` or `AT+FACTORY`
 while joining or joined. If leave reports `AT_BUSY_ERROR`, retry it after
 the current radio operation.
 
-Both reset commands run the registered reset handlers. A successful reset
+Both reset commands preserve the factory serial number (`rzi/sn`) and
+run the registered reset handlers. A successful reset
 returns `OK` and reboots. The AT adapter restores its configured defaults
 and the LoRaWAN service clears application settings. Protocol-stack
 context, including DevNonce, survives. Any configured devicetree defaults
