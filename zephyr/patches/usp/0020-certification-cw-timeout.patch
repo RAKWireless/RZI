@@ -1,0 +1,16 @@
+diff --git a/protocols/lbm_lib/smtc_modem_core/lorawan_packages/lorawan_certification/lorawan_certification.c b/protocols/lbm_lib/smtc_modem_core/lorawan_packages/lorawan_certification/lorawan_certification.c
+--- a/protocols/lbm_lib/smtc_modem_core/lorawan_packages/lorawan_certification/lorawan_certification.c
++++ b/protocols/lbm_lib/smtc_modem_core/lorawan_packages/lorawan_certification/lorawan_certification.c
+@@ -421,9 +421,9 @@
+     {
+         if( lorawan_certification_obj[idx].cw_running == true )
+         {
+-            task_certif.time_to_execute_s = ( timestamp_launch_ms[idx] + smtc_modem_hal_get_time_in_ms( ) +
+-                                              ( lorawan_certification_obj[idx].cw_timeout_s * 1000UL ) ) /
+-                                            1000;
++            // CW starts on command reception, independently of the previous periodic uplink.
++            task_certif.time_to_execute_s =
++                smtc_modem_hal_get_time_in_s( ) + lorawan_certification_obj[idx].cw_timeout_s;
+         }
+         else
+         {

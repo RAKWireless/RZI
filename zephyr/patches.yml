@@ -130,6 +130,18 @@ patches:
       Control certification commands on FPort 224 independently of the
       certification service. Keep the permission in the service context.
 
+  - path: usp/0020-certification-cw-timeout.patch
+    sha256sum: 8391a64edaee932bfd9c8fe9b5077e5b267cc0b1fa8463cc1e19a5b6d89544fb
+    module: usp
+    author: rzi
+    email: patches@rzi.local
+    date: 2026-12-18
+    upstreamable: true
+    apply-command: git apply
+    comments: |
+      Schedule the TS224 continuous-wave stop from the current modem time.
+      Adding the last uplink timestamp again extended TX by the device uptime.
+
   - path: usp_zephyr/0005-stm32wl-subghz-radio.patch
     sha256sum: 1918961136fe1791d9abc29aee44bc07c2e4a786590195600322d7dd8e5f3bfc
     module: usp_zephyr
