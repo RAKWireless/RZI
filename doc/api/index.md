@@ -7,7 +7,7 @@ Choose a focused document below.
 | Document | Contents |
 |---|---|
 | [LoRaWAN](lorawan.md) | Lifecycle, credentials, traffic, events. |
-| [Raw LoRa / FSK](raw-lora.md) | P2P, tests, polling. |
+| [Raw LoRa / FSK](raw-lora.md) | P2P, callbacks, tests. |
 | [LoRaWAN backend](backends.md) | USP configuration and migration. |
 | [FUOTA](fuota.md) | Packages, capacity, installation. |
 | [Storage](storage.md) | Namespaced values, records, capacity. |

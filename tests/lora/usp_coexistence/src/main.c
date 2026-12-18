@@ -3,6 +3,7 @@
 
 #include <zephyr/fff.h>
 #include <zephyr/kernel.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/ztest.h>
 #include <smtc_modem_hal.h>
 #include <smtc_modem_test_api.h>
@@ -11,6 +12,7 @@
 #include "lora_backend.h"
 #include "lorawan_priv.h"
 #include "usp_platform.h"
+#include "../../../../src/common/radio_services.h"
 
 DEFINE_FFF_GLOBALS;
 FAKE_VALUE_FUNC(bool, rzi_lorawan_owns_session);
@@ -34,6 +36,44 @@ static smtc_modem_status_mask_t status;
 static unsigned int aborts;
 static bool defer_abort;
 static K_MUTEX_DEFINE(lock);
+static K_SEM_DEFINE(delivered, 0, CONFIG_RZI_LORA_USP_RX_QUEUE_SIZE);
+static k_tid_t callback_thread;
+static atomic_t wan_pending;
+static K_SEM_DEFINE(wan_delivered, 0, 1);
+static k_tid_t wan_thread;
+
+bool rzi_lorawan_dispatch_one(void)
+{
+	if (!atomic_cas(&wan_pending, 1, 0)) {
+		return false;
+	}
+	wan_thread = k_current_get();
+	k_sem_give(&wan_delivered);
+	return true;
+}
+
+static void tx_delivered(int error)
+{
+	ARG_UNUSED(error);
+	callback_thread = k_current_get();
+	k_sem_give(&delivered);
+}
+
+static void rx_delivered(const uint8_t *data, size_t size, int16_t rssi, int8_t snr)
+{
+	ARG_UNUSED(data);
+	ARG_UNUSED(size);
+	ARG_UNUSED(rssi);
+	ARG_UNUSED(snr);
+	callback_thread = k_current_get();
+	k_sem_give(&delivered);
+}
+
+static void wait_delivery(void)
+{
+	zassert_ok(k_sem_take(&delivered, K_SECONDS(1)));
+	zassert_not_equal(callback_thread, k_current_get());
+}
 
 void rzi_usp_lock(void)
 {
@@ -91,6 +131,9 @@ static void prepare(void *fixture)
 	RESET_FAKE(rzi_lorawan_owns_session);
 	RESET_FAKE(rzi_lora_publish_tx_done);
 	RESET_FAKE(rzi_lora_publish_rx);
+	rzi_lora_publish_tx_done_fake.custom_fake = tx_delivered;
+	rzi_lora_publish_rx_fake.custom_fake = rx_delivered;
+	k_sem_reset(&delivered);
 	RESET_FAKE(smtc_rac_submit_radio_transaction);
 	aborts = 0;
 	defer_abort = false;
@@ -101,7 +144,6 @@ static void prepare(void *fixture)
 static void finish(void *fixture)
 {
 	zassert_ok(rzi_lora_backend.receive(0));
-	rzi_lora_backend.poll();
 }
 
 ZTEST(usp_coexistence, test_join_protection_preserves_receiver)
@@ -155,7 +197,7 @@ ZTEST(usp_coexistence, test_toff_waits_for_test_receiver_cancellation)
 	zassert_equal(rzi_lora_backend.receive(100), -RZI_ERR_BUSY);
 	rx.smtc_rac_data_result.rx_size = 1;
 	rx.scheduler_config.callback_post_radio_transaction(RP_STATUS_RX_PACKET);
-	rzi_lora_backend.poll();
+	zassert_not_equal(k_sem_take(&delivered, K_MSEC(10)), 0);
 	zassert_equal(rzi_lora_publish_rx_fake.call_count, 0);
 	zassert_ok(rzi_lora_backend.test_stop());
 	defer_abort = false;
@@ -173,21 +215,42 @@ ZTEST(usp_coexistence, test_switch_waits_for_receiver_abort)
 	zassert_ok(rzi_lora_backend.set_modulation(RZI_LORA_MOD_FSK));
 }
 
+ZTEST(usp_coexistence, test_one_wakeup_services_both_queues)
+{
+	uint8_t packet = 3;
+
+	zassert_ok(rzi_lora_backend.send(&packet, 1));
+	/* Queue both results before the dispatcher runs. Only TX signals it. */
+	k_sched_lock();
+	atomic_set(&wan_pending, 1);
+	tx.scheduler_config.callback_post_radio_transaction(RP_STATUS_TX_DONE);
+	k_sched_unlock();
+
+	zassert_ok(k_sem_take(&wan_delivered, K_SECONDS(1)));
+	wait_delivery();
+	zassert_equal(callback_thread, wan_thread);
+	zassert_equal(rzi_lora_publish_tx_done_fake.call_count, 1);
+}
+
 ZTEST(usp_coexistence, test_tx_preemption_delivered_once)
 {
 	uint8_t packet = 3;
 
 	zassert_ok(rzi_lora_backend.send(&packet, 1));
 	zassert_equal(rzi_lora_backend.set_modulation(RZI_LORA_MOD_FSK), -RZI_ERR_BUSY);
+	/* RAC invokes the completion while the engine owns the USP mutex. */
+	rzi_usp_lock();
 	tx.scheduler_config.callback_post_radio_transaction(RP_STATUS_TASK_ABORTED);
 	zassert_equal(rzi_lora_backend.set_modulation(RZI_LORA_MOD_FSK), -RZI_ERR_BUSY);
 	zassert_equal(rzi_lora_backend.send(&packet, 1), -RZI_ERR_BUSY);
-	rzi_lora_backend.poll();
+	zassert_not_equal(k_sem_take(&delivered, K_MSEC(10)), 0);
+	rzi_usp_unlock();
+	wait_delivery();
 	zassert_equal(rzi_lora_publish_tx_done_fake.call_count, 1);
 	zassert_equal(rzi_lora_publish_tx_done_fake.arg0_val, -RZI_ERR_BUSY);
 	zassert_ok(rzi_lora_backend.send(&packet, 1));
 	tx.scheduler_config.callback_post_radio_transaction(RP_STATUS_TX_DONE);
-	rzi_lora_backend.poll();
+	wait_delivery();
 	zassert_equal(rzi_lora_publish_tx_done_fake.call_count, 2);
 	zassert_ok(rzi_lora_publish_tx_done_fake.arg0_val);
 }
@@ -217,9 +280,11 @@ ZTEST(usp_coexistence, test_rx_snr_in_db)
 	for (size_t i = 0; i < ARRAY_SIZE(samples); i++) {
 		rx.smtc_rac_data_result.rx_size = 1;
 		rx.smtc_rac_data_result.snr_result = samples[i];
+		rzi_usp_lock();
 		rx.scheduler_config.callback_post_radio_transaction(RP_STATUS_RX_PACKET);
 		zassert_equal(rzi_lora_backend.set_modulation(RZI_LORA_MOD_FSK), -RZI_ERR_BUSY);
-		rzi_lora_backend.poll();
+		rzi_usp_unlock();
+		wait_delivery();
 		zassert_equal(rzi_lora_publish_rx_fake.call_count, i + 1);
 		zassert_equal(rzi_lora_publish_rx_fake.arg3_val, samples[i]);
 	}
@@ -231,12 +296,16 @@ ZTEST(usp_coexistence, test_rx_queue_counts_dropped_packets)
 	uint32_t before = rzi_lora_backend.rx_drops();
 
 	zassert_ok(rzi_lora_backend.receive(65535));
+	rzi_usp_lock();
 	for (size_t i = 0; i <= CONFIG_RZI_LORA_USP_RX_QUEUE_SIZE; i++) {
 		rx.smtc_rac_data_result.rx_size = 1;
 		rx.scheduler_config.callback_post_radio_transaction(RP_STATUS_RX_PACKET);
 	}
 	zassert_equal(rzi_lora_backend.rx_drops(), before + 1);
-	rzi_lora_backend.poll();
+	rzi_usp_unlock();
+	for (size_t i = 0; i < CONFIG_RZI_LORA_USP_RX_QUEUE_SIZE; i++) {
+		wait_delivery();
+	}
 	zassert_equal(rzi_lora_publish_rx_fake.call_count, CONFIG_RZI_LORA_USP_RX_QUEUE_SIZE);
 	zassert_ok(rzi_lora_backend.set_modulation(RZI_LORA_MOD_FSK));
 }

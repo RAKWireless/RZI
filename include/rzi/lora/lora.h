@@ -105,6 +105,11 @@ struct rzi_lora_callbacks {
  * disables that notification. A delivery already in progress retains its
  * previous callback and user_data until the callback returns.
  *
+ * Callbacks run automatically on the radio dispatcher thread, shared with
+ * LoRaWAN when enabled. Keep them short. They may call the radio API, but
+ * must not wait for another radio callback. Set up callback state before
+ * submitting a request, as a completion can race the submitting thread.
+ *
  * @param callbacks Callback table.
  *
  * @retval 0 Table copied.
@@ -128,15 +133,9 @@ __must_check int rzi_lora_register_callbacks(const struct rzi_lora_callbacks *ca
  * @retval -RZI_ERR_BUSY A test, TX, pending result or RX cancellation prevents a change.
  * @retval -RZI_ERR_ISR Called from an ISR.
  * @return Other negative RZI errors on radio failure.
- * @note Thread context only. Poll pending completions before retrying.
+ * @note Thread context only. Retry after the conflicting operation completes.
  */
 __must_check int rzi_lora_set_modulation(enum rzi_lora_modulation modulation);
-
-/**
- * @brief Check P2P service readiness.
- * @return True after rzi_init() succeeds, including when the radio is idle.
- */
-bool rzi_lora_is_active(void);
 
 /**
  * @brief Copy the current P2P configuration.
@@ -218,17 +217,6 @@ __must_check int rzi_lora_receive(uint32_t timeout_ms);
  * @note May be called from any thread.
  */
 bool rzi_lora_receive_active(void);
-
-/**
- * @brief Deliver deferred P2P transmit and receive results.
- *
- * USP delivers tx_done() and rx_done() from this call in the calling
- * thread. Poll while waiting for completions. The AT service handles
- * polling for its own operations.
- *
- * @note Thread context only.
- */
-void rzi_lora_poll(void);
 
 /**
  * @brief Read the number of P2P packets dropped because the receive queue was full.

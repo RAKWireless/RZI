@@ -615,6 +615,8 @@ group address.
 The backend queues notifications without waiting for space. For DOWNDATA
 the payload stays in the modem FIFO until the dispatcher requests it.
 The dispatcher delivers events serially to a snapshot of subscribers.
+With P2P enabled, the same thread also delivers raw LoRa and FSK callbacks.
+Each service has its own queue. A long callback delays both services.
 
 ```text
 USP/LBM callback -> private event queue -> RZI dispatcher -> subscribers

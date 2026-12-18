@@ -398,7 +398,7 @@ struct rzi_lorawan_event {
 /**
  * @brief Asynchronous service callback.
  *
- * on_event executes serially in the RZI dispatcher thread, never in an ISR
+ * on_event executes serially in the shared radio dispatcher thread, never in an ISR
  * or the backend modem callback. Each delivered public event produces one call.
  * Each type has independent space for its first pending result. Downlink
  * frames are read from the modem FIFO at dispatch. A single notification

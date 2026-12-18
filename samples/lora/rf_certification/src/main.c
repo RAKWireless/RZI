@@ -12,18 +12,17 @@
 
 LOG_MODULE_REGISTER(rzi_rf_certification, LOG_LEVEL_INF);
 
-#define TX_TIMEOUT_MS    20000
-#define POLL_INTERVAL_MS 5
-#define PROGRESS_LOG_MS  10000
-#define HEADER           "RF_CERT"
-#define HEADER_SIZE      (sizeof(HEADER) - 1)
-#define COUNTER_SIZE     4
-#define LORA_BW_125_KHZ  0U
-#define LORA_BW_250_KHZ  1U
-#define LORA_BW_500_KHZ  2U
-#define LORA_CR_4_5      0U
-#define PREAMBLE_LENGTH  8U
-#define FULL_PAYLOAD     RZI_LORA_MAX_PAYLOAD
+#define TX_TIMEOUT_MS   20000
+#define PROGRESS_LOG_MS 10000
+#define HEADER          "RF_CERT"
+#define HEADER_SIZE     (sizeof(HEADER) - 1)
+#define COUNTER_SIZE    4
+#define LORA_BW_125_KHZ 0U
+#define LORA_BW_250_KHZ 1U
+#define LORA_BW_500_KHZ 2U
+#define LORA_CR_4_5     0U
+#define PREAMBLE_LENGTH 8U
+#define FULL_PAYLOAD    RZI_LORA_MAX_PAYLOAD
 
 /* FCC sweeps hop over 200 kHz channels from 902.3 MHz. */
 #define FCC_HOP_BASE_HZ     902300000U
@@ -135,20 +134,6 @@ static const struct rzi_lora_callbacks lora_callbacks = {
 	.tx_done = on_tx_done,
 };
 
-/* The USP backend delivers tx_done() from rzi_lora_poll(). */
-static bool wait_for(struct k_sem *sem, uint32_t timeout_ms)
-{
-	int64_t deadline = k_uptime_get() + timeout_ms;
-
-	do {
-		rzi_lora_poll();
-		if (k_sem_take(sem, K_MSEC(POLL_INTERVAL_MS)) == 0) {
-			return true;
-		}
-	} while (k_uptime_get() < deadline);
-	return false;
-}
-
 static void log_step(size_t index)
 {
 	static const uint16_t bw_khz[] = {125, 250, 500};
@@ -214,7 +199,7 @@ static int send_packet(uint32_t counter, uint8_t size)
 		LOG_ERR("Packet %u rejected: %s", counter, rzi_err_str(rc));
 		return rc;
 	}
-	if (!wait_for(&tx_done, TX_TIMEOUT_MS)) {
+	if (k_sem_take(&tx_done, K_MSEC(TX_TIMEOUT_MS)) != 0) {
 		LOG_ERR("Packet %u not sent", counter);
 		return -RZI_ERR_TIMEOUT;
 	}

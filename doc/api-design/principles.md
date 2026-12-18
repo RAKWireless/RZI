@@ -157,7 +157,7 @@ static int usp_send(uint8_t port, const uint8_t *data, size_t size,
 
 `rzi_lorawan_usp_lock()` checks service readiness under the shared USP lock. It returns with the lock held on success and releases it on failure. `rzi_lorawan_usp_unlock(rc)` releases the lock and returns the supplied result. `uplink_pending` limits concurrency and is set only after successful modem submission.
 
-On TXDONE, [rzi_lorawan_usp_on_event](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp_event.c) clears the flag and queues the public-format result. The [dispatcher](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c) delivers it to subscribers. See [3.3](call-paths.md#call-send).
+On TXDONE, [rzi_lorawan_usp_on_event](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp_event.c) clears the flag and queues the public-format result. The [dispatcher](https://github.com/RAKWireless/RZI/blob/main/src/common/radio_dispatch.c) delivers it to subscribers. See [3.3](call-paths.md#call-send).
 
 <a id="lifecycle"></a>
 

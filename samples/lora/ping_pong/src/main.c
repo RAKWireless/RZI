@@ -11,7 +11,6 @@ LOG_MODULE_REGISTER(rzi_ping_pong, LOG_LEVEL_INF);
 
 #define TX_TIMEOUT_MS       2000
 #define IDLE_LOG_MS         30000
-#define POLL_INTERVAL_MS    5
 #define RX_CONTINUOUS       65535U
 #define PREAMBLE_LENGTH     12
 #define LORA_BW_125_KHZ     0U
@@ -20,14 +19,15 @@ LOG_MODULE_REGISTER(rzi_ping_pong, LOG_LEVEL_INF);
 #define FRAME_SIZE          (HEADER_SIZE + 2)
 #define FRAME_COUNTER_INDEX (HEADER_SIZE + 1)
 
-static K_SEM_DEFINE(tx_done, 0, 1);
-static K_SEM_DEFINE(rx_done, 0, 1);
+struct rx_packet {
+	uint8_t frame[FRAME_SIZE];
+	int16_t rssi_dbm;
+	int8_t snr_db;
+};
 
+K_MSGQ_DEFINE(rx_packets, sizeof(struct rx_packet), 1, 4);
+static K_SEM_DEFINE(tx_done, 0, 1);
 static int tx_error;
-static uint8_t rx_frame[RZI_LORA_MAX_PAYLOAD];
-static size_t rx_size;
-static int16_t rx_rssi_dbm;
-static int8_t rx_snr_db;
 
 static void on_tx_done(int error, void *user_data)
 {
@@ -39,35 +39,20 @@ static void on_tx_done(int error, void *user_data)
 static void on_rx_done(const uint8_t *data, size_t size, int16_t rssi_dbm, int8_t snr_db,
 		       void *user_data)
 {
+	struct rx_packet packet = {.rssi_dbm = rssi_dbm, .snr_db = snr_db};
+
 	ARG_UNUSED(user_data);
-	if (k_sem_count_get(&rx_done) != 0U) {
+	if (size != FRAME_SIZE || data[HEADER_SIZE] != 0U) {
 		return;
 	}
-	memcpy(rx_frame, data, size);
-	rx_size = size;
-	rx_rssi_dbm = rssi_dbm;
-	rx_snr_db = snr_db;
-	k_sem_give(&rx_done);
+	memcpy(packet.frame, data, size);
+	(void)k_msgq_put(&rx_packets, &packet, K_NO_WAIT);
 }
 
 static const struct rzi_lora_callbacks lora_callbacks = {
 	.tx_done = on_tx_done,
 	.rx_done = on_rx_done,
 };
-
-/* The USP backend delivers tx_done() and rx_done() from rzi_lora_poll(). */
-static bool wait_for(struct k_sem *sem, uint32_t timeout_ms)
-{
-	int64_t deadline = k_uptime_get() + timeout_ms;
-
-	do {
-		rzi_lora_poll();
-		if (k_sem_take(sem, K_MSEC(POLL_INTERVAL_MS)) == 0) {
-			return true;
-		}
-	} while (k_uptime_get() < deadline);
-	return false;
-}
 
 static int configure_radio(void)
 {
@@ -109,13 +94,20 @@ static int start_radio(void)
 
 static int send_frame(const char *header, uint8_t counter)
 {
+	static bool awaiting_late_tx;
 	uint8_t frame[FRAME_SIZE];
 	int rc;
 
+	/* A timeout does not cancel TX. Drain its result before starting another. */
+	if (awaiting_late_tx) {
+		if (k_sem_take(&tx_done, K_NO_WAIT) != 0) {
+			return -RZI_ERR_BUSY;
+		}
+		awaiting_late_tx = false;
+	}
 	memcpy(frame, header, HEADER_SIZE);
 	frame[HEADER_SIZE] = 0U;
 	frame[FRAME_COUNTER_INDEX] = counter;
-	k_sem_reset(&tx_done);
 	rc = rzi_lora_receive(0);
 	if (rc != 0) {
 		LOG_WRN("%s %u rejected: %s", header, counter, rzi_err_str(rc));
@@ -126,8 +118,9 @@ static int send_frame(const char *header, uint8_t counter)
 		LOG_WRN("%s %u rejected: %s", header, counter, rzi_err_str(rc));
 		return rc;
 	}
-	if (!wait_for(&tx_done, TX_TIMEOUT_MS)) {
-		LOG_WRN("%s %u not sent", header, counter);
+	if (k_sem_take(&tx_done, K_MSEC(TX_TIMEOUT_MS)) != 0) {
+		awaiting_late_tx = true;
+		LOG_WRN("%s %u completion timed out", header, counter);
 		return -RZI_ERR_TIMEOUT;
 	}
 	return tx_error;
@@ -137,7 +130,10 @@ static int start_receive(void)
 {
 	int rc;
 
-	k_sem_reset(&rx_done);
+	if (rzi_lora_receive_active()) {
+		return 0;
+	}
+	k_msgq_purge(&rx_packets);
 	rc = rzi_lora_receive(RX_CONTINUOUS);
 	if (rc != 0) {
 		LOG_WRN("Receive rejected: %s", rzi_err_str(rc));
@@ -145,14 +141,9 @@ static int start_receive(void)
 	return rc;
 }
 
-static bool frame_is(const char *header)
-{
-	return rx_size == FRAME_SIZE && memcmp(rx_frame, header, HEADER_SIZE) == 0 &&
-	       rx_frame[HEADER_SIZE] == 0U;
-}
-
 static void run_manager(void)
 {
+	struct rx_packet packet;
 	uint32_t received = 0;
 	uint32_t lost = 0;
 	uint8_t counter = 0;
@@ -160,11 +151,13 @@ static void run_manager(void)
 	LOG_INF("Manager: sending PING every %d ms", CONFIG_APP_PING_PONG_DELAY_MS);
 	for (;;) {
 		if (send_frame("PING", counter) == 0 && start_receive() == 0 &&
-		    wait_for(&rx_done, CONFIG_APP_PING_PONG_RX_TIMEOUT_MS) && frame_is("PONG") &&
-		    rx_frame[FRAME_COUNTER_INDEX] == counter) {
+		    k_msgq_get(&rx_packets, &packet, K_MSEC(CONFIG_APP_PING_PONG_RX_TIMEOUT_MS)) ==
+			    0 &&
+		    memcmp(packet.frame, "PONG", HEADER_SIZE) == 0 &&
+		    packet.frame[FRAME_COUNTER_INDEX] == counter) {
 			++received;
 			LOG_INF("PONG %u: RSSI %d dBm, SNR %d dB (%u received, %u lost)", counter,
-				rx_rssi_dbm, rx_snr_db, received, lost);
+				packet.rssi_dbm, packet.snr_db, received, lost);
 		} else {
 			++lost;
 			LOG_WRN("No PONG for PING %u (%u received, %u lost)", counter, received,
@@ -177,6 +170,7 @@ static void run_manager(void)
 
 static void run_subordinate(void)
 {
+	struct rx_packet packet;
 	uint8_t counter;
 
 	LOG_INF("Subordinate: waiting for PING");
@@ -185,15 +179,15 @@ static void run_subordinate(void)
 			k_sleep(K_SECONDS(1));
 			continue;
 		}
-		while (!wait_for(&rx_done, IDLE_LOG_MS)) {
+		if (k_msgq_get(&rx_packets, &packet, K_MSEC(IDLE_LOG_MS)) != 0) {
 			LOG_INF("No PING for %d s", IDLE_LOG_MS / MSEC_PER_SEC);
-		}
-		if (!frame_is("PING")) {
-			LOG_WRN("Ignored a %u-byte frame", (unsigned int)rx_size);
 			continue;
 		}
-		counter = rx_frame[FRAME_COUNTER_INDEX];
-		LOG_INF("PING %u: RSSI %d dBm, SNR %d dB", counter, rx_rssi_dbm, rx_snr_db);
+		if (memcmp(packet.frame, "PING", HEADER_SIZE) != 0) {
+			continue;
+		}
+		counter = packet.frame[FRAME_COUNTER_INDEX];
+		LOG_INF("PING %u: RSSI %d dBm, SNR %d dB", counter, packet.rssi_dbm, packet.snr_db);
 		k_sleep(K_MSEC(CONFIG_APP_PING_PONG_REPLY_DELAY_MS));
 		if (send_frame("PONG", counter) != 0) {
 			LOG_WRN("PONG %u failed", counter);

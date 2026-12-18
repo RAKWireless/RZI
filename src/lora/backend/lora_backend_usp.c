@@ -25,6 +25,7 @@
 
 #include "lora_backend.h"
 #include "usp_platform.h"
+#include "../../common/radio_services.h"
 #ifdef CONFIG_RZI_LORAWAN
 #include "../../lorawan/lorawan_priv.h"
 #endif
@@ -91,7 +92,8 @@ static uint8_t rx_buffer[RZI_LORA_MAX_PAYLOAD];
 #define TX_NO_RESULT 1
 static atomic_t pending_tx_result = ATOMIC_INIT(TX_NO_RESULT);
 
-/* Protected by the USP mutex. Keep the reference until poll drains completions. */
+/* Protected by the USP mutex, including callbacks that re-enter the radio API. */
+static bool delivering;
 static bool p2p_pm_lock_held;
 
 static void activity_get(void)
@@ -116,8 +118,8 @@ static bool rx_holds_pm(void)
 
 static void activity_update(void)
 {
-	if (p2p_pm_lock_held && !p2p_tx_in_flight && !rx_holds_pm() && !p2p_rx_cancel_pending &&
-	    atomic_get(&pending_tx_result) == TX_NO_RESULT &&
+	if (p2p_pm_lock_held && !delivering && !p2p_tx_in_flight && !rx_holds_pm() &&
+	    !p2p_rx_cancel_pending && atomic_get(&pending_tx_result) == TX_NO_RESULT &&
 	    k_msgq_num_used_get(&p2p_rx_queue) == 0U) {
 #ifdef CONFIG_PM
 		pm_policy_state_all_lock_put();
@@ -273,7 +275,7 @@ static void on_tx_done(rp_status_t status)
 	}
 	p2p_tx_in_flight = false;
 	atomic_set(&pending_tx_result, error);
-	rzi_lora_notify_poll();
+	rzi_radio_dispatch_wake();
 }
 
 static int submit_rx_window(void)
@@ -316,7 +318,7 @@ static void on_rx_done(rp_status_t status)
 
 		memcpy(packet.data, rx_buffer, packet.size);
 		if (k_msgq_put(&p2p_rx_queue, &packet, K_NO_WAIT) == 0) {
-			/* Keep the system awake until poll() delivers the packet. */
+			/* Keep the system awake through callback delivery. */
 			activity_get();
 			notify = true;
 		} else {
@@ -339,7 +341,7 @@ static void on_rx_done(rp_status_t status)
 	}
 	activity_update();
 	if (notify) {
-		rzi_lora_notify_poll();
+		rzi_radio_dispatch_wake();
 	}
 }
 
@@ -740,21 +742,37 @@ static bool usp_receive_active(void)
 	return receiving;
 }
 
-static void usp_poll(void)
+bool rzi_lora_dispatch_one(void)
 {
 	struct rx_packet packet;
+	int result;
 
-	int result = atomic_set(&pending_tx_result, TX_NO_RESULT);
+	if (atomic_get(&pending_tx_result) == TX_NO_RESULT &&
+	    k_msgq_num_used_get(&p2p_rx_queue) == 0U) {
+		return false;
+	}
 
+	/* Finish the RAC transaction before entering application code. The
+	 * dispatcher is the only consumer and callbacks may submit another TX.
+	 */
+	rzi_usp_lock();
+	result = atomic_set(&pending_tx_result, TX_NO_RESULT);
+	if (result == TX_NO_RESULT && k_msgq_get(&p2p_rx_queue, &packet, K_NO_WAIT) != 0) {
+		rzi_usp_unlock();
+		return false;
+	}
+	delivering = true;
+	rzi_usp_unlock();
 	if (result != TX_NO_RESULT) {
 		rzi_lora_publish_tx_done(result);
-	}
-	while (k_msgq_get(&p2p_rx_queue, &packet, K_NO_WAIT) == 0) {
+	} else {
 		rzi_lora_publish_rx(packet.data, packet.size, packet.rssi_dbm, packet.snr_db);
 	}
 	rzi_usp_lock();
+	delivering = false;
 	activity_update();
 	rzi_usp_unlock();
+	return true;
 }
 
 const struct rzi_lora_backend_api rzi_lora_backend = {
@@ -773,6 +791,5 @@ const struct rzi_lora_backend_api rzi_lora_backend = {
 	.test_stop = usp_test_stop,
 #endif
 	.receive_active = usp_receive_active,
-	.poll = usp_poll,
 	.rx_drops = usp_rx_drops,
 };

@@ -14,6 +14,7 @@ target_sources(app PRIVATE
   src/main.c
   src/modem_stubs.c
   ../../../src/common/common_init.c
+  ../../../src/common/radio_dispatch.c
   ../../../src/lora/lora.c
   ../../../src/lora/backend/lora_backend_usp.c
   ../../../src/usp/usp_platform.c

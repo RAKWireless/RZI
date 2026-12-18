@@ -32,13 +32,31 @@ config RZI_LORA_BACKEND_USP
 
 endchoice
 
+if !RZI_LORAWAN
+
+config RZI_LORA_DISPATCHER_STACK_SIZE
+	int "P2P callback dispatcher stack size"
+	range 1024 8192
+	default 4096 if RZI_AT_COMMAND_LORA
+	default 2048
+	help
+	  Stack for the callback thread in P2P-only builds. Images with
+	  LoRaWAN use the LoRaWAN dispatcher settings for both services.
+
+config RZI_LORA_DISPATCHER_PRIORITY
+	int "P2P callback dispatcher preemptive priority"
+	range 0 15
+	default 10
+
+endif
+
 config RZI_LORA_USP_RX_QUEUE_SIZE
 	int "Buffered P2P receive packets"
 	depends on RZI_LORA_BACKEND_USP
 	range 1 64
 	default 2
 	help
-	  Number of received packets held until the next poll. When full,
+	  Number of received packets held for callback delivery. When full,
 	  the backend counts and drops the newest packet.
 
 config RZI_LORA_USP_RX_IRQ_WAKE
@@ -48,8 +66,8 @@ config RZI_LORA_USP_RX_IRQ_WAKE
 	help
 	  Do not hold a PM reference merely because a P2P receive window is
 	  open. The radio remains in RX and its completion or timeout IRQ
-	  wakes the MCU from STOP, the USP thread queues the packet, and the
-	  wake hook unblocks the AT thread. TX, pending cancellation, and
+	  wakes the MCU from STOP. The USP thread queues incoming packets
+	  and wakes the radio dispatcher. TX, pending cancellation, and
 	  undelivered completions still hold a PM reference until drained.
 
 endif # RZI_LORA

@@ -16,6 +16,9 @@ Initial release of RZI, a C SDK for RAKWireless devices running Zephyr.
 Applications and LLEXT extensions built from earlier development snapshots
 can follow the [SDK migration guide](doc/compatibility/sdk-migration.md)
 for removed functions, replacement queries and AT compatibility.
+P2P applications should check the result of `rzi_init()` and remove calls
+to `rzi_lora_is_active()` and `rzi_lora_poll()`. The radio dispatcher now
+delivers P2P callbacks automatically and shares one thread with LoRaWAN.
 
 ### Fixed
 

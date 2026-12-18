@@ -19,9 +19,9 @@ Reconfigure in a fresh build directory. Explicit USP selections remain valid.
 
 USP manages OTAA DevNonce in its own modem context. RZI has no importer
 for sessions or nonce state from the retired stack. After initialization,
-the read-only DevNonce getter returns the current LBM counter. For raw LoRa
-and FSK, service the completion callbacks by calling `rzi_lora_poll()`
-after an accepted request. See the [raw LoRa API](raw-lora.md).
+the read-only DevNonce getter returns the current LBM counter. The radio
+dispatcher delivers both LoRaWAN events and [raw LoRa / FSK callbacks](raw-lora.md)
+automatically.
 
 ## Building with USP
 

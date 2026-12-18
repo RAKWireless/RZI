@@ -86,7 +86,9 @@ CONFIG_RZI_LORAWAN_BACKEND_USP=y
   LoRaWAN payloads stay in the USP FIFO until dispatch.
   `CONFIG_RZI_LORA_USP_RX_QUEUE_SIZE` controls P2P receive buffering.
 - `CONFIG_RZI_LORAWAN_MAX_CALLBACKS` and
-  `CONFIG_RZI_LORAWAN_DISPATCHER_STACK_SIZE` control subscribers/dispatcher stack; `CONFIG_USP_MAIN_THREAD_STACK_SIZE` separately controls the engine stack.
+  `CONFIG_RZI_LORAWAN_DISPATCHER_STACK_SIZE` control the subscriber limit and shared radio dispatcher stack.
+  P2P-only builds use `CONFIG_RZI_LORA_DISPATCHER_STACK_SIZE`.
+  `CONFIG_USP_MAIN_THREAD_STACK_SIZE` separately controls the engine stack.
 - `CONFIG_RZI_STORAGE_RECORD_MAX_SIZE` affects caller-stack scratch buffers, not a flash quota.
 
 Compare final configs, source lists, ELF/map data, and stacks with a fixed board/toolchain. No measured size savings are claimed here.
