@@ -5,6 +5,7 @@
 #include <zephyr/app_version.h>
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
+#include <zephyr/drivers/hwinfo.h>
 #include <zephyr/drivers/uart.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -12,10 +13,8 @@
 #include <zephyr/sys/util.h>
 #include <zephyr/sys/byteorder.h>
 #include <string.h>
-#if defined(CONFIG_HWINFO)
-#include <zephyr/drivers/hwinfo.h>
-#endif
 #include <rzi/at/at.h>
+#include <rzi/boot.h>
 #include <rzi/init.h>
 #include <rzi/lorawan/fuota.h>
 #include <rzi/lorawan/lorawan.h>
@@ -605,19 +604,22 @@ static bool periodic_snapshot(void *user_data, struct uplink_log_periodic *out)
 
 static enum uplink_log_reset_reason read_reset_reason(void)
 {
-#if defined(CONFIG_HWINFO)
 	uint32_t cause;
 
-	if (hwinfo_get_reset_cause(&cause) == 0) {
+	/* MCUboot clears the hardware flags after saving the reset cause. */
+	if (rzi_boot_get_reset_cause(&cause) != 0) {
+		if (!IS_ENABLED(CONFIG_HWINFO) || hwinfo_get_reset_cause(&cause) != 0) {
+			return UPLINK_LOG_RESET_UNKNOWN;
+		}
 		ignore_result(hwinfo_clear_reset_cause());
-		if ((cause & RESET_WATCHDOG) != 0U) {
-			return UPLINK_LOG_RESET_WATCHDOG;
-		}
-		if ((cause & RESET_POR) != 0U) {
-			return UPLINK_LOG_RESET_POWER_ON;
-		}
 	}
-#endif
+
+	if ((cause & RESET_WATCHDOG) != 0U) {
+		return UPLINK_LOG_RESET_WATCHDOG;
+	}
+	if ((cause & RESET_POR) != 0U) {
+		return UPLINK_LOG_RESET_POWER_ON;
+	}
 	return UPLINK_LOG_RESET_UNKNOWN;
 }
 
