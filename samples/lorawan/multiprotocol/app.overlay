@@ -1,0 +1,16 @@
+/* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/ {
+	zephyr,user {
+		/* The all-zero set runs P2P only. Supply OTAA credentials to join. */
+		user-lorawan-device-eui = [00 00 00 00 00 00 00 00];
+		user-lorawan-join-eui = [00 00 00 00 00 00 00 00];
+		user-lorawan-app-key = [00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00];
+
+		/* Match the default lora/ping_pong subordinate. */
+		user-p2p-frequency-hz = <868100000>;
+		user-p2p-interval-ms = <30000>;
+		user-lorawan-interval-ms = <60000>;
+	};
+};
