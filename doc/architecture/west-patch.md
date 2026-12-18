@@ -89,7 +89,8 @@ cannot yield, which is the idle thread during that locked resume
 when `CONFIG_RZI_USP_IDLE_UNTIL_INIT=y`. `usp/0015` and `usp_zephyr/0016`
 gate the LoRaWAN certification package and radio test mode on
 `CONFIG_LORA_BASICS_MODEM_CERTIFICATION` and `CONFIG_LORA_BASICS_MODEM_TEST_MODE`
-(both default `y`) so flash-constrained builds can omit them. `usp/0019` adds a per-stack
+(both default `y`). Certification selects test mode for TS224 continuous wave.
+To omit test mode, disable both options. `usp/0019` adds a per-stack
 FPort 224 permission checked before parsing certification commands. The
 permission defaults to enabled and leaves certification mode unchanged.
 `usp/0020` schedules the TS224 continuous-wave stop from the modem clock

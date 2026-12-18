@@ -37,16 +37,17 @@ index babb6d1..c0a6615 100644
  # LR1MAC_C_SOURCES
  zephyr_library_sources(
 diff --git a/subsys/lbm/Kconfig b/subsys/lbm/Kconfig
-index 57e182b..931f0ab 100644
+index 57e182b..330e572 100644
 --- a/subsys/lbm/Kconfig
 +++ b/subsys/lbm/Kconfig
-@@ -155,6 +155,20 @@ config LORA_BASICS_MODEM_CSMA_BY_DEFAULT
+@@ -155,6 +155,21 @@ config LORA_BASICS_MODEM_CSMA_BY_DEFAULT
  	default n
  	depends on LORA_BASICS_MODEM_CSMA
  
 +config LORA_BASICS_MODEM_CERTIFICATION
 +	bool "LoRaWAN certification package"
 +	default y
++	select LORA_BASICS_MODEM_TEST_MODE
 +	help
 +	  Build the LoRaWAN certification package. Without it,
 +	  smtc_modem_set_certification_mode() cannot enable certification

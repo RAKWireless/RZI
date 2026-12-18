@@ -53,7 +53,7 @@ Kconfig selects features, CMake selects sources, and the linker retains code/dat
 | `CONFIG_RZI_LORA`, `CONFIG_RZI_LORA_BACKEND_USP` | Raw LoRa facades and USP RAC. Raw LoRa can enable the shared USP platform independently of the RZI LoRaWAN service. |
 | `CONFIG_LORA_BASICS_MODEM_CLASS_B`, `CONFIG_LORA_BASICS_MODEM_CLASS_C` | Class B ops/capability and Class C capability respectively; declarations remain. |
 | `CONFIG_LORA_BASICS_MODEM_MULTICAST`, `CONFIG_LORA_BASICS_MODEM_CSMA` | Multicast ops and four CSMA members respectively. |
-| `CONFIG_LORA_BASICS_MODEM_CERTIFICATION`, `CONFIG_LORA_BASICS_MODEM_TEST_MODE` | LoRaWAN certification ops/package and Raw LoRa radio-test ops/API respectively (both default `y`). |
+| `CONFIG_LORA_BASICS_MODEM_CERTIFICATION`, `CONFIG_LORA_BASICS_MODEM_TEST_MODE` | Both default to `y`. Certification automatically selects LBM test mode for LCTT continuous wave. With certification off, test mode is independently configurable. Raw LoRa tests use RAC. |
 | `CONFIG_RZI_LORAWAN_FUOTA`, `CONFIG_IMG_MANAGER` | FUOTA/backend integration and optional image-copy/upgrade path respectively. |
 | `CONFIG_RZI_STORAGE`, `CONFIG_RZI_POWER` | Storage/Power. Without Storage, LoRaWAN settings stay in RAM. AT persists `AT+NWM` when `CONFIG_RZI_AT_NVM` is enabled. Modem context is separate. System PM uses CONFIG_PM. |
 

@@ -186,7 +186,7 @@ patches:
       the modem is initialized instead of polling every 50 ms.
 
   - path: usp_zephyr/0016-optional-certification-and-test-mode.patch
-    sha256sum: b166fc13c06b8c8e9f8b4eb5a1ffef11d34d8e08ac09a00ad915c62632056ab7
+    sha256sum: cf24c19372ff6457184ad70a2f1c6a89a7a28684455bc04d3b15cddc151fc0c2
     module: usp_zephyr
     author: rzi
     email: patches@rzi.local
@@ -194,9 +194,9 @@ patches:
     upstreamable: true
     apply-command: git apply
     comments: |
-      Add LORA_BASICS_MODEM_CERTIFICATION and LORA_BASICS_MODEM_TEST_MODE
-      (both default y) so firmware can exclude lorawan_certification.c and
-      smtc_modem_test.c.
+      Both options default to y. LORA_BASICS_MODEM_CERTIFICATION selects
+      LORA_BASICS_MODEM_TEST_MODE for TS224 continuous-wave commands.
+      Firmware without certification can disable test mode independently.
 
   - path: usp_zephyr/0017-context-erase-follows-device-page.patch
     sha256sum: 9ed2540fafcf2a19186ffad03ec5072f4c85f98cbb6dcfa25d23af1a68f7f34f
