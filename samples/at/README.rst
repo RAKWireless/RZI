@@ -185,6 +185,34 @@ for recovery if there is no bootable image.
   current baud rate. Wait for ``OK`` and close the terminal. This starts
   a recovery session directly. Use ``ATZ`` for a normal reboot.
 
+Automatic updates on RAK3372-F
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+With an unlocked AT application and the matching serial MCUboot already
+installed, run these commands from the RZI repository. Close other programs
+using the port. Replace ``COM4`` and the image path as needed.
+
+.. code-block:: console
+
+   python -m pip install pyserial cbor2
+   python tools/dfu/at-dfu.py COM4
+   python tools/dfu/at-dfu.py COM4 build/at/zephyr/zephyr.signed.bin
+
+Without an image the tool lists both slots and reboots without uploading.
+With the signed RAK3372-F AT binary it replaces the secondary slot, checks
+the uploaded hash, requests a trial and verifies the confirmed primary hash
+and AT version after reboot. The board uses its existing signing key policy.
+Use an unpadded RSA-2048 image built for this board and bootloader.
+
+The tool speaks the mcumgr SMP protocol directly. It identifies the board,
+sends ``ATZ`` without waiting for an OK and probes the recovery window on
+the same open port. Use ``--entry boot`` to request recovery with
+``AT+BOOT`` instead. Set ``--baud`` for a non-default AT rate. MCUboot
+always uses 115200. If the current application has no AT interface, use
+``--entry reset`` and press RESET at the prompt for the first installation.
+This mode skips the initial AT board identification, so check the port
+and board yourself. Subsequent AT updates need no button press.
+
 To check entry without uploading, install ``pyserial`` and ``cbor2``.
 Run the following from the RZI repository, replacing ``COM17`` with
 the recovery port. Press RESET when prompted. The script polls for slot

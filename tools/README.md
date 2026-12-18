@@ -15,6 +15,7 @@ Zephyr's own tools remain under the workspace's `zephyr/scripts/` directory.
 | [`docs/generate-doxygen.sh`](https://github.com/RAKWireless/RZI/blob/main/tools/docs/generate-doxygen.sh) | Generate the API documentation |
 | [docs/generate-mdbook.sh](docs/generate-mdbook.sh) | Build the chapter-based HTML guide without stale output |
 | [docs/resolve-doxygen-links.py](docs/resolve-doxygen-links.py) | Resolve generated chapter links and validate their anchors |
+| [dfu/at-dfu.py](dfu/at-dfu.py) | [Update the RAK3372-F AT sample](../samples/at/README.rst#automatic-updates-on-rak3372-f) over serial SMP |
 | [`sbom/generate-sbom.sh`](https://github.com/RAKWireless/RZI/blob/main/tools/sbom/generate-sbom.sh) / [`sbom/generate-sbom.py`](https://github.com/RAKWireless/RZI/blob/main/tools/sbom/generate-sbom.py) | Generate the module SBOM and source archive |
 | [`sbom/generate-firmware-sbom.py`](https://github.com/RAKWireless/RZI/blob/main/tools/sbom/generate-firmware-sbom.py) | Generate SBOMs for built firmware images |
 | [`patches/generate-patch-manifest.py`](https://github.com/RAKWireless/RZI/blob/main/tools/patches/generate-patch-manifest.py) | Refresh the west patch manifest |
