@@ -17,6 +17,13 @@ configdefault COUNTER
 configdefault COUNTER_RTC_STM32_SUBSECONDS
 	default y if PM
 
+# Resume the external NOR on access, while keeping system PM for its SPI bus.
+configdefault PM_DEVICE_RUNTIME
+	default y if $(dt_nodelabel_enabled,dfu_boot_mode) && PM && PM_DEVICE && !MCUBOOT
+
+configdefault PM_DEVICE_SYSTEM_MANAGED
+	default y if $(dt_nodelabel_enabled,dfu_boot_mode) && PM && PM_DEVICE && !MCUBOOT
+
 config ARCH_HAS_CUSTOM_BUSY_WAIT
 	default y
 

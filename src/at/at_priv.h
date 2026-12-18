@@ -61,6 +61,8 @@ int rzi_at_parse_uint32(const char *text, uint32_t limit, uint32_t *result);
 int rzi_at_parser_feed(uint8_t byte);
 void rzi_at_parser_reset(void);
 int rzi_at_write_raw(const char *text);
+/** Write one help entry, including status framing for a single-command query. */
+int rzi_at_write_command_help(const struct rzi_at_command *command, bool standalone);
 
 #if defined(CONFIG_RZI_AT_DEBUG_LOG)
 #define RZI_AT_DEBUG_KEY "debug"

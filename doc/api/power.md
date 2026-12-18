@@ -73,6 +73,21 @@ on RAK3172 and RAK3372-F. Ordinary CPU idle remains available.
 Leaving Class C or leaving the network releases only the automatic lock.
 Explicit lock references remain in effect until their owners release them.
 
+## Serial recovery and sleep on STM32WL
+
+The [500 ms SMP window](../architecture/boot.md#serial-recovery-at-reset)
+runs in MCUboot before application startup. It takes no application PM
+lock and requires no application RX edge listener. The AT sample starts
+in STOP1 (`AT+LPMLVL=1`). Use `AT+LPMLVL=2` for STOP2.
+
+On RAK3372 and RAK3372-F, MCUboot and the application enable the internal
+pull-up on PA3 (LPUART1 RX) by default. This keeps RX high when no
+transmitter is connected.
+
+An unpowered CH340 can draw current through the pull-up. Before disabling
+it in a board-specific application overlay, verify that RX stays high
+with USB disconnected and measure the sleep current.
+
 ## Thread sleep
 
 `rzi_power_sleep(int64_t timeout_ms)` waits for its relative timeout through

@@ -26,7 +26,7 @@ See also: [fuota.md](../api/fuota.md).
    partition is present. With delta support enabled the installer restores
    the signed image to slot1 before requesting TEST. See the [device-side FUOTA flow](../api/fuota.md#device-side-flow).
    Single-slot boards such as RAK3172 have no `image-1`, so they do not support
-   FUOTA. Reflash the merged image.
+   FUOTA. Use serial recovery for a signed primary image or reflash the merged image.
 
 When adding a board, define its flash partitions in the board DTSI and
 its default upgrade mode in the board's `Kconfig.sysbuild`. All samples
@@ -189,8 +189,9 @@ west build -p always --sysbuild -b rak3372_f/stm32wle5xx \
 
 The [board defaults](../../boards/rakwireless/rak3372_f/Kconfig.sysbuild)
 enable MCUboot serial recovery and reserve the first 32 bytes of SRAM for
-the boot mode and FUOTA trial result across all samples. Press RESET twice
-within 500 ms to enter [serial recovery](../../samples/lorawan/fuota/README.rst#mcuboot-smp-serial-recovery-on-rak3372-f).
+the boot mode (bytes 0–7), FUOTA trial result (8–15) and reset cause
+(16–31) across all samples. The [FUOTA sample](../../samples/lorawan/fuota/README.rst#mcuboot-smp-serial-recovery-on-rak3372-f)
+supports both the startup window and `AT+BOOT`.
 Setting `SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=n` disables serial recovery while
 keeping the same SRAM layout.
 
@@ -221,9 +222,39 @@ On RAK3372-F, the STM32WLE5 on-chip SUBGHZ radio
 (`st,stm32wl-subghz-radio`) uses the USP driver patch
 `zephyr/patches/usp_zephyr/0005-stm32wl-subghz-radio.patch`.
 
-This is **not** compatible with RUI3 / factory Arduino boot: no `AT+BOOT`,
-`nrfutil`, or UF2. Moving to RZI is a one-time SWD boot change, the same
-class as RAK swapping 4631 versus 4631-R boot.
+<a id="serial-recovery-at-reset"></a>
+
+### Serial recovery at reset
+
+With MCUboot selected, sysbuild enables a 500 ms SMP window on RAK3372,
+RAK3372-F and RAK4631. Install matching MCUboot and application images
+over SWD. An application update alone cannot install the window.
+Set `SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=n` to disable serial recovery.
+
+On a normal boot MCUboot starts receiving before validating the image.
+`CONFIG_BOOT_SERIAL_WAIT_FOR_DFU_TIMEOUT` counts from serial initialization
+and includes image validation. A request buffered during validation can
+receive its reply later. MCUboot skips this window while processing an
+upgrade so a trial image can run before another recovery session.
+
+Send an SMP command such as `image list` during the window. With a bootable
+image and no command, MCUboot starts the application. After a command,
+each further command restarts the 30-second inactivity timer. Expiry resets
+the board to select the installed image again. Without a bootable image,
+MCUboot provides recovery until a valid image is installed and the board resets.
+
+RAK3372 and RAK3372-F use LPUART1 on PA2/PA3 at 115200 8N1. RAK4631 uses
+native USB CDC. USB enumeration counts against the window, so prepare the
+host to open the MCUboot port as soon as it appears. See the
+[AT sample instructions](../../samples/at/README.rst#mcuboot-serial-dfu)
+for the host procedure and upload targets.
+
+RAK3372-F also accepts `AT+BOOT` on an unlocked AT port. It stores a
+one-shot request in retained SRAM and reboots directly into recovery.
+Use `ATZ` for normal startup with the usual SMP window.
+
+Moving from the factory Arduino or RUI3 bootloader to MCUboot requires an
+initial SWD installation of the merged HEX.
 
 Development builds use the MCUBoot default key. Production must switch to
 your own signing key (this repository does not yet wire CI signing).
@@ -267,6 +298,15 @@ The artifact is `build/rzi-periodical-uplink-3372/merged_rak3172_stm32wle5xx_rzi
 There is no slot1, so FUOTA is not available.
 
 ## RAK3372-F (external secondary slot)
+
+The AT sample can also use [MCUboot serial DFU](../../samples/at/README.rst#mcuboot-serial-dfu)
+to upload a signed image to the external secondary slot over LPUART1.
+
+With serial DFU enabled, MCUboot saves the Zephyr hwinfo reset flags in SRAM
+before clearing the hardware flags. Applications can read the saved bitmask
+with `rzi_boot_get_reset_cause()` from `<rzi/boot.h>`.
+Press RESET and send an SMP command during the [startup window](#serial-recovery-at-reset),
+or use `AT+BOOT` from the running AT sample.
 
 ```bash
 west build -p always --sysbuild \

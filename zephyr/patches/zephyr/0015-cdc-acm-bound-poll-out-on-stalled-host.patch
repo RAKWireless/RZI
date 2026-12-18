@@ -1,0 +1,91 @@
+diff --git a/dts/bindings/serial/zephyr,cdc-acm-uart.yaml b/dts/bindings/serial/zephyr,cdc-acm-uart.yaml
+--- a/dts/bindings/serial/zephyr,cdc-acm-uart.yaml
++++ b/dts/bindings/serial/zephyr,cdc-acm-uart.yaml
+@@ -10,6 +10,15 @@
+ on-bus: usb
+ 
+ properties:
++  poll-out-timeout-ms:
++    type: int
++    default: 0
++    description: |
++      With hw-flow-control, maximum time polling writers wait for TX space
++      during a continuous stall. Further bytes are discarded until space
++      is available. Writes are discarded when USB is disabled or suspended.
++      Zero keeps the normal unbounded flow-control behavior.
++
+   tx-fifo-size:
+     type: int
+     default: 1024
+diff --git a/subsys/usb/device_next/class/usbd_cdc_acm.c b/subsys/usb/device_next/class/usbd_cdc_acm.c
+--- a/subsys/usb/device_next/class/usbd_cdc_acm.c
++++ b/subsys/usb/device_next/class/usbd_cdc_acm.c
+@@ -83,6 +83,7 @@
+ };
+ 
+ struct cdc_acm_uart_config {
++	uint32_t poll_out_timeout_ms;
+ 	/* Pointer to the associated USBD class node */
+ 	struct usbd_class_data *c_data;
+ 	/* Pointer to the interface description node or NULL */
+@@ -111,6 +112,8 @@
+ 	 * roughly emulating flow control.
+ 	 */
+ 	bool flow_ctrl;
++	/* Shared by polling writes so a stalled reply only waits once. Protected by lock. */
++	int64_t poll_out_deadline;
+ 	/* Used to enqueue a ZLP transfer when the previous IN transfer length
+ 	 * was a multiple of the endpoint MPS and no more data is added to
+ 	 * the TX FIFO during the user callback execution.
+@@ -1150,20 +1153,42 @@
+ 
+ static void cdc_acm_poll_out(const struct device *dev, const unsigned char c)
+ {
++	const struct cdc_acm_uart_config *cfg = dev->config;
+ 	struct cdc_acm_uart_data *const data = dev->data;
+ 	k_spinlock_key_t key;
+ 	uint32_t wrote;
++	bool expired = false;
+ 
+ 	while (true) {
+ 		key = k_spin_lock(&data->lock);
++		if (cfg->poll_out_timeout_ms && data->flow_ctrl &&
++		    (!atomic_test_bit(&data->state, CDC_ACM_CLASS_ENABLED) ||
++		     atomic_test_bit(&data->state, CDC_ACM_CLASS_SUSPENDED))) {
++			data->poll_out_deadline = 0;
++			k_spin_unlock(&data->lock, key);
++			return;
++		}
++
+ 		wrote = cdc_acm_tx_put_locked(dev, &c, 1);
++		if (cfg->poll_out_timeout_ms && data->flow_ctrl) {
++			if (wrote == 1) {
++				data->poll_out_deadline = 0;
++			} else {
++				int64_t now = k_uptime_get();
++
++				if (data->poll_out_deadline == 0) {
++					data->poll_out_deadline = now + cfg->poll_out_timeout_ms;
++				}
++				expired = now >= data->poll_out_deadline;
++			}
++		}
+ 		k_spin_unlock(&data->lock, key);
+ 
+ 		if (wrote == 1) {
+ 			break;
+ 		}
+ 
+-		if (k_is_in_isr() || !data->flow_ctrl) {
++		if (k_is_in_isr() || !data->flow_ctrl || expired) {
+ 			LOG_WRN_ONCE("No TX buffer available, discard data");
+ 			goto cdc_acm_poll_out_schedule;
+ 		}
+@@ -1528,6 +1553,7 @@
+ 			    sizeof(struct udc_buf_info), NULL);			\
+ 										\
+ 	static const struct cdc_acm_uart_config uart_config_##n = {		\
++		.poll_out_timeout_ms = DT_INST_PROP(n, poll_out_timeout_ms),	\
+ 		.c_data = &cdc_acm_##n,						\
+ 		IF_ENABLED(DT_INST_NODE_HAS_PROP(n, label), (			\
+ 		.if_desc_data = &cdc_acm_if_desc_data_##n,			\

@@ -278,9 +278,8 @@ static int execute_command(const struct rzi_at_command *command, enum rzi_at_ope
 	};
 
 	if (operation == RZI_AT_OP_HELP) {
-		return command->help == NULL
-			       ? -RZI_ERR_NOT_SUPPORTED
-			       : rzi_at_respond_value("AT+%s: %s", command->name, command->help);
+		return command->help == NULL ? -RZI_ERR_NOT_SUPPORTED
+					     : rzi_at_write_command_help(command, true);
 	}
 	if ((command->allowed_operations & (1U << operation)) == 0U) {
 		return -RZI_ERR_NOT_SUPPORTED;
@@ -313,21 +312,14 @@ int rzi_at_dispatch(const char *name, enum rzi_at_operation operation, const cha
 
 static int write_group_help(const struct rzi_at_command_group *group)
 {
-	char line[160];
-
 	for (size_t i = 0; i < group->count; ++i) {
 		const struct rzi_at_command *command = &group->commands[i];
-		int n;
 		int rc;
 
 		if (command->help == NULL) {
 			continue;
 		}
-		n = snprintk(line, sizeof(line), "AT+%s: %s\r\n", command->name, command->help);
-		if (n < 0 || n >= (int)sizeof(line)) {
-			return -RZI_ERR_OVERFLOW;
-		}
-		rc = rzi_at_write_raw(line);
+		rc = rzi_at_write_command_help(command, false);
 		if (rc != 0) {
 			return rc;
 		}

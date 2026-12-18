@@ -41,12 +41,11 @@ static int wait_for_unregister_attempt(void)
 static int io_write(const uint8_t *data, size_t size, void *user_data)
 {
 	static const char hold_help[] = "AT+HOLD: wait\r\n";
+	const size_t hold_len = sizeof(hold_help) - 1;
+	bool hold;
 
 	ARG_UNUSED(user_data);
 
-	if (size == sizeof(hold_help) - 1 && memcmp(data, hold_help, size) == 0) {
-		return wait_for_unregister_attempt();
-	}
 	k_mutex_lock(&output_lock, K_FOREVER);
 	if (output_size + size >= sizeof(output)) {
 		k_mutex_unlock(&output_lock);
@@ -55,7 +54,13 @@ static int io_write(const uint8_t *data, size_t size, void *user_data)
 	memcpy(output + output_size, data, size);
 	output_size += size;
 	output[output_size] = '\0';
+	/* A help line can arrive in several writes. */
+	hold = output_size >= hold_len &&
+	       memcmp(output + output_size - hold_len, hold_help, hold_len) == 0;
 	k_mutex_unlock(&output_lock);
+	if (hold) {
+		return wait_for_unregister_attempt();
+	}
 	k_sem_give(&response_ready);
 	return 0;
 }
@@ -191,6 +196,21 @@ ZTEST(rzi_at_framework, test_attention_and_crlf)
 {
 	send_command("AT\r\n");
 	zassert_equal(strcmp(output, "\r\nOK\r\n"), 0);
+}
+
+ZTEST(rzi_at_framework, test_boot_requires_serial_recovery)
+{
+	send_command_until("AT+DFU\r", "\r\nAT_ERROR\r\n");
+	send_command_until("AT+BOOT=?\r", "\r\nAT_ERROR\r\n");
+	send_command_until("AT+BOOT=1\r", "\r\nAT_ERROR\r\n");
+#if defined(CONFIG_RZI_AT_DFU)
+	send_command_until("AT+BOOT?\r", "AT+BOOT: reboot into MCUboot serial recovery\r\nOK\r\n");
+#else
+	send_command_until("AT+BOOT?\r", "\r\nAT_ERROR\r\n");
+	send_command_until("AT+BOOT\r", "\r\nAT_ERROR\r\n");
+#endif
+	rzi_at_set_locked(true);
+	send_command_until("AT+BOOT\r", "\r\nAT_ERROR\r\n");
 }
 
 ZTEST(rzi_at_framework, test_debug_legacy_operations)

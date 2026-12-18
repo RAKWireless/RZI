@@ -1,0 +1,27 @@
+/* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/* Resume the external NOR on access during normal application operation. */
+&ext_flash {
+	zephyr,pm-device-runtime-auto;
+};
+
+dfu_memory: &sram0 {};
+
+#include <rakwireless/rzi_dfu_boot_mode.dtsi>
+
+/* Keep the existing eight-byte record ahead of the FUOTA handoff. */
+&dfu_boot_mode {
+	reg = <0x0 0x8>;
+};
+
+&dfu_memory {
+	retainedmem {
+		rzi_reset_cause: retention@10 {
+			compatible = "zephyr,retention";
+			reg = <0x10 0x10>;
+			prefix = [52 5a 52 43];
+			checksum = <4>;
+		};
+	};
+};

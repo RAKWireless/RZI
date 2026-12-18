@@ -12,6 +12,16 @@ config RZI_AT
 
 if RZI_AT
 
+config RZI_AT_DFU
+	def_bool BOARD_RAK3372_F && BOOTLOADER_MCUBOOT && $(dt_nodelabel_enabled,dfu_boot_mode)
+	select HWINFO
+	select RETAINED_MEM
+	select RETENTION
+	select RETENTION_BOOT_MODE
+	help
+	  Register AT+BOOT only when sysbuild provides the shared MCUboot
+	  serial recovery request in retained SRAM.
+
 config RZI_AT_MAX_COMMAND_GROUPS
 	int "Maximum number of additional AT command groups"
 	range 1 16

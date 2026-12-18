@@ -23,9 +23,6 @@ function(rak3372_f_fragment variable filename enabled)
   sysbuild_cache_set(VAR ${variable} "${fragments}")
 endfunction()
 
-rak3372_f_fragment(mcuboot_EXTRA_CONF_FILE mcuboot-dfu.conf "${SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU}")
-rak3372_f_fragment(mcuboot_EXTRA_DTC_OVERLAY_FILE mcuboot-dfu.overlay "${SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU}")
-
 set(retained_sram OFF)
 if(SB_CONFIG_RZI_MCUBOOT_SERIAL_DFU OR SB_CONFIG_RZI_FUOTA_BOOT_RESULT)
   set(retained_sram ON)

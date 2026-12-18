@@ -78,7 +78,6 @@ accepted, not that the radio operation has completed.
   `CONFIG_RZI_AT_DEBUG_LOG=y`, use `AT+DEBUG=?` to read the saved diagnostic
   log switch and `AT+DEBUG=0` or `AT+DEBUG=1` to change it. Other builds
   return `AT_ERROR` for these read and write forms.
-- `AT+BOOT` reboots.
 - `AT+FACTORY` requests a [factory reset](#factory-reset).
 - `AT+LOCK` / `AT+PWORD` lock the AT port. While locked, only `AT`, `PWORD`
   and `LOCK` are accepted; `ATE`, `ATZ`, `ATR` and `AT?` return `AT_ERROR`.
@@ -99,6 +98,12 @@ accepted, not that the radio operation has completed.
 
 ### Compatible with limits
 
+- On RAK3372-F with MCUboot serial recovery enabled, `AT+BOOT` replies
+  `OK` and reboots into SMP serial recovery. `AT+BOOT?` displays help.
+  Read and write forms return `AT_ERROR`. On builds without this feature,
+  `AT+BOOT` returns `AT_ERROR` and the application keeps running.
+  Hosts that used `AT+BOOT` for a normal reboot should send `ATZ` instead.
+  `ATZ` resets immediately without sending `OK`.
 - `AT+BAT` and `AT+SYSV` are registered and return `AT_ERROR` until a product
   ADC path exists.
 - `AT+BLEMAC` returns the Bluetooth identity address when `CONFIG_BT=y`,

@@ -1,0 +1,68 @@
+From: rzi <patches@rzi.local>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH] zephyr: keep serial window timing across the upgrade checks
+
+The upgrade guard ends before boot_go(). Keep the timer in main scope
+so the second guard can subtract the time spent checking the image.
+Keep both guards and the original start point. When no application
+can boot, let the existing unbounded recovery path consume any early
+SMP request instead of starting a timed session.
+
+---
+diff --git a/boot/zephyr/main.c b/boot/zephyr/main.c
+--- a/boot/zephyr/main.c
++++ b/boot/zephyr/main.c
+@@ -226,6 +226,10 @@
+ {
+     struct boot_rsp rsp;
+     int rc;
++#ifdef CONFIG_BOOT_SERIAL_WAIT_FOR_DFU
++    int timeout_in_ms = CONFIG_BOOT_SERIAL_WAIT_FOR_DFU_TIMEOUT;
++    uint32_t start = 0;
++#endif
+ #if defined(CONFIG_BOOT_USB_DFU_GPIO) || defined(CONFIG_BOOT_USB_DFU_WAIT)
+     bool usb_dfu_requested = false;
+     bool usb_dfu_forever = false;
+@@ -347,8 +351,7 @@
+          * initial mcumgr command(s) into our buffers
+          */
+         rc = boot_console_init();
+-        int timeout_in_ms = CONFIG_BOOT_SERIAL_WAIT_FOR_DFU_TIMEOUT;
+-        uint32_t start = k_uptime_get_32();
++        start = k_uptime_get_32();
+ 
+ #ifdef CONFIG_MCUBOOT_INDICATION_LED
+         io_led_set(1);
+@@ -377,6 +380,13 @@
+  */
+     if (!has_upgrade) {
+ #endif
++#ifdef MCUBOOT_SERIAL_INACTIVITY_TIMEOUT
++        /* With no bootable image, leave even early requests to the
++         * untimed recovery path below. There is no application to resume.
++         */
++        bool timed_recovery = !IS_ENABLED(CONFIG_BOOT_SERIAL_NO_APPLICATION) ||
++                              FIH_EQ(fih_rc, FIH_SUCCESS);
++#endif
+ #ifdef CONFIG_BOOT_SERIAL_BOOT_MODE
+         if (io_detect_boot_mode()) {
+             /* Boot mode to stay in bootloader, clear status and enter serial
+@@ -384,7 +394,7 @@
+              */
+             BOOT_LOG_DBG("Staying in serial recovery");
+ #ifdef MCUBOOT_SERIAL_INACTIVITY_TIMEOUT
+-            boot_serial_enter(MCUBOOT_SERIAL_INACTIVITY_TIMEOUT);
++            boot_serial_enter(timed_recovery ? MCUBOOT_SERIAL_INACTIVITY_TIMEOUT : 0);
+ #else
+             boot_serial_enter(0);
+ #endif
+@@ -398,7 +408,8 @@
+             timeout_in_ms = 1;
+         }
+ #ifdef MCUBOOT_SERIAL_INACTIVITY_TIMEOUT
+-        if (boot_serial_start_inactivity(&boot_funcs, timeout_in_ms,
++        if (timed_recovery &&
++            boot_serial_start_inactivity(&boot_funcs, timeout_in_ms,
+                                          MCUBOOT_SERIAL_INACTIVITY_TIMEOUT)) {
+             /* Reset rather than continue: boot_go() already selected an image
+              * before this window opened, so continuing would boot whatever the

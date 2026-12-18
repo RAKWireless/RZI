@@ -31,6 +31,31 @@ patches:
       Record RZI FUOTA TEST attempts and report a cryptographic signature
       rejection before MCUboot removes the invalid secondary image.
 
+  - path: mcuboot/0003-count-usb-enumeration-in-recovery-timeout.patch
+    sha256sum: 44014bad73a4e6b73c9edc9c3b5a8d77ef27d033624a75471b4d88134dc6985b
+    module: mcuboot
+    author: rzi
+    email: patches@rzi.local
+    date: 2026-12-16
+    upstreamable: true
+    apply-command: git apply
+    comments: |
+      Arm CDC RX without a second host-open timeout. Include USB enumeration
+      in the SMP window when the inactivity timeout is configured.
+
+  - path: mcuboot/0004-fix-serial-window-scope.patch
+    sha256sum: 74a56fb0e75fcebbabf752a6ff1994bfa33396d95a0d733281b2f7444dc12665
+    module: mcuboot
+    author: rzi
+    email: patches@rzi.local
+    date: 2026-12-17
+    upstreamable: true
+    apply-command: git apply
+    comments: |
+      Fix the lifetime of serial wait variables in MCUboot v2.5.0 when
+      upgrade checks wrap the early console initialization. Leave early
+      requests to untimed recovery when there is no bootable application.
+
   - path: usp/0001-export-secure-element-session-keys.patch
     sha256sum: e36f6f69a855a12969801a8c19f19e13903c7503683a5d7a2c074a33fe78b27a
     module: usp
@@ -334,3 +359,15 @@ patches:
       leaves TXE and TEACK clear, so AT poll writes never return. On
       resume, clear the latched line errors and wait up to 1 ms for TX and RX
       acknowledge. wakeup_source exists only with CONFIG_PM.
+
+  - path: zephyr/0015-cdc-acm-bound-poll-out-on-stalled-host.patch
+    sha256sum: 31ff1c9b2930cf11f3b250d34e3df2fbfd9d4704a4ba01fff78e65d87cd4007a
+    module: zephyr
+    author: rzi
+    email: patches@rzi.local
+    date: 2026-12-11
+    upstreamable: true
+    apply-command: git apply
+    comments: |
+      Bound polling TX backpressure on selected CDC ACM ports so a stopped
+      host cannot stall AT event delivery or the MCUboot recovery loop.

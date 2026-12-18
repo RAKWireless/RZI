@@ -161,9 +161,92 @@ RAK3372-F enables MCUboot serial DFU by default. To build without serial
 recovery, append ``-- -DSB_CONFIG_RZI_MCUBOOT_SERIAL_DFU=n`` to the build
 command.
 
-Close the AT terminal and press RESET twice within 500 ms. When LED2 stays
-on, connect an SMP client to the board's USB-to-UART port at 115200 baud.
-The AT application starts after MCUboot leaves recovery.
+MCUboot serial DFU
+==================
+
+Sysbuild enables MCUboot serial recovery by default on RAK3372, RAK3372-F
+and RAK4631. Flash the matching merged HEX over SWD for the first installation.
+The entry window runs before the application starts, even if the application
+cannot process commands.
+
+Close any serial terminal and prepare an SMP client before pressing RESET.
+Send an SMP ``image list`` request during the 500 ms startup window.
+The reply can arrive after the window closes. Without a request, a bootable
+application starts normally. After entry, each SMP command restarts a
+30-second inactivity timer. MCUboot resets on timeout and stays available
+for recovery if there is no bootable image.
+
+* RAK3372 and RAK3372-F use LPUART1 (PA2/PA3) at 115200 baud, 8N1.
+  Open the bridge before resetting. Aim to send about 200 ms after release.
+* RAK4631 uses native USB CDC. Watch for the MCUboot port and open it
+  immediately. USB enumeration uses part of the window. The port may differ
+  from the AT port. A slow host may miss the window.
+* RAK3372-F also supports ``AT+BOOT`` on the unlocked AT port at its
+  current baud rate. Wait for ``OK`` and close the terminal. This starts
+  a recovery session directly. Use ``ATZ`` for a normal reboot.
+
+To check entry without uploading, install ``pyserial`` and ``cbor2``.
+Run the following from the RZI repository, replacing ``COM17`` with
+the recovery port. Press RESET when prompted. The script polls for slot
+information and falls back to an image list on the single-slot board.
+It closes the port after validating the response so the SMP client can
+take over.
+
+.. code-block:: console
+
+   python tests/at/dfu_reset/board.py COM17
+
+On the single-slot RAK3372, upload the signed binary to the primary slot
+with ``mcumgr ... image upload <signed.bin>`` and then reset. This replaces
+the running image directly. The staging and trial example below is for
+RAK3372-F. RAK4631 uses overwrite-only upgrades.
+
+SMP upload
+~~~~~~~~~~
+
+Prepare the signed image and an SMP client before entering recovery. With Go
+installed, you can install the ``mcumgr`` CLI with:
+
+.. code-block:: console
+
+   go install github.com/apache/mynewt-mcumgr-cli/mcumgr@latest
+
+For the RAK3372-F example below, enter recovery with the reset script
+or ``AT+BOOT``. LED2 stays lit during recovery. Start the upload sequence
+within 30 seconds of the last SMP command.
+
+In PowerShell, replace ``COM17`` with the board's port:
+
+.. code-block:: powershell
+
+   $serial = 'dev=COM17,baud=115200,mtu=512'
+   $image = 'build/at/zephyr/zephyr.signed.bin'
+   mcumgr --conntype serial --connstring $serial image list
+   mcumgr --conntype serial --connstring $serial image upload -n 2 $image
+   mcumgr --conntype serial --connstring $serial image list
+
+Check the first list for an existing update before writing. The ``-n 2``
+upload replaces any image in slot1 and preserves the application in slot0.
+Verify that the upload reaches 100% and that the final list shows the
+expected version and hash for ``slot=1``.
+
+Trial boot and verify
+---------------------
+
+Use a signed update with a different hash from slot0. Copy its slot1 hash
+from the final image list:
+
+.. code-block:: powershell
+
+   $slot1Hash = 'replace-with-slot1-hash'
+   mcumgr --conntype serial --connstring $serial image test $slot1Hash
+   mcumgr --conntype serial --connstring $serial reset
+
+After MCUboot swaps the images, reopen the AT terminal and check that
+``AT`` returns ``OK`` and ``AT+VER=?`` reports the expected firmware.
+On RAK3372-F, the AT sample confirms a trial image when ``rzi_init()``
+succeeds. Resetting before confirmation reverts the trial. To verify only
+the upload, run ``reset`` without marking the image for test.
 
 Example session
 ***************

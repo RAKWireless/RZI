@@ -10,5 +10,5 @@ config RZI_MCUBOOT_SERIAL_DFU
 	bool "MCUboot serial DFU recovery"
 	depends on BOOTLOADER_MCUBOOT && RZI_MCUBOOT_SERIAL_DFU_SUPPORTED
 	help
-	  Enable MCUboot SMP serial recovery using the selected board's
-	  transport, recovery entry, and indication settings.
+	  Listen for an SMP command for 500 ms at startup using the board's
+	  UART or USB CDC transport. RAK3372-F also supports AT+BOOT.
