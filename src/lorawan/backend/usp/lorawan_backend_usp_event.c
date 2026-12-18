@@ -190,33 +190,6 @@ int usp_get_downlink(struct rzi_lorawan_downlink *downlink, uint8_t *data, uint8
 	return rzi_lorawan_usp_unlock(0);
 }
 
-/* --- Radio test notifications --------------------------------------------- */
-
-static void publish_test_mode(const smtc_modem_event_t *source)
-{
-	const smtc_modem_event_test_mode_status_t status =
-		source->event_data.test_mode_status.status;
-	static const enum rzi_lorawan_event_test_mode_status statuses[] = {
-		[SMTC_MODEM_EVENT_TEST_MODE_ENDED] = RZI_LORAWAN_EVENT_TEST_MODE_ENDED,
-		[SMTC_MODEM_EVENT_TEST_MODE_TX_COMPLETED] =
-			RZI_LORAWAN_EVENT_TEST_MODE_TX_COMPLETED,
-		[SMTC_MODEM_EVENT_TEST_MODE_TX_DONE] = RZI_LORAWAN_EVENT_TEST_MODE_TX_DONE,
-		[SMTC_MODEM_EVENT_TEST_MODE_RX_DONE] = RZI_LORAWAN_EVENT_TEST_MODE_RX_DONE,
-		[SMTC_MODEM_EVENT_TEST_MODE_RX_ABORTED] = RZI_LORAWAN_EVENT_TEST_MODE_RX_ABORTED,
-	};
-	struct rzi_lorawan_backend_event event = {
-		.kind = RZI_LORAWAN_BACKEND_PUBLIC,
-		.payload.notification.event.type = RZI_LORAWAN_EVENT_TEST_MODE,
-	};
-
-	if ((unsigned int)status >= ARRAY_SIZE(statuses)) {
-		LOG_ERR("Invalid LBM test mode status %u", (unsigned int)status);
-		return;
-	}
-	event.payload.notification.event.test_mode.status = statuses[status];
-	rzi_lorawan_usp_publish(&event);
-}
-
 /* --- Modem event routing -------------------------------------------------- */
 
 /* The USP engine already holds the lock when it delivers an LBM event. */
@@ -240,7 +213,7 @@ void rzi_lorawan_usp_on_event(const smtc_modem_event_t *source)
 
 	switch (source->event_type) {
 	case SMTC_MODEM_EVENT_TEST_MODE:
-		publish_test_mode(source);
+		/* LCTT handles radio tests inside the modem. */
 		break;
 
 	/* Network activation */

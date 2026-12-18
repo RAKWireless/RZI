@@ -439,12 +439,17 @@ All three results use the `on_event()` subscription and dispatcher.
 
 ### LBM to RZI event mapping
 
+Remove any switch case for the former `RZI_LORAWAN_EVENT_TEST_MODE` and
+references to `event->test_mode.status`. Its event ID 9 stays reserved.
+Regional duty cycle and no-downlink notifications retain IDs 10 and 11.
+[Raw radio tests](raw-lora.md) use RAC independently of LCTT.
+
 The RZI names in the middle column omit the RZI_LORAWAN_EVENT_ prefix.
 
 | USP/LBM source | RZI LoRaWAN event | Delivery |
 | --- | --- | --- |
 | SMTC_MODEM_EVENT_RESET | Internal | The platform consumes this event without notifying applications. |
-| SMTC_MODEM_EVENT_TEST_MODE | TEST_MODE | `event->test_mode.status` reports the USP radio test result. TX_DONE indicates a repetition remains, while TX_COMPLETED marks the final packet. |
+| SMTC_MODEM_EVENT_TEST_MODE | Internal | LBM handles LCTT radio tests internally. The public dispatcher ignores this event. |
 | SMTC_MODEM_EVENT_JOINED | JOINED | The modem reports successful activation. |
 | SMTC_MODEM_EVENT_JOINFAIL | JOINFAIL | Each failed attempt has no payload. LBM controls retries. |
 | SMTC_MODEM_EVENT_TXDONE | TXDONE | The USP result maps to SENT, CONFIRMED, or NOT_SENT. |
