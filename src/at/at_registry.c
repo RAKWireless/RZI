@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /**
  * @file
- * @brief Static AT command groups and package lifecycle hooks.
+ * @brief AT command registration, dispatch and package lifecycle hooks.
  */
 
 #include <string.h>
@@ -11,11 +11,10 @@
 
 #include "at_priv.h"
 
-/* The application lends one array. Built-in descriptors stay in flash. */
+/* Startup and built-in groups stay fixed once the AT thread starts. */
 static struct rzi_at_command_group application_group;
 
-/* Lookup and AT? share the original application-first command order. */
-static const struct rzi_at_command_group *const command_groups[] = {
+static const struct rzi_at_command_group *const fixed_groups[] = {
 	&application_group,
 	&rzi_at_system_group,
 #if defined(CONFIG_RZI_AT_COMMAND_LORAWAN) || defined(CONFIG_RZI_AT_COMMAND_LORA)
@@ -37,29 +36,66 @@ static const struct rzi_at_command_group *const command_groups[] = {
 #endif
 };
 
+/*
+ * The lock protects group changes and the single AT thread's borrowed references.
+ * Handlers and transport writes run unlocked. During AT? the listed prefix stays
+ * in place, but modules can still append new groups.
+ */
+static K_MUTEX_DEFINE(registry_lock);
+static struct rzi_at_command_group registered_groups[CONFIG_RZI_AT_MAX_COMMAND_GROUPS];
+static size_t registered_count;
+static size_t listed_count;
+static const struct rzi_at_command *active_commands;
+
 /* Restore the working mode before either radio package initializes. */
 static const struct rzi_at_extension *const extensions[] = {
 	&rzi_at_system_extension,
 #if defined(CONFIG_RZI_AT_COMMAND_LORAWAN) || defined(CONFIG_RZI_AT_COMMAND_LORA)
 	&rzi_at_network_mode_extension,
 #endif
-#if defined(CONFIG_RZI_AT_COMMAND_LORAWAN)
-	&rzi_at_lorawan_extension,
-#endif
 #if defined(CONFIG_RZI_AT_COMMAND_LORA)
 	&rzi_at_lora_extension,
 #endif
+#if defined(CONFIG_RZI_AT_COMMAND_LORAWAN)
+	/* Subscribe last so a failed earlier extension can be retried. */
+	&rzi_at_lorawan_extension,
+#endif
 };
 
-static const struct rzi_at_command *find_command(const char *name)
+static const struct rzi_at_command *find_in_group(const struct rzi_at_command_group *group,
+						  const char *name)
 {
-	for (size_t i = 0; i < ARRAY_SIZE(command_groups); ++i) {
-		const struct rzi_at_command_group *group = command_groups[i];
+	for (size_t i = 0; i < group->count; ++i) {
+		if (strcmp(name, group->commands[i].name) == 0) {
+			return &group->commands[i];
+		}
+	}
+	return NULL;
+}
 
-		for (size_t j = 0; j < group->count; ++j) {
-			if (strcmp(name, group->commands[j].name) == 0) {
-				return &group->commands[j];
+static const struct rzi_at_command *find_fixed_command(const char *name)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(fixed_groups); ++i) {
+		const struct rzi_at_command *cmd = find_in_group(fixed_groups[i], name);
+
+		if (cmd != NULL) {
+			return cmd;
+		}
+	}
+	return NULL;
+}
+
+static const struct rzi_at_command *find_registered_command(const char *name,
+							    const struct rzi_at_command **owner)
+{
+	for (size_t i = 0; i < registered_count; ++i) {
+		const struct rzi_at_command *cmd = find_in_group(&registered_groups[i], name);
+
+		if (cmd != NULL) {
+			if (owner != NULL) {
+				*owner = registered_groups[i].commands;
 			}
+			return cmd;
 		}
 	}
 	return NULL;
@@ -82,31 +118,30 @@ static bool valid_name(const char *name)
 static void check_builtin_commands(void)
 {
 #if defined(CONFIG_ASSERT)
-	for (size_t i = 0; i < ARRAY_SIZE(command_groups); ++i) {
-		const struct rzi_at_command_group *group = command_groups[i];
+	for (size_t i = 0; i < ARRAY_SIZE(fixed_groups); ++i) {
+		const struct rzi_at_command_group *group = fixed_groups[i];
 
 		for (size_t j = 0; j < group->count; ++j) {
 			const struct rzi_at_command *cmd = &group->commands[j];
 
 			__ASSERT(valid_name(cmd->name) && cmd->handler,
 				 "Invalid built-in AT command");
-			__ASSERT(find_command(cmd->name) == cmd, "Duplicate AT+%s", cmd->name);
+			__ASSERT(find_fixed_command(cmd->name) == cmd, "Duplicate AT+%s",
+				 cmd->name);
 		}
 	}
 #endif
 }
 
-int rzi_at_registry_init(const struct rzi_at_command *commands, size_t count)
+/* Validate the entire array under registry_lock before publishing any entry. */
+static int validate_commands(const struct rzi_at_command *commands, size_t count)
 {
-	if (commands == NULL && count != 0U) {
-		return -RZI_ERR_INVALID;
-	}
-	check_builtin_commands();
 	for (size_t i = 0; i < count; ++i) {
 		if (!valid_name(commands[i].name) || commands[i].handler == NULL) {
 			return -RZI_ERR_INVALID;
 		}
-		if (find_command(commands[i].name) != NULL) {
+		if (find_fixed_command(commands[i].name) != NULL ||
+		    find_registered_command(commands[i].name, NULL) != NULL) {
 			return -RZI_ERR_ALREADY;
 		}
 		for (size_t j = 0; j < i; ++j) {
@@ -116,16 +151,96 @@ int rzi_at_registry_init(const struct rzi_at_command *commands, size_t count)
 		}
 	}
 
+	return 0;
+}
+
+int rzi_at_register_commands(const struct rzi_at_command *commands, size_t count)
+{
+	int rc;
+
+	if (k_is_in_isr()) {
+		return -RZI_ERR_ISR;
+	}
+	if (commands == NULL || count == 0U) {
+		return -RZI_ERR_INVALID;
+	}
+
+	k_mutex_lock(&registry_lock, K_FOREVER);
+	rc = validate_commands(commands, count);
+	if (rc == 0) {
+		if (registered_count == ARRAY_SIZE(registered_groups)) {
+			rc = -RZI_ERR_NO_RESOURCE;
+		} else {
+			registered_groups[registered_count++] = (struct rzi_at_command_group){
+				.commands = commands,
+				.count = count,
+			};
+		}
+	}
+	k_mutex_unlock(&registry_lock);
+	return rc;
+}
+
+int rzi_at_unregister_commands(const struct rzi_at_command *commands)
+{
+	int rc = -RZI_ERR_NOT_FOUND;
+
+	if (k_is_in_isr()) {
+		return -RZI_ERR_ISR;
+	}
+	if (commands == NULL) {
+		return -RZI_ERR_INVALID;
+	}
+
+	k_mutex_lock(&registry_lock, K_FOREVER);
+	for (size_t i = 0; i < registered_count; ++i) {
+		if (registered_groups[i].commands != commands) {
+			continue;
+		}
+		if (commands == active_commands || i < listed_count) {
+			rc = -RZI_ERR_BUSY;
+			break;
+		}
+		registered_count--;
+		memmove(&registered_groups[i], &registered_groups[i + 1],
+			(registered_count - i) * sizeof(registered_groups[0]));
+		rc = 0;
+		break;
+	}
+	k_mutex_unlock(&registry_lock);
+	return rc;
+}
+
+int rzi_at_registry_init(const struct rzi_at_command *commands, size_t count)
+{
+	int rc;
+
+	if (commands == NULL && count != 0U) {
+		return -RZI_ERR_INVALID;
+	}
+	check_builtin_commands();
+	k_mutex_lock(&registry_lock, K_FOREVER);
+	rc = validate_commands(commands, count);
+	if (rc == 0) {
+		application_group =
+			(struct rzi_at_command_group){.commands = commands, .count = count};
+	}
+	k_mutex_unlock(&registry_lock);
+	if (rc != 0) {
+		return rc;
+	}
+
 	for (size_t i = 0; i < ARRAY_SIZE(extensions); ++i) {
 		if (extensions[i]->init != NULL) {
-			int rc = extensions[i]->init();
-
+			rc = extensions[i]->init();
 			if (rc != 0) {
+				k_mutex_lock(&registry_lock, K_FOREVER);
+				application_group = (struct rzi_at_command_group){0};
+				k_mutex_unlock(&registry_lock);
 				return rc;
 			}
 		}
 	}
-	application_group = (struct rzi_at_command_group){.commands = commands, .count = count};
 	return 0;
 }
 
@@ -154,17 +269,14 @@ int rzi_at_registry_factory_reset(void)
 	return result;
 }
 
-int rzi_at_dispatch(const char *name, enum rzi_at_operation operation, const char *argument)
+static int execute_command(const struct rzi_at_command *command, enum rzi_at_operation operation,
+			   const char *argument)
 {
-	const struct rzi_at_command *command = find_command(name);
 	struct rzi_at_request request = {
 		.operation = operation,
 		.argument = argument,
 	};
 
-	if (command == NULL) {
-		return -RZI_ERR_NOT_FOUND;
-	}
 	if (operation == RZI_AT_OP_HELP) {
 		return command->help == NULL
 			       ? -RZI_ERR_NOT_SUPPORTED
@@ -174,6 +286,29 @@ int rzi_at_dispatch(const char *name, enum rzi_at_operation operation, const cha
 		return -RZI_ERR_NOT_SUPPORTED;
 	}
 	return command->handler(&request, command->user_data);
+}
+
+int rzi_at_dispatch(const char *name, enum rzi_at_operation operation, const char *argument)
+{
+	const struct rzi_at_command *command = find_fixed_command(name);
+	int rc;
+
+	if (command != NULL) {
+		return execute_command(command, operation, argument);
+	}
+
+	k_mutex_lock(&registry_lock, K_FOREVER);
+	command = find_registered_command(name, &active_commands);
+	k_mutex_unlock(&registry_lock);
+	if (command == NULL) {
+		return -RZI_ERR_NOT_FOUND;
+	}
+
+	rc = execute_command(command, operation, argument);
+	k_mutex_lock(&registry_lock, K_FOREVER);
+	active_commands = NULL;
+	k_mutex_unlock(&registry_lock);
+	return rc;
 }
 
 static int write_group_help(const struct rzi_at_command_group *group)
@@ -210,11 +345,24 @@ int rzi_at_registry_write_all_help(void)
 	if (rc != 0) {
 		return rc;
 	}
-	for (size_t i = 0; i < ARRAY_SIZE(command_groups); ++i) {
-		rc = write_group_help(command_groups[i]);
+	for (size_t i = 0; i < ARRAY_SIZE(fixed_groups); ++i) {
+		rc = write_group_help(fixed_groups[i]);
 		if (rc != 0) {
 			return rc;
 		}
 	}
-	return rzi_at_respond_status(RZI_AT_STATUS_OK);
+
+	k_mutex_lock(&registry_lock, K_FOREVER);
+	listed_count = registered_count;
+	k_mutex_unlock(&registry_lock);
+	for (size_t i = 0; i < listed_count; ++i) {
+		rc = write_group_help(&registered_groups[i]);
+		if (rc != 0) {
+			break;
+		}
+	}
+	k_mutex_lock(&registry_lock, K_FOREVER);
+	listed_count = 0;
+	k_mutex_unlock(&registry_lock);
+	return rc != 0 ? rc : rzi_at_respond_status(RZI_AT_STATUS_OK);
 }

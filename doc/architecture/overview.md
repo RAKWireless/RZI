@@ -386,7 +386,7 @@ The implementation separates protocol processing, command packages, and I/O:
 src/at/
 ├── at.c                     lifecycle, RX queue, execution thread, output
 ├── at_parser.c              RUI3 line grammar and line editing
-├── at_registry.c            static command groups and package hooks
+├── at_registry.c            command groups, registration and package hooks
 ├── at_priv.h                cross-file private contract
 ├── commands/
 │   ├── at_system.c          system command package

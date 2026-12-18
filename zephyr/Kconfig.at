@@ -12,6 +12,15 @@ config RZI_AT
 
 if RZI_AT
 
+config RZI_AT_MAX_COMMAND_GROUPS
+	int "Maximum number of additional AT command groups"
+	range 1 16
+	default 4
+	help
+	  Each call to rzi_at_register_commands() uses one slot until the
+	  array is unregistered. Built-ins and the optional array supplied
+	  at initialization do not use these slots.
+
 config RZI_AT_COMMAND_LORAWAN
 	bool "LoRaWAN AT command package"
 	depends on RZI_LORAWAN
