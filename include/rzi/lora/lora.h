@@ -105,6 +105,11 @@ struct rzi_lora_callbacks {
  * disables that notification. A delivery already in progress retains its
  * previous callback and user_data until the callback returns.
  *
+ * Callbacks run automatically on the radio dispatcher thread, shared with
+ * LoRaWAN when enabled. Keep them short. They may call the radio API, but
+ * must not wait for another radio callback. Set up callback state before
+ * submitting a request, as a completion can race the submitting thread.
+ *
  * @param callbacks Callback table.
  *
  * @retval 0 Table copied.
@@ -128,15 +133,9 @@ __must_check int rzi_lora_register_callbacks(const struct rzi_lora_callbacks *ca
  * @retval -RZI_ERR_BUSY A test, TX, pending result or RX cancellation prevents a change.
  * @retval -RZI_ERR_ISR Called from an ISR.
  * @return Other negative RZI errors on radio failure.
- * @note Thread context only. Poll pending completions before retrying.
+ * @note Thread context only. Retry after the conflicting operation completes.
  */
 __must_check int rzi_lora_set_modulation(enum rzi_lora_modulation modulation);
-
-/**
- * @brief Check P2P service readiness.
- * @return True after rzi_init() succeeds, including when the radio is idle.
- */
-bool rzi_lora_is_active(void);
 
 /**
  * @brief Copy the current P2P configuration.
@@ -160,6 +159,7 @@ __must_check int rzi_lora_get_config(struct rzi_lora_config *config);
  * @param config Configuration to store.
  *
  * @retval 0 Configuration stored.
+ * @retval -RZI_ERR_BUSY A radio test is using the current configuration.
  * @retval -RZI_ERR_INVALID config is NULL or a field is out of range.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend rejected the configuration.
  * @retval -RZI_ERR_ISR Called from an ISR.
@@ -220,17 +220,6 @@ __must_check int rzi_lora_receive(uint32_t timeout_ms);
 bool rzi_lora_receive_active(void);
 
 /**
- * @brief Deliver deferred P2P transmit and receive results.
- *
- * USP delivers tx_done() and rx_done() from this call in the calling
- * thread. Poll while waiting for completions. The AT service handles
- * polling for its own operations.
- *
- * @note Thread context only.
- */
-void rzi_lora_poll(void);
-
-/**
  * @brief Read the number of P2P packets dropped because the receive queue was full.
  * @return Cumulative count since boot, wrapping at 32 bits. Zero for unbuffered backends.
  */
@@ -239,10 +228,11 @@ uint32_t rzi_lora_get_rx_drops(void);
 /**
  * @brief Start an RSSI measurement test.
  *
- * The radio measures the channel at the configured frequency_hz. Read the
+ * USP reserves the radio through RAC at the configured frequency. Read the
  * result with rzi_lora_test_get_rssi().
  *
  * @retval 0 Request accepted.
+ * @retval -RZI_ERR_BUSY The radio is already in use.
  * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not implement radio tests.
  * @retval -RZI_ERR_ISR Called from an ISR.
@@ -262,7 +252,8 @@ __must_check int rzi_lora_test_rssi(void);
  * @retval 0 Value stored.
  * @retval -RZI_ERR_INVALID rssi_dbm is NULL.
  * @retval -RZI_ERR_BUSY The measurement has not finished yet.
- * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
+ * @retval -RZI_ERR_NOT_READY No measurement available or service uninitialized.
+ * @retval -RZI_ERR_IO Measurement failed or was preempted.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not implement radio tests.
  * @retval -RZI_ERR_ISR Called from an ISR.
  *
@@ -271,9 +262,12 @@ __must_check int rzi_lora_test_rssi(void);
 __must_check int rzi_lora_test_get_rssi(int16_t *rssi_dbm);
 
 /**
- * @brief Start a continuous-wave tone test.
+ * @brief Start a continuous-wave tone at the configured frequency and power.
+ *
+ * The carrier continues until rzi_lora_test_stop() or radio preemption.
  *
  * @retval 0 Request accepted.
+ * @retval -RZI_ERR_BUSY The radio is already in use.
  * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not implement radio tests.
  * @retval -RZI_ERR_ISR Called from an ISR.
@@ -285,9 +279,13 @@ __must_check int rzi_lora_test_tone(void);
 /**
  * @brief Transmit packet_count PER test packets.
  *
- * @param packet_count Number of packets to transmit.
+ * USP submits one 16-byte packet at a time with the current modulation.
+ * Completion of a test packet does not trigger the application TX callback.
+ *
+ * @param packet_count Packets to transmit, or zero to repeat until stopped.
  *
  * @retval 0 Request accepted.
+ * @retval -RZI_ERR_BUSY The radio is already in use.
  * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not implement radio tests.
  * @retval -RZI_ERR_ISR Called from an ISR.
@@ -299,9 +297,13 @@ __must_check int rzi_lora_test_tx(uint32_t packet_count);
 /**
  * @brief Receive packet_count PER test packets.
  *
- * @param packet_count Number of packets to receive.
+ * USP shares RX with LoRaWAN and delivers packets through rx_done.
+ * Timeouts and preemptions do not count toward the requested total.
+ *
+ * @param packet_count Valid packets to receive, or zero to listen until stopped.
  *
  * @retval 0 Request accepted.
+ * @retval -RZI_ERR_BUSY The radio is already in use.
  * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not implement radio tests.
  * @retval -RZI_ERR_ISR Called from an ISR.
@@ -315,9 +317,11 @@ __must_check int rzi_lora_test_rx(uint32_t packet_count);
  *
  * @param frequency_hz Carrier frequency in hertz.
  * @param power_dbm Transmit power in dBm.
- * @param duration_ms Requested duration; backends may ignore it.
+ * @param duration_ms On USP, milliseconds from the RAC radio grant to the
+ *                    stop request. Zero keeps the carrier on until stopped.
  *
  * @retval 0 Request accepted.
+ * @retval -RZI_ERR_BUSY The radio is already in use.
  * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not implement radio tests.
  * @retval -RZI_ERR_ISR Called from an ISR.
@@ -327,10 +331,10 @@ __must_check int rzi_lora_test_rx(uint32_t packet_count);
 __must_check int rzi_lora_test_cw(uint32_t frequency_hz, int8_t power_dbm, uint32_t duration_ms);
 
 /**
- * @brief Stop a test receiver or exit exclusive radio test mode.
+ * @brief Cancel a pending or active radio test.
  *
  * @retval 0 The test has stopped. An ordinary receive window is preserved.
- * @retval -RZI_ERR_BUSY Test receiver cancellation is still pending.
+ * @retval -RZI_ERR_BUSY Test cancellation is still pending.
  * @retval -RZI_ERR_IO The backend failed to stop the test.
  * @retval -RZI_ERR_NOT_READY Call rzi_init() first.
  * @retval -RZI_ERR_NOT_SUPPORTED The backend does not implement radio tests.

@@ -84,9 +84,9 @@ typedef int (*rzi_at_command_handler_t)(const struct rzi_at_request *request, vo
 
 /** Command names exclude the leading "AT+" and use uppercase ASCII. */
 struct rzi_at_command {
-	/** Static-lifetime uppercase command name. */
+	/** Uppercase command name, valid for the registration lifetime. */
 	const char *name;
-	/** Static-lifetime one-line help text. */
+	/** Optional one-line help text, valid for the registration lifetime. */
 	const char *help;
 	/** Bitwise OR of RZI_AT_ALLOW_* values. */
 	uint8_t allowed_operations;
@@ -112,15 +112,18 @@ struct rzi_at_io {
 /**
  * @brief Initialize the process-wide AT service with an I/O binding.
  *
+ * For a custom transport, disable CONFIG_RZI_AT_ADAPTER_UART and call this
+ * function after rzi_init(). With that adapter enabled, rzi_init() starts AT.
+ *
  * The service copies the I/O binding and borrows the application command
  * array. Keep the descriptors, names, help strings and user data valid for
  * the service lifetime. Command names must be unique across all groups.
  *
  * @param io Synchronous output binding.
  * @param commands Optional array of application commands.
- * @param count Number of commands. Pass NULL and 0 for built-ins only.
+ * @param count Number of commands. Pass NULL and 0 to omit the startup array.
  *
- * @pre If the AT worker uses USP radio commands, rzi_init() has succeeded.
+ * @pre Radio services used by the AT worker are ready.
  *
  * @retval 0 Initialized.
  * @retval -RZI_ERR_INVALID Invalid I/O, command array, name or handler.
@@ -133,6 +136,47 @@ struct rzi_at_io {
  */
 __must_check int rzi_at_init(const struct rzi_at_io *io, const struct rzi_at_command *commands,
 			     size_t count);
+
+/**
+ * @brief Register a complete command array before or after AT initialization.
+ *
+ * The registry borrows the array. Keep descriptors and strings unchanged and
+ * handler contexts valid until @ref rzi_at_unregister_commands succeeds.
+ * Registration is all-or-nothing and does not start the AT service. A failed
+ * initialization leaves previously registered arrays intact.
+ *
+ * @param commands Array of commands with unique names across all groups.
+ * @param count Number of commands in the array.
+ *
+ * @retval 0 All commands registered.
+ * @retval -RZI_ERR_INVALID NULL array, zero count, invalid name or missing handler.
+ * @retval -RZI_ERR_ALREADY A command name is duplicated.
+ * @retval -RZI_ERR_NO_RESOURCE CONFIG_RZI_AT_MAX_COMMAND_GROUPS arrays already registered.
+ * @retval -RZI_ERR_ISR Called from an ISR.
+ *
+ * @note Thread context only.
+ */
+__must_check int rzi_at_register_commands(const struct rzi_at_command *commands, size_t count);
+
+/**
+ * @brief Remove one array added by @ref rzi_at_register_commands.
+ *
+ * Built-ins and the array passed at initialization are permanent. Successful
+ * removal ends all AT service access to the array and its handler contexts.
+ * On a busy result the array remains registered. Retry after the current
+ * command or help listing finishes.
+ *
+ * @param commands Original array pointer supplied at registration.
+ *
+ * @retval 0 Array removed.
+ * @retval -RZI_ERR_INVALID NULL array.
+ * @retval -RZI_ERR_NOT_FOUND No removable group has this array pointer.
+ * @retval -RZI_ERR_BUSY The AT thread is using the group.
+ * @retval -RZI_ERR_ISR Called from an ISR.
+ *
+ * @note Thread context only.
+ */
+__must_check int rzi_at_unregister_commands(const struct rzi_at_command *commands);
 
 /**
  * @brief Supply received bytes to the AT parser.

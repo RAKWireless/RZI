@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <string.h>
 
+#include <zephyr/irq_offload.h>
 #include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
 
@@ -28,9 +29,21 @@ K_MUTEX_DEFINE(output_lock);
 static char output[8192];
 static size_t output_size;
 static char last_argument[32];
+static K_SEM_DEFINE(group_in_use, 0, 1);
+static K_SEM_DEFINE(resume_group, 0, 1);
+
+static int wait_for_unregister_attempt(void)
+{
+	k_sem_give(&group_in_use);
+	return k_sem_take(&resume_group, K_SECONDS(1)) == 0 ? 0 : -RZI_ERR_TIMEOUT;
+}
 
 static int io_write(const uint8_t *data, size_t size, void *user_data)
 {
+	static const char hold_help[] = "AT+HOLD: wait\r\n";
+	const size_t hold_len = sizeof(hold_help) - 1;
+	bool hold;
+
 	ARG_UNUSED(user_data);
 
 	k_mutex_lock(&output_lock, K_FOREVER);
@@ -41,7 +54,13 @@ static int io_write(const uint8_t *data, size_t size, void *user_data)
 	memcpy(output + output_size, data, size);
 	output_size += size;
 	output[output_size] = '\0';
+	/* A help line can arrive in several writes. */
+	hold = output_size >= hold_len &&
+	       memcmp(output + output_size - hold_len, hold_help, hold_len) == 0;
 	k_mutex_unlock(&output_lock);
+	if (hold) {
+		return wait_for_unregister_attempt();
+	}
 	k_sem_give(&response_ready);
 	return 0;
 }
@@ -76,6 +95,21 @@ static const struct rzi_at_command custom_commands[] = {
 		.name = "DEFERRED",
 		.allowed_operations = RZI_AT_ALLOW_RUN,
 		.handler = handle_deferred,
+	},
+};
+
+static const struct rzi_at_command module_commands[] = {
+	{
+		.name = "EXTRA",
+		.help = "module command",
+		.allowed_operations = RZI_AT_ALLOW_WRITE,
+		.handler = custom_handler,
+	},
+	{
+		.name = "EXTRA_2",
+		.help = "second command",
+		.allowed_operations = RZI_AT_ALLOW_WRITE,
+		.handler = custom_handler,
 	},
 };
 
@@ -127,7 +161,12 @@ static void *setup(void)
 	struct rzi_at_command invalid[] = {custom_commands[0], custom_commands[0]};
 
 	zassert_ok(rzi_init());
+	zassert_ok(rzi_at_register_commands(module_commands, ARRAY_SIZE(module_commands)));
+	zassert_ok(rzi_at_unregister_commands(module_commands));
+	zassert_ok(rzi_at_register_commands(module_commands, ARRAY_SIZE(module_commands)));
 	/* Failed validation must leave the service available for another attempt. */
+	zassert_equal(rzi_at_init(&io, module_commands, ARRAY_SIZE(module_commands)),
+		      -RZI_ERR_ALREADY);
 	zassert_equal(rzi_at_init(&io, NULL, 1), -RZI_ERR_INVALID);
 	zassert_equal(rzi_at_init(&io, invalid, ARRAY_SIZE(invalid)), -RZI_ERR_ALREADY);
 	invalid[1].name = "VER";
@@ -142,6 +181,9 @@ static void *setup(void)
 	zassert_equal(rzi_at_init(&io, NULL, 0), -RZI_ERR_ALREADY);
 	zassert_ok(k_sem_take(&startup_processed, K_SECONDS(1)),
 		   "Extensions must run before the first serial input");
+	send_command_until("AT+EXTRA?\r", "AT+EXTRA: module command\r\nOK\r\n");
+	send_command_until("AT\r", "\r\nOK\r\n");
+	zassert_ok(rzi_at_unregister_commands(module_commands));
 #if defined(CONFIG_RZI_POWER)
 	/* Read native PM support before any test takes a runtime-switch lock. */
 	send_command_until("AT+LPM=?\r",
@@ -201,6 +243,116 @@ ZTEST(rzi_at_framework, test_application_commands_and_help)
 	zassert_not_null(strstr(output, "AT+NWM: "));
 	zassert_not_null(strstr(output, "AT+P2P: "));
 #endif
+}
+
+ZTEST(rzi_at_framework, test_register_and_unregister_group)
+{
+	zassert_ok(rzi_at_register_commands(module_commands, ARRAY_SIZE(module_commands)));
+	zassert_equal(rzi_at_unregister_commands(&module_commands[1]), -RZI_ERR_NOT_FOUND);
+	send_command_until("at+extra_2=Mixed\r", "\r\nOK\r\n");
+	zassert_equal(strcmp(last_argument, "Mixed"), 0);
+	send_command_until("AT?\r", "\r\nOK\r\n");
+	zassert_not_null(strstr(output, "AT+EXTRA: module command\r\n"));
+	zassert_not_null(strstr(output, "AT+EXTRA_2: second command\r\n"));
+
+	zassert_ok(rzi_at_unregister_commands(module_commands));
+	zassert_equal(rzi_at_unregister_commands(module_commands), -RZI_ERR_NOT_FOUND);
+	send_command_until("AT+EXTRA?\r", "\r\nAT_ERROR\r\n");
+	send_command_until("AT+EXTRA_2=X\r", "\r\nAT_ERROR\r\n");
+	send_command_until("AT?\r", "\r\nOK\r\n");
+	zassert_is_null(strstr(output, "AT+EXTRA"));
+	zassert_not_null(strstr(output, "AT+CUSTOM: "));
+	zassert_ok(rzi_at_register_commands(module_commands, ARRAY_SIZE(module_commands)));
+	zassert_ok(rzi_at_unregister_commands(module_commands));
+}
+
+ZTEST(rzi_at_framework, test_group_validation_is_atomic)
+{
+	struct rzi_at_command group[] = {module_commands[0], module_commands[0]};
+
+	zassert_equal(rzi_at_register_commands(NULL, 1), -RZI_ERR_INVALID);
+	zassert_equal(rzi_at_register_commands(group, 0), -RZI_ERR_INVALID);
+	zassert_equal(rzi_at_unregister_commands(NULL), -RZI_ERR_INVALID);
+	zassert_equal(rzi_at_unregister_commands(custom_commands), -RZI_ERR_NOT_FOUND);
+	zassert_equal(rzi_at_register_commands(group, 2), -RZI_ERR_ALREADY);
+	group[1].name = "VER";
+	zassert_equal(rzi_at_register_commands(group, 2), -RZI_ERR_ALREADY);
+	group[1].name = "CUSTOM";
+	zassert_equal(rzi_at_register_commands(group, 2), -RZI_ERR_ALREADY);
+	group[1].name = "bad";
+	zassert_equal(rzi_at_register_commands(group, 2), -RZI_ERR_INVALID);
+	group[1].name = "MISSING";
+	group[1].handler = NULL;
+	zassert_equal(rzi_at_register_commands(group, 2), -RZI_ERR_INVALID);
+	zassert_ok(rzi_at_register_commands(module_commands, ARRAY_SIZE(module_commands)));
+	zassert_equal(rzi_at_register_commands(module_commands, 1), -RZI_ERR_ALREADY);
+	zassert_ok(rzi_at_unregister_commands(module_commands));
+}
+
+ZTEST(rzi_at_framework, test_group_capacity_and_slot_reuse)
+{
+	static struct rzi_at_command groups[CONFIG_RZI_AT_MAX_COMMAND_GROUPS + 1];
+	static char names[ARRAY_SIZE(groups)][12];
+	const size_t limit = CONFIG_RZI_AT_MAX_COMMAND_GROUPS;
+
+	for (size_t i = 0; i <= limit; ++i) {
+		snprintk(names[i], sizeof(names[i]), "SLOT%zu", i);
+		groups[i].name = names[i];
+		groups[i].handler = custom_handler;
+	}
+	for (size_t i = 0; i < limit; ++i) {
+		zassert_ok(rzi_at_register_commands(&groups[i], 1));
+	}
+	zassert_equal(rzi_at_register_commands(&groups[limit], 1), -RZI_ERR_NO_RESOURCE);
+	zassert_ok(rzi_at_unregister_commands(&groups[0]));
+	zassert_ok(rzi_at_register_commands(&groups[limit], 1));
+	for (size_t i = 1; i <= limit; ++i) {
+		zassert_ok(rzi_at_unregister_commands(&groups[i]));
+	}
+}
+
+static int handle_hold(const struct rzi_at_request *request, void *user_data)
+{
+	ARG_UNUSED(request);
+	ARG_UNUSED(user_data);
+	return wait_for_unregister_attempt();
+}
+
+ZTEST(rzi_at_framework, test_unregister_busy_during_handler_and_listing)
+{
+	static const struct rzi_at_command group[] = {
+		{.name = "HOLD",
+		 .help = "wait",
+		 .allowed_operations = RZI_AT_ALLOW_RUN,
+		 .handler = handle_hold},
+	};
+	const char *const requests[] = {"AT+HOLD\r", "AT?\r"};
+
+	zassert_ok(rzi_at_register_commands(group, ARRAY_SIZE(group)));
+	for (size_t i = 0; i < ARRAY_SIZE(requests); ++i) {
+		reset_output();
+		zassert_ok(rzi_at_receive((const uint8_t *)requests[i], strlen(requests[i])));
+		zassert_ok(k_sem_take(&group_in_use, K_SECONDS(1)));
+		int rc = rzi_at_unregister_commands(group);
+
+		k_sem_give(&resume_group);
+		zassert_equal(rc, -RZI_ERR_BUSY);
+		/* A later reply proves the AT thread has released the group. */
+		send_command_until("AT+CUSTOM=?\r", "AT+CUSTOM=value\r\nOK\r\n");
+	}
+	zassert_ok(rzi_at_unregister_commands(group));
+}
+
+static void registry_from_isr(const void *arg)
+{
+	ARG_UNUSED(arg);
+	zassert_equal(rzi_at_register_commands(module_commands, 1), -RZI_ERR_ISR);
+	zassert_equal(rzi_at_unregister_commands(module_commands), -RZI_ERR_ISR);
+}
+
+ZTEST(rzi_at_framework, test_registry_rejects_isr)
+{
+	irq_offload(registry_from_isr, NULL);
 }
 
 ZTEST(rzi_at_framework, test_argument_case_is_preserved)
@@ -374,6 +526,10 @@ ZTEST(rzi_at_framework, test_p2p_and_radio_test_commands)
 	send_command_until("AT+TRSSI\r", "\r\nOK\r\n");
 	send_command_until("AT+TTX=1\r", "\r\nOK\r\n");
 	send_command_until("AT+TOFF\r", "\r\nOK\r\n");
+	send_command_until("AT+TTX=4294967296\r", "\r\nAT_PARAM_ERROR\r\n");
+	send_command_until("AT+TRX=-1\r", "\r\nAT_PARAM_ERROR\r\n");
+	send_command_until("AT+CW=868000000:14:4294967296\r", "\r\nAT_PARAM_ERROR\r\n");
+	send_command_until("AT+CW=868000000:270:100\r", "\r\nAT_PARAM_ERROR\r\n");
 	send_command_until("AT+CW=868000000:14:100\r", "\r\nOK\r\n");
 }
 #endif

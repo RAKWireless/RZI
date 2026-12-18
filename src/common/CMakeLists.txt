@@ -8,5 +8,5 @@ zephyr_library_sources(
 )
 
 if(CONFIG_RZI_LORA OR CONFIG_RZI_LORAWAN)
-  zephyr_library_sources(radio_band.c)
+  zephyr_library_sources(radio_band.c radio_dispatch.c)
 endif()

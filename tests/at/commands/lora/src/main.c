@@ -231,29 +231,21 @@ static void *setup(void)
 
 static void prepare_lora(void *fixture)
 {
-	int64_t deadline = k_uptime_get() + 1000;
-
 	ARG_UNUSED(fixture);
 	atomic_clear(&switch_error);
 	send_command("AT+NWM=0\r", "\r\nOK\r\n");
-	while (!rzi_lora_is_active() && k_uptime_get() < deadline) {
-		k_sleep(K_MSEC(1));
-	}
-	zassert_true(rzi_lora_is_active());
 	zassert_equal(active_modulation, RZI_LORA_MOD_LORA);
 }
 
 static void assert_lora_restored(void)
 {
 	send_command("AT+NWM=?\r", "AT+NWM=0\r\nOK\r\n");
-	zassert_true(rzi_lora_is_active());
 	zassert_equal(active_modulation, RZI_LORA_MOD_LORA);
 }
 
 ZTEST(rzi_at_lora_command, test_switches_both_modulations)
 {
 	send_command("AT+NWM=2\r", "\r\nOK\r\n");
-	zassert_true(rzi_lora_is_active());
 	zassert_equal(active_modulation, RZI_LORA_MOD_FSK);
 	send_command("AT+NWM=?\r", "AT+NWM=2\r\nOK\r\n");
 	send_command("AT+NWM=0\r", "\r\nOK\r\n");

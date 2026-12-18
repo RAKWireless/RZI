@@ -34,9 +34,6 @@ LOG_MODULE_REGISTER(rzi_lorawan, LOG_LEVEL_WRN);
  */
 K_MUTEX_DEFINE(lorawan_session_lock);
 
-/* One wakeup lets the dispatcher drain all queued events. */
-static K_SEM_DEFINE(lorawan_dispatch_wakeup, 0, 1);
-
 /* --- Service phase and session state -------------------------------------- */
 
 static atomic_t lorawan_phase = ATOMIC_INIT(RZI_LORAWAN_PHASE_STOPPED);
@@ -71,6 +68,8 @@ static struct {
 
 /* --- Pending events ------------------------------------------------------ */
 
+/* The removed radio test notification has no queue slot. */
+#define RESERVED_EVENT_ID 9
 #define LAST_PUBLIC_EVENT RZI_LORAWAN_EVENT_NO_DOWNLINK_THRESHOLD
 
 /*
@@ -98,10 +97,10 @@ static struct pending_event *reserved_slot(const struct rzi_lorawan_backend_even
 {
 	if (event->kind == RZI_LORAWAN_BACKEND_PUBLIC) {
 		static struct pending_event
-			notifications[LAST_PUBLIC_EVENT - RZI_LORAWAN_EVENT_JOINED + 1];
+			notifications[LAST_PUBLIC_EVENT - RZI_LORAWAN_EVENT_JOINED];
 		const enum rzi_lorawan_event_type type = event->payload.notification.event.type;
 
-		return &notifications[type - RZI_LORAWAN_EVENT_JOINED];
+		return &notifications[type - RZI_LORAWAN_EVENT_JOINED - (type > RESERVED_EVENT_ID)];
 	}
 #ifdef CONFIG_RZI_LORAWAN_FUOTA
 	static struct pending_event ready_event_slot;
@@ -155,7 +154,7 @@ int rzi_lorawan_service_post(const struct rzi_lorawan_backend_event *event)
 	if (entry == NULL) {
 		return -RZI_ERR_BUSY;
 	}
-	k_sem_give(&lorawan_dispatch_wakeup);
+	rzi_radio_dispatch_wake();
 	return 0;
 }
 
@@ -171,7 +170,7 @@ static void submit_event(const struct rzi_lorawan_backend_event *source)
 
 	if (event.kind == RZI_LORAWAN_BACKEND_PUBLIC &&
 	    (notification->type < RZI_LORAWAN_EVENT_JOINED ||
-	     notification->type > LAST_PUBLIC_EVENT)) {
+	     notification->type == RESERVED_EVENT_ID || notification->type > LAST_PUBLIC_EVENT)) {
 		LOG_ERR("Invalid LoRaWAN event type %d", notification->type);
 		return;
 	}
@@ -548,28 +547,20 @@ static void dispatch_downlinks(struct rzi_lorawan_backend_event *event)
 	} while (remaining != 0);
 }
 
-static void dispatcher(void *unused1, void *unused2, void *unused3)
+bool rzi_lorawan_dispatch_one(void)
 {
 	struct rzi_lorawan_backend_event event;
 
-	ARG_UNUSED(unused1);
-	ARG_UNUSED(unused2);
-	ARG_UNUSED(unused3);
-
-	for (;;) {
-		k_sem_take(&lorawan_dispatch_wakeup, K_FOREVER);
-		while (take_event(&event)) {
-			if (is_public_event(&event, RZI_LORAWAN_EVENT_DOWNDATA)) {
-				dispatch_downlinks(&event);
-			} else {
-				dispatch(&event);
-			}
-		}
+	if (!take_event(&event)) {
+		return false;
 	}
+	if (is_public_event(&event, RZI_LORAWAN_EVENT_DOWNDATA)) {
+		dispatch_downlinks(&event);
+	} else {
+		dispatch(&event);
+	}
+	return true;
 }
-
-K_THREAD_DEFINE(rzi_lorawan_dispatcher, CONFIG_RZI_LORAWAN_DISPATCHER_STACK_SIZE, dispatcher, NULL,
-		NULL, NULL, CONFIG_RZI_LORAWAN_DISPATCHER_PRIORITY, 0, 0);
 
 /* --- Thread context and service readiness --------------------------------- */
 

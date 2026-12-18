@@ -16,7 +16,6 @@
 #include <zephyr/drivers/hwinfo.h>
 #endif
 #include <rzi/at/at.h>
-#include <rzi/at/uart.h>
 #include <rzi/init.h>
 #include <rzi/lorawan/fuota.h>
 #include <rzi/lorawan/lorawan.h>
@@ -47,10 +46,6 @@ LOG_MODULE_REGISTER(rzi_fuota_sample, LOG_LEVEL_INF);
 #define RETRY_DELAY        K_SECONDS(RETRY_DELAY_S)
 #define UPLINK_INTERVAL_MS 15000
 
-#if !DT_NODE_EXISTS(AT_UART_NODE)
-#error "The board overlay must define the rzi-at-uart alias"
-#endif
-
 #if defined(CONFIG_BOARD_RAK3372_F)
 #define DEVICE_CODE UPLINK_LOG_MODULE_RAK3172_F
 #elif defined(CONFIG_BOARD_RAK4631)
@@ -59,7 +54,6 @@ LOG_MODULE_REGISTER(rzi_fuota_sample, LOG_LEVEL_INF);
 #define DEVICE_CODE UPLINK_LOG_MODULE_UNKNOWN
 #endif
 
-static const struct device *const at_uart = DEVICE_DT_GET(AT_UART_NODE);
 static K_SEM_DEFINE(join_done, 0, 1);
 static enum rzi_fuota_state fuota_state;
 
@@ -656,29 +650,17 @@ static void report_running_image(enum uplink_log_reset_reason reset_reason, uint
 	submit_boot_report(fuota_boot ? UPLINK_LOG_RESET_FUOTA : reset_reason, join_failures);
 }
 
-static int start_at(void)
+static void wait_for_at_host(void)
 {
-	int rc;
+#if DT_NODE_HAS_COMPAT(AT_UART_NODE, zephyr_cdc_acm_uart)
+	const struct device *uart = DEVICE_DT_GET(AT_UART_NODE);
+	uint32_t dtr = 0;
 
-	if (!device_is_ready(at_uart)) {
-		return -RZI_ERR_NO_DEVICE;
+	for (int i = 0; i < 100 && device_is_ready(uart) && dtr == 0; ++i) {
+		(void)uart_line_ctrl_get(uart, UART_LINE_CTRL_DTR, &dtr);
+		k_msleep(100);
 	}
-
-	/* USB CDC waits until the host opens the port. A plain UART returns. */
-	if (DT_NODE_HAS_COMPAT(AT_UART_NODE, zephyr_cdc_acm_uart)) {
-		uint32_t dtr = 0;
-
-		for (int i = 0; i < 100 && dtr == 0; i++) {
-			(void)uart_line_ctrl_get(at_uart, UART_LINE_CTRL_DTR, &dtr);
-			k_msleep(100);
-		}
-	}
-
-	rc = rzi_at_uart_init(at_uart, NULL, 0);
-	if (rc != 0) {
-		return rc;
-	}
-	return rzi_at_publish_event("BOOT:RZI_%s_%s", rzi_version_get_string(), CONFIG_BOARD);
+#endif
 }
 
 static bool credentials_stored(void)
@@ -717,12 +699,7 @@ int main(void)
 	int64_t next_uplink;
 	int rc;
 
-	rc = rzi_init();
-	if (rc != 0) {
-		LOG_ERR("rzi_init failed: %s", rzi_err_str(rc));
-		return rc;
-	}
-
+	/* Prepare the journal and callbacks before rzi_init() accepts AT requests. */
 	rc = fuota_result_boot();
 	if (rc != 0) {
 		LOG_ERR("FUOTA journal unavailable: %d", rc);
@@ -743,9 +720,15 @@ int main(void)
 		LOG_ERR("Callback registration failed: %s", rzi_err_str(rc));
 		return rc;
 	}
-	rc = start_at();
+	wait_for_at_host();
+	rc = rzi_init();
 	if (rc != 0) {
-		LOG_ERR("AT start failed: %s", rzi_err_str(rc));
+		LOG_ERR("rzi_init failed: %s", rzi_err_str(rc));
+		return rc;
+	}
+	rc = rzi_at_publish_event("BOOT:RZI_%s_%s", rzi_version_get_string(), CONFIG_BOARD);
+	if (rc != 0) {
+		LOG_ERR("AT boot event failed: %s", rzi_err_str(rc));
 		return rc;
 	}
 	LOG_INF("RZI LoRaWAN FUOTA sample %d.%d.%d.%d", APP_VERSION_MAJOR, APP_VERSION_MINOR,

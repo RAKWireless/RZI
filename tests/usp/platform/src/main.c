@@ -350,9 +350,10 @@ ZTEST(rzi_usp_platform, test_backend_initialization_failures_can_be_retried)
 	zassert_true(bypass);
 	/* A subsequent event confirms the dispatcher did not replay startup events. */
 	inject_modem_event((smtc_modem_event_t){.event_type = SMTC_MODEM_EVENT_RESET});
-	inject_modem_event((smtc_modem_event_t){.event_type = SMTC_MODEM_EVENT_TEST_MODE});
+	inject_modem_event(
+		(smtc_modem_event_t){.event_type = SMTC_MODEM_EVENT_REGIONAL_DUTY_CYCLE});
 	zassert_ok(k_msgq_get(&callback_events, &type, K_SECONDS(1)));
-	zassert_equal(type, RZI_LORAWAN_EVENT_TEST_MODE);
+	zassert_equal(type, RZI_LORAWAN_EVENT_REGIONAL_DUTY_CYCLE);
 	zassert_equal(region_sets, 2);
 	if (!IS_ENABLED(TEST_P2P_FIRST)) {
 		zassert_ok(rzi_lora_set_modulation(RZI_LORA_MOD_FSK));
@@ -1074,6 +1075,46 @@ ZTEST(rzi_usp_platform, test_otaa_partial_key_failure)
 	zassert_ok(rzi_lorawan_set_app_key(old_key, sizeof(old_key)));
 }
 
+ZTEST(rzi_usp_platform, test_exclusive_radio_test_blocks_both_activations)
+{
+	struct rzi_lorawan_join_config config = {.activation = RZI_LORAWAN_ACTIVATION_OTAA};
+
+	begin_capture();
+	zassert_ok(rzi_lora_test_tone());
+	zassert_equal(rzi_lorawan_backend.base.set_region(RZI_LORAWAN_REGION_EU_868),
+		      -RZI_ERR_BUSY);
+	zassert_equal(rzi_lorawan_backend.base.join(&config), -RZI_ERR_BUSY);
+	config.activation = RZI_LORAWAN_ACTIVATION_ABP;
+	zassert_equal(rzi_lorawan_backend.base.join(&config), -RZI_ERR_BUSY);
+	zassert_ok(rzi_lora_test_stop());
+	config.activation = RZI_LORAWAN_ACTIVATION_OTAA;
+	zassert_ok(rzi_lorawan_backend.base.join(&config));
+	end_capture();
+}
+
+ZTEST(rzi_usp_platform, test_raw_radio_tests_without_lbm_test_mode)
+{
+	struct rzi_lora_config config;
+	int16_t rssi = 42;
+
+	zassert_ok(rzi_init());
+	zassert_ok(rzi_lora_get_config(&config));
+	zassert_ok(rzi_lora_test_cw(config.frequency_hz, 10, 20));
+	zassert_equal(rzi_lora_test_tx(1), -RZI_ERR_BUSY);
+	zassert_ok(rzi_lora_test_stop());
+	zassert_ok(rzi_lora_test_tx(2));
+	zassert_equal(rzi_lora_test_rx(2), -RZI_ERR_BUSY);
+	zassert_ok(rzi_lora_test_stop());
+	zassert_ok(rzi_lora_test_rx(2));
+	zassert_true(rzi_lora_receive_active());
+	zassert_ok(rzi_lora_test_stop());
+	zassert_false(rzi_lora_receive_active());
+	/* This platform stub rejects direct radio access. */
+	zassert_equal(rzi_lora_test_rssi(), -RZI_ERR_NOT_SUPPORTED);
+	zassert_equal(rzi_lora_test_get_rssi(&rssi), -RZI_ERR_NOT_READY);
+	zassert_equal(rssi, 42);
+}
+
 ZTEST(rzi_usp_platform, test_join_cancellation_windows)
 {
 	const struct rzi_lorawan_join_config config = {.activation = RZI_LORAWAN_ACTIVATION_OTAA};
@@ -1298,7 +1339,6 @@ ZTEST(rzi_usp_platform, test_modem_losses_deliver_only_the_current_result)
 {
 	const smtc_modem_event_t events[] = {
 		{.event_type = SMTC_MODEM_EVENT_REGIONAL_DUTY_CYCLE, .missed_events = 1},
-		{.event_type = SMTC_MODEM_EVENT_TEST_MODE, .missed_events = 2},
 		{.event_type = SMTC_MODEM_EVENT_LINK_CHECK,
 		 .missed_events = 3,
 		 .event_data.link_check.status = SMTC_MODEM_EVENT_MAC_REQUEST_NOT_ANSWERED},
@@ -1311,7 +1351,6 @@ ZTEST(rzi_usp_platform, test_modem_losses_deliver_only_the_current_result)
 	};
 	const enum rzi_lorawan_event_type expected[] = {
 		RZI_LORAWAN_EVENT_REGIONAL_DUTY_CYCLE,
-		RZI_LORAWAN_EVENT_TEST_MODE,
 		RZI_LORAWAN_EVENT_LINK_CHECK,
 		RZI_LORAWAN_EVENT_CLASS_B_STATUS,
 		RZI_LORAWAN_EVENT_TXDONE,
@@ -1549,12 +1588,21 @@ ZTEST(rzi_usp_platform, test_status_payloads_preserve_modem_values)
 	zassert_equal(event->type, RZI_LORAWAN_EVENT_REGIONAL_DUTY_CYCLE);
 	zassert_false(event->regional_duty_cycle.limited);
 
+	mac_events = 0;
+	for (int i = SMTC_MODEM_EVENT_TEST_MODE_ENDED; i <= SMTC_MODEM_EVENT_TEST_MODE_RX_ABORTED;
+	     i++) {
+		inject_modem_event((smtc_modem_event_t){
+			.event_type = SMTC_MODEM_EVENT_TEST_MODE,
+			.event_data.test_mode_status.status = i,
+		});
+	}
+	zassert_equal(mac_events, 0);
 	inject_modem_event((smtc_modem_event_t){
-		.event_type = SMTC_MODEM_EVENT_TEST_MODE,
-		.event_data.test_mode_status.status = SMTC_MODEM_EVENT_TEST_MODE_RX_DONE,
+		.event_type = SMTC_MODEM_EVENT_REGIONAL_DUTY_CYCLE,
+		.event_data.regional_duty_cycle.status = 1,
 	});
-	zassert_equal(event->type, RZI_LORAWAN_EVENT_TEST_MODE);
-	zassert_equal(event->test_mode.status, RZI_LORAWAN_EVENT_TEST_MODE_RX_DONE);
+	zassert_equal(mac_events, 1);
+	zassert_true(event->regional_duty_cycle.limited);
 	end_capture();
 }
 

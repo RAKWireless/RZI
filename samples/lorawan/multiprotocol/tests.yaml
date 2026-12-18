@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless
+# SPDX-License-Identifier: Apache-2.0
+
+sample:
+  name: RZI multiprotocol (LoRaWAN and P2P)
+  description: >
+    Exchange raw LoRa PING/PONG frames and report the results over LoRaWAN
+    Class A on the same radio.
+tests:
+  sample.rzi.lorawan.multiprotocol:
+    sysbuild: true
+    build_only: true
+    tags:
+      - rzi
+      - lorawan
+      - lora
+    platform_allow:
+      - rak4631/nrf52840/rzi
+      - rak3362/nrf54l15/cpuapp
+      - rak3172/stm32wle5xx/rzi
+      - rak3372_f/stm32wle5xx
+    integration_platforms:
+      - rak4631/nrf52840/rzi
+      - rak3362/nrf54l15/cpuapp
+      - rak3172/stm32wle5xx/rzi
+      - rak3372_f/stm32wle5xx

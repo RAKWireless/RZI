@@ -51,9 +51,17 @@ adapters must follow the same dependency direction. The BLE UART adapter is a
 reserved `0.0.0` boundary based on RUI3 `SERIAL_BLE0` and is not compiled.
 Zephyr USB CDC ACM uses the implemented UART adapter.
 
-For a USP radio command package, call `rzi_init()` successfully before
-starting the AT service or UART adapter. The worker can run radio commands
-as soon as it starts; it does not initialize the shared radio engine.
+With `CONFIG_RZI_AT_ADAPTER_UART=y`, point the `rzi-at-uart` devicetree alias
+at an enabled UART and call `rzi_init()`. It starts AT after preparing the
+radio services and performing any automatic MCUboot image confirmation.
+The worker can process requests immediately. No separate UART initialization
+is needed. USB host waits and boot events remain application choices.
+
+Repeated successful calls to `rzi_init()` leave the running worker alone.
+If UART startup fails, retry `rzi_init()` after resolving the error. The
+radio services stay attached and a confirmed image stays confirmed.
+For a custom transport, disable `CONFIG_RZI_AT_ADAPTER_UART`, call `rzi_init()`
+and then bind your transport with `rzi_at_init(&io, NULL, 0)`.
 
 The authoritative list of implemented commands and the compatibility limits of
 each command are documented in
@@ -84,14 +92,16 @@ The dispatcher and `AT?` walk the same read-only built-in command groups.
 Kconfig selects the packages linked into the firmware. With `CONFIG_ASSERT`,
 startup also checks the built-in names and handlers for mistakes.
 
-For built-ins alone, call `rzi_at_uart_init(uart, NULL, 0)` or
-`rzi_at_init(&io, NULL, 0)`. To add application commands, pass a single
-array and its element count at startup. For example, this UART application
-adds `AT+PRODUCT=?` and `AT+PRODUCT?`.
+### Registering a module's commands
+
+Register commands before `rzi_init()` to make them available from the first
+UART request. A module can also register commands later. This example adds
+`AT+PRODUCT=?` and `AT+PRODUCT?`.
 
 ```c
 #include <zephyr/sys/util.h>
-#include <rzi/at/uart.h>
+#include <rzi/at/at.h>
+#include <rzi/init.h>
 
 static int read_product(const struct rzi_at_request *request, void *user_data)
 {
@@ -109,18 +119,36 @@ static const struct rzi_at_command commands[] = {
 	},
 };
 
-int start_at(const struct device *uart)
+int main(void)
 {
-	return rzi_at_uart_init(uart, commands, ARRAY_SIZE(commands));
+	int rc = rzi_at_register_commands(commands, ARRAY_SIZE(commands));
+
+	return rc != 0 ? rc : rzi_init();
 }
 ```
 
-For a custom transport, use `rzi_at_init(&io, commands, ARRAY_SIZE(commands))`.
-Keep the array, strings and handler context valid for the lifetime of the
-service. The framework retains only the array pointer and count. Names use
-uppercase ASCII letters, digits and underscores. A duplicate application or
-built-in name returns `-RZI_ERR_ALREADY`. An invalid name or missing handler
-returns `-RZI_ERR_INVALID`. Application entries appear first in `AT?`.
+Register and remove arrays from thread context. Names use uppercase ASCII
+letters, digits and underscores. Registration checks every entry before
+adding the group. A duplicate name returns `-RZI_ERR_ALREADY`. An invalid
+name or missing handler returns `-RZI_ERR_INVALID`. A failed `rzi_init()`
+keeps existing registrations, so retry initialization alone.
+
+A custom transport can pass one permanent array to `rzi_at_init()`.
+Keep that array, its strings and handler context valid for the lifetime of
+the service. Its commands appear first in `AT?`.
+
+`CONFIG_RZI_AT_MAX_COMMAND_GROUPS` defaults to four additional arrays.
+Each array uses one slot regardless of its length. A full table returns
+`-RZI_ERR_NO_RESOURCE`. The optional startup array and built-ins are permanent
+and use no slots. `AT?` lists additional groups after them in registration order.
+
+Keep the descriptors and strings unchanged and the handler context valid
+until removal succeeds. Call `rzi_at_unregister_commands(commands)` with the
+original pointer to remove the group. If a handler or help output is using
+it, removal returns `-RZI_ERR_BUSY` and the group stays registered. Retry later from another
+request or thread. After success, the AT service no longer uses that array.
+
+### Replies and events
 
 Handlers use `rzi_at_respond_status()` or `rzi_at_respond_value()`. A
 handler that does not write a reply returns `0` or a negative `RZI_ERR_*`.

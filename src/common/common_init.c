@@ -12,6 +12,14 @@
 #include <rzi/boot.h>
 #include <rzi/err.h>
 
+#if defined(CONFIG_RZI_AT_ADAPTER_UART)
+#include <rzi/at/uart.h>
+
+#if !DT_NODE_HAS_STATUS_OKAY(DT_ALIAS(rzi_at_uart))
+#error "CONFIG_RZI_AT_ADAPTER_UART requires an enabled rzi-at-uart devicetree alias"
+#endif
+#endif
+
 #if defined(CONFIG_RZI_USP)
 #include "usp_platform.h"
 #endif
@@ -27,15 +35,22 @@
 	 IS_ENABLED(CONFIG_MCUBOOT_IMG_MANAGER) &&                                                 \
 	 IS_ENABLED(CONFIG_MCUBOOT_BOOTLOADER_MODE_SWAP_SCRATCH))
 
-#if defined(CONFIG_RZI_LORA) || defined(CONFIG_RZI_LORAWAN) || CONFIRM_ON_INIT
-/* Serialize startup attempts and publish success for all enabled services together. */
+#if defined(CONFIG_RZI_LORA) || defined(CONFIG_RZI_LORAWAN) || CONFIRM_ON_INIT ||                  \
+	defined(CONFIG_RZI_AT_ADAPTER_UART)
+/* Only rzi_init() advances startup. AT extensions use the radio during startup. */
+enum init_stage {
+	INIT_COLD,
+	INIT_PREPARED,
+	INIT_RADIO_READY,
+	INIT_COMPLETE,
+};
+
 static K_MUTEX_DEFINE(init_lock);
-static atomic_t services_ready;
-static bool confirm_pending;
+static atomic_t stage;
 
 bool rzi_radio_services_ready(void)
 {
-	return atomic_get(&services_ready) != 0;
+	return atomic_get(&stage) >= INIT_RADIO_READY;
 }
 #endif
 
@@ -70,25 +85,35 @@ int rzi_init(void)
 		return -RZI_ERR_ISR;
 	}
 
-#if defined(CONFIG_RZI_LORA) || defined(CONFIG_RZI_LORAWAN) || CONFIRM_ON_INIT
+#if defined(CONFIG_RZI_LORA) || defined(CONFIG_RZI_LORAWAN) || CONFIRM_ON_INIT ||                  \
+	defined(CONFIG_RZI_AT_ADAPTER_UART)
 	int rc = 0;
 
-	if (rzi_radio_services_ready()) {
+	if (atomic_get(&stage) == INIT_COMPLETE) {
 		return 0;
 	}
-	/* Publish readiness only after every selected service has attached. */
+	/* Retry only the failed step, without reattaching radios or confirming twice. */
 	k_mutex_lock(&init_lock, K_FOREVER);
-	if (!rzi_radio_services_ready()) {
-		/* Retry a failed flash write without attaching the services again. */
-		if (!confirm_pending) {
-			rc = prepare_services();
+	if (atomic_get(&stage) == INIT_COLD) {
+		rc = prepare_services();
+		if (rc == 0) {
+			atomic_set(&stage, INIT_PREPARED);
 		}
-		if (CONFIRM_ON_INIT && rc == 0) {
+	}
+	if (atomic_get(&stage) == INIT_PREPARED) {
+		if (CONFIRM_ON_INIT) {
 			rc = rzi_boot_confirm();
-			confirm_pending = rc != 0;
 		}
 		if (rc == 0) {
-			atomic_set(&services_ready, 1);
+			atomic_set(&stage, INIT_RADIO_READY);
+		}
+	}
+	if (atomic_get(&stage) == INIT_RADIO_READY) {
+#if defined(CONFIG_RZI_AT_ADAPTER_UART)
+		rc = rzi_at_uart_init(DEVICE_DT_GET(DT_ALIAS(rzi_at_uart)), NULL, 0);
+#endif
+		if (rc == 0) {
+			atomic_set(&stage, INIT_COMPLETE);
 		}
 	}
 	k_mutex_unlock(&init_lock);

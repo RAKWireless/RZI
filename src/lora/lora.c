@@ -9,7 +9,6 @@
 #include <string.h>
 
 #include <zephyr/kernel.h>
-#include <zephyr/spinlock.h>
 #include <zephyr/sys/atomic.h>
 
 #include <rzi/lora/lora.h>
@@ -23,10 +22,6 @@
 
 /* Serialize configuration changes and callback snapshots. */
 static K_MUTEX_DEFINE(p2p_service_lock);
-
-/* The radio completion path only needs the poll wakeup hook. */
-static struct k_spinlock p2p_poll_wakeup_lock;
-static void (*poll_wakeup)(void);
 
 /* The backend can be attached before LoRaWAN finishes shared startup. */
 static bool p2p_backend_prepared;
@@ -146,11 +141,6 @@ int rzi_lora_prepare(void)
 	return rc;
 }
 
-bool rzi_lora_is_active(void)
-{
-	return rzi_radio_services_ready();
-}
-
 int rzi_lora_switch_modulation(enum rzi_lora_modulation value, bool force)
 {
 	int rc = check_thread();
@@ -161,7 +151,7 @@ int rzi_lora_switch_modulation(enum rzi_lora_modulation value, bool force)
 	if (value != RZI_LORA_MOD_LORA && value != RZI_LORA_MOD_FSK) {
 		return -RZI_ERR_INVALID;
 	}
-	if (!rzi_lora_is_active()) {
+	if (!rzi_radio_services_ready()) {
 		return -RZI_ERR_NOT_READY;
 	}
 
@@ -242,7 +232,7 @@ int rzi_lora_send(const uint8_t *data, size_t size)
 	if (size > RZI_LORA_MAX_PAYLOAD) {
 		return -RZI_ERR_TOO_LARGE;
 	}
-	if (!rzi_lora_is_active()) {
+	if (!rzi_radio_services_ready()) {
 		return -RZI_ERR_NOT_READY;
 	}
 	if (rzi_lora_backend.send == NULL) {
@@ -262,7 +252,7 @@ int rzi_lora_receive(uint32_t timeout_ms)
 	if (rc != 0) {
 		return rc;
 	}
-	if (!rzi_lora_is_active()) {
+	if (!rzi_radio_services_ready()) {
 		return -RZI_ERR_NOT_READY;
 	}
 	if (rzi_lora_backend.receive == NULL) {
@@ -281,7 +271,7 @@ int rzi_lora_receive(uint32_t timeout_ms)
 
 bool rzi_lora_receive_active(void)
 {
-	if (!rzi_lora_is_active()) {
+	if (!rzi_radio_services_ready()) {
 		return false;
 	}
 	if (rzi_lora_backend.receive_active != NULL) {
@@ -290,43 +280,16 @@ bool rzi_lora_receive_active(void)
 	return atomic_get(&fallback_rx_active) != 0;
 }
 
-void rzi_lora_set_poll_wakeup(void (*wakeup)(void))
-{
-	k_spinlock_key_t key = k_spin_lock(&p2p_poll_wakeup_lock);
-
-	poll_wakeup = wakeup;
-	k_spin_unlock(&p2p_poll_wakeup_lock, key);
-}
-
-void rzi_lora_notify_poll(void)
-{
-	void (*wakeup)(void);
-	k_spinlock_key_t key = k_spin_lock(&p2p_poll_wakeup_lock);
-
-	wakeup = poll_wakeup;
-	k_spin_unlock(&p2p_poll_wakeup_lock, key);
-	if (wakeup != NULL) {
-		wakeup();
-	}
-}
-
 uint32_t rzi_lora_get_rx_drops(void)
 {
 	return rzi_lora_backend.rx_drops != NULL ? rzi_lora_backend.rx_drops() : 0U;
-}
-
-void rzi_lora_poll(void)
-{
-	if (rzi_lora_is_active() && rzi_lora_backend.poll != NULL) {
-		rzi_lora_backend.poll();
-	}
 }
 
 static int call_test(int (*fn)(void))
 {
 	int rc = check_thread();
 
-	if (rc != 0 || !rzi_lora_is_active()) {
+	if (rc != 0 || !rzi_radio_services_ready()) {
 		return rc != 0 ? rc : -RZI_ERR_NOT_READY;
 	}
 	if (fn == NULL) {
@@ -344,7 +307,7 @@ int rzi_lora_test_get_rssi(int16_t *rssi_dbm)
 {
 	int rc = check_thread();
 
-	if (rc != 0 || !rzi_lora_is_active()) {
+	if (rc != 0 || !rzi_radio_services_ready()) {
 		return rc != 0 ? rc : -RZI_ERR_NOT_READY;
 	}
 	if (rssi_dbm == NULL) {
@@ -365,7 +328,7 @@ int rzi_lora_test_tx(uint32_t packet_count)
 {
 	int rc = check_thread();
 
-	if (rc != 0 || !rzi_lora_is_active()) {
+	if (rc != 0 || !rzi_radio_services_ready()) {
 		return rc != 0 ? rc : -RZI_ERR_NOT_READY;
 	}
 	if (rzi_lora_backend.test_tx == NULL) {
@@ -378,7 +341,7 @@ int rzi_lora_test_rx(uint32_t packet_count)
 {
 	int rc = check_thread();
 
-	if (rc != 0 || !rzi_lora_is_active()) {
+	if (rc != 0 || !rzi_radio_services_ready()) {
 		return rc != 0 ? rc : -RZI_ERR_NOT_READY;
 	}
 	if (rzi_lora_backend.test_rx == NULL) {
@@ -391,7 +354,7 @@ int rzi_lora_test_cw(uint32_t frequency_hz, int8_t power_dbm, uint32_t duration_
 {
 	int rc = check_thread();
 
-	if (rc != 0 || !rzi_lora_is_active()) {
+	if (rc != 0 || !rzi_radio_services_ready()) {
 		return rc != 0 ? rc : -RZI_ERR_NOT_READY;
 	}
 	if (rzi_lora_backend.test_cw == NULL) {

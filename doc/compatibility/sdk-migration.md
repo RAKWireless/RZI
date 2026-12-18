@@ -5,9 +5,30 @@ development snapshots. For a RUI3 application, start with the
 [RUI3 service mapping](rui3-mapping.md). For a serial host, see the
 [AT command reference](at-commands.md).
 
+## UART AT startup
+
+With `CONFIG_RZI_AT_ADAPTER_UART=y`, define the `rzi-at-uart` devicetree
+alias and remove the application call to `rzi_at_uart_init()`. Register
+application commands with `rzi_at_register_commands(commands, ARRAY_SIZE(commands))`
+before `rzi_init()` to handle the first request. Retry `rzi_init()` on a
+UART startup failure. For a custom transport, disable the UART adapter and
+call `rzi_at_init()` after `rzi_init()`.
+
 ## Removed C interfaces
 
-All eight functions below have also left the LLEXT export table. Update the
+Remove calls to `rzi_lora_is_active()` and check the return value of
+`rzi_init()` at startup. After successful initialization, call the P2P
+operations directly and handle their return values. To check whether a
+receive window is open, use `rzi_lora_receive_active()`.
+
+Remove `rzi_lora_poll()` from application loops. Register callbacks and prepare
+their state before submitting a request. The radio dispatcher now delivers
+`tx_done` and `rx_done` automatically. Use a semaphore to wake a waiting
+application thread, or copy the received bytes into a message queue before
+returning. P2P and LoRaWAN share this thread, so waiting for another radio
+callback inside one blocks both services.
+
+The eight functions in the table also left the LLEXT export table. Update the
 source and rebuild affected applications and extensions together with their
 firmware. A previously built extension that imports a removed name cannot
 resolve it on the new firmware.
@@ -30,6 +51,8 @@ The AT adapter retains `AT+NWM` and the existing version 1 record at
 `rzi/network_mode` when AT persistence is enabled. This preference selects
 P2P modulation on a dual-service image. `AT+PNM` controls the LoRaWAN
 public/private sync word independently.
+
+<a id="activation-timing"></a>
 
 ## Activation timing
 

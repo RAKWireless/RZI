@@ -13,7 +13,6 @@
 #include <zephyr/sys/util.h>
 
 #include "at_lora_priv.h"
-#include "../../../lora/backend/lora_backend.h"
 
 static __maybe_unused void ignore_result(int result)
 {
@@ -123,16 +122,9 @@ static int extension_init(void)
 	if (rc != 0) {
 		return rc;
 	}
-	rzi_lora_set_poll_wakeup(rzi_at_wake);
 	return rzi_at_lora_restore_modulation();
-}
-
-static void extension_process(void)
-{
-	rzi_lora_poll();
 }
 
 const struct rzi_at_extension rzi_at_lora_extension = {
 	.init = extension_init,
-	.process = extension_process,
 };

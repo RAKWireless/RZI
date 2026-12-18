@@ -4,16 +4,16 @@ Status: normative
 
 <a id="surface"></a>
 
-These 10 headers declare 166 functions, counting getters/setters separately. Macros, enums, callback fields, private symbols, and the two AT headers are excluded. Counts include placeholders and conditional entries.
+These 10 headers declare 164 functions, counting getters/setters separately. Macros, enums, callback fields, private symbols, and the two AT headers are excluded. Counts include placeholders and conditional entries.
 
 | Service | Headers and counts | Total | Responsibility |
 | --- | --- | --- | --- |
 | Common | [init.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/init.h) (1), [version.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/version.h) (1), [err.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/err.h) (2) | 4 | Init, version, errors. |
 | LoRaWAN | [lorawan.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/lorawan.h) (110), [multicast.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/multicast.h) (6), [certification.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/certification.h) (4), [fuota.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lorawan/fuota.h) (11) | 131 | Activation, traffic, link control, packages, updates. |
-| Raw LoRa / FSK | [lora.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lora/lora.h) (17) | 17 | Configuration, traffic, tests. |
+| Raw LoRa / FSK | [lora.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/lora/lora.h) (15) | 15 | Configuration, traffic, tests. |
 | Storage | [storage.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/storage/storage.h) (8) | 8 | Values, records, capacity. |
 | Power | [power.h](https://github.com/RAKWireless/RZI/blob/main/include/rzi/power/power.h) (6) | 6 | PM switch, references, sleep. |
-| Total | 10 headers | 166 | Service/foundation surface. |
+| Total | 10 headers | 164 | Service/foundation surface. |
 
 <a id="function-index"></a>
 
@@ -213,18 +213,16 @@ rzi_fuota_apply()
 </details>
 
 <details>
-<summary>lora/lora.h · 17 functions</summary>
+<summary>lora/lora.h · 15 functions</summary>
 
 ```text
 rzi_lora_register_callbacks()
 rzi_lora_set_modulation()
-rzi_lora_is_active()
 rzi_lora_get_config()
 rzi_lora_set_config()
 rzi_lora_send()
 rzi_lora_receive()
 rzi_lora_receive_active()
-rzi_lora_poll()
 rzi_lora_get_rx_drops()
 rzi_lora_test_rssi()
 rzi_lora_test_get_rssi()
@@ -270,6 +268,7 @@ rzi_power_sleep()
 The separate [MCUboot API](../architecture/boot.md#rak3372-f-upgrade-and-confirmation)
 in `<rzi/boot.h>` provides `rzi_boot_get_status()` and `rzi_boot_confirm()`.
 On scratch-swap builds with image management, `rzi_init()` calls
-`rzi_boot_confirm()` after preparing all enabled services.
+`rzi_boot_confirm()` after storage and radio setup, before UART AT startup,
+unless the application defers confirmation.
 
 See also: [API design index](index.md).

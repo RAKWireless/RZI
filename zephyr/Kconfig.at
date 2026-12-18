@@ -22,6 +22,15 @@ config RZI_AT_DFU
 	  Register AT+BOOT only when sysbuild provides the shared MCUboot
 	  serial recovery request in retained SRAM.
 
+config RZI_AT_MAX_COMMAND_GROUPS
+	int "Maximum number of additional AT command groups"
+	range 1 16
+	default 4
+	help
+	  Each call to rzi_at_register_commands() uses one slot until the
+	  array is unregistered. Built-ins and the optional array supplied
+	  at initialization do not use these slots.
+
 config RZI_AT_COMMAND_LORAWAN
 	bool "LoRaWAN AT command package"
 	depends on RZI_LORAWAN
@@ -44,7 +53,8 @@ config RZI_AT_ADAPTER_UART
 	select UART_INTERRUPT_DRIVEN
 	default n
 	help
-	  Bind the AT framework to one application-selected interrupt UART.
+	  Start the AT service on the interrupt-driven rzi-at-uart devicetree
+	  alias during rzi_init(). Leave this disabled for a custom transport.
 
 config RZI_AT_ECHO
 	bool "Echo AT input characters"

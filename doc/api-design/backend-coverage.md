@@ -25,7 +25,7 @@ LoRaWAN has one embedded base table and nine optional domain tables. Assignments
 | [certification](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/ops/lorawan_certification_ops.h) | Mode/port | 4 / 4 | Requires CERTIFICATION; no separate capability bit. |
 | [fuota](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/ops/lorawan_fuota_ops.h) | Sync, images, reboot, multicast stop | 5 / 5 | Requires RZI_LORAWAN_FUOTA; backend owns packages. |
 | **LoRaWAN total** | Ten groups | **92 / 92** | Maximum assigned union. |
-| [Raw LoRa](https://github.com/RAKWireless/RZI/blob/main/src/lora/backend/lora_backend_usp.c) | RAC traffic, configuration, tests, poll | 15 / 15 | 8 assignments without TEST_MODE; separate from LoRaWAN total. |
+| [Raw LoRa](https://github.com/RAKWireless/RZI/blob/main/src/lora/backend/lora_backend_usp.c) | RAC traffic, configuration, tests | 14 / 14 | All seven test operations use RAC, including builds without LBM test mode. The radio dispatcher drains completions separately. |
 
 After `base.init`, the service checks for an active session. If idle, it restores OTAA fields through `credentials->set_otaa_credentials`. It then restores network settings before entering READY or JOINED. Later credential changes apply only the affected fields. If `credentials->clear_credentials` fails, the service uses the OTAA setter to restore the prior credentials. Channel masks enter through the join configuration. Class C uses a capability bit and `base.set_class`.
 
@@ -53,7 +53,7 @@ Kconfig selects features, CMake selects sources, and the linker retains code/dat
 | `CONFIG_RZI_LORA`, `CONFIG_RZI_LORA_BACKEND_USP` | Raw LoRa facades and USP RAC. Raw LoRa can enable the shared USP platform independently of the RZI LoRaWAN service. |
 | `CONFIG_LORA_BASICS_MODEM_CLASS_B`, `CONFIG_LORA_BASICS_MODEM_CLASS_C` | Class B ops/capability and Class C capability respectively; declarations remain. |
 | `CONFIG_LORA_BASICS_MODEM_MULTICAST`, `CONFIG_LORA_BASICS_MODEM_CSMA` | Multicast ops and four CSMA members respectively. |
-| `CONFIG_LORA_BASICS_MODEM_CERTIFICATION`, `CONFIG_LORA_BASICS_MODEM_TEST_MODE` | LoRaWAN certification ops/package and Raw LoRa radio-test ops/API respectively (both default `y`). |
+| `CONFIG_LORA_BASICS_MODEM_CERTIFICATION`, `CONFIG_LORA_BASICS_MODEM_TEST_MODE` | Both default to `y`. Certification automatically selects LBM test mode for LCTT continuous wave. With certification off, test mode is independently configurable. Raw LoRa tests use RAC. |
 | `CONFIG_RZI_LORAWAN_FUOTA`, `CONFIG_IMG_MANAGER` | FUOTA/backend integration and optional image-copy/upgrade path respectively. |
 | `CONFIG_RZI_STORAGE`, `CONFIG_RZI_POWER` | Storage/Power. Without Storage, LoRaWAN settings stay in RAM. AT persists `AT+NWM` when `CONFIG_RZI_AT_NVM` is enabled. Modem context is separate. System PM uses CONFIG_PM. |
 
@@ -86,7 +86,9 @@ CONFIG_RZI_LORAWAN_BACKEND_USP=y
   LoRaWAN payloads stay in the USP FIFO until dispatch.
   `CONFIG_RZI_LORA_USP_RX_QUEUE_SIZE` controls P2P receive buffering.
 - `CONFIG_RZI_LORAWAN_MAX_CALLBACKS` and
-  `CONFIG_RZI_LORAWAN_DISPATCHER_STACK_SIZE` control subscribers/dispatcher stack; `CONFIG_USP_MAIN_THREAD_STACK_SIZE` separately controls the engine stack.
+  `CONFIG_RZI_LORAWAN_DISPATCHER_STACK_SIZE` control the subscriber limit and shared radio dispatcher stack.
+  P2P-only builds use `CONFIG_RZI_LORA_DISPATCHER_STACK_SIZE`.
+  `CONFIG_USP_MAIN_THREAD_STACK_SIZE` separately controls the engine stack.
 - `CONFIG_RZI_STORAGE_RECORD_MAX_SIZE` affects caller-stack scratch buffers, not a flash quota.
 
 Compare final configs, source lists, ELF/map data, and stacks with a fixed board/toolchain. No measured size savings are claimed here.

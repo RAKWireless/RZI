@@ -289,20 +289,6 @@ enum rzi_lorawan_event_no_rx_threshold_status {
 	RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_USER_THRESHOLD = (1U << 1),
 };
 
-/** Status reported by the USP modem radio test mode. */
-enum rzi_lorawan_event_test_mode_status {
-	/** Test mode ended. */
-	RZI_LORAWAN_EVENT_TEST_MODE_ENDED = 0,
-	/** The final packet of the transmit sequence completed. */
-	RZI_LORAWAN_EVENT_TEST_MODE_TX_COMPLETED = 1,
-	/** A packet completed and another transmit repetition remains. */
-	RZI_LORAWAN_EVENT_TEST_MODE_TX_DONE = 2,
-	/** Test reception completed. */
-	RZI_LORAWAN_EVENT_TEST_MODE_RX_DONE = 3,
-	/** Test reception was aborted. */
-	RZI_LORAWAN_EVENT_TEST_MODE_RX_ABORTED = 4,
-};
-
 /**
  * @brief Events delivered to rzi_lorawan_callbacks.on_event.
  *
@@ -333,13 +319,12 @@ enum rzi_lorawan_event_type {
 	RZI_LORAWAN_EVENT_CLASS_B_STATUS,
 	/** DeviceTime request result. Active member is lorawan_mac_time. */
 	RZI_LORAWAN_EVENT_LORAWAN_MAC_TIME,
-	/** USP radio test-mode status. Active member is test_mode.status. */
-	RZI_LORAWAN_EVENT_TEST_MODE,
+	/* Value 9 is reserved for the retired radio test notification. */
 	/**
 	 * Regional duty cycle started or stopped delaying uplinks. Active member
 	 * is regional_duty_cycle.limited.
 	 */
-	RZI_LORAWAN_EVENT_REGIONAL_DUTY_CYCLE,
+	RZI_LORAWAN_EVENT_REGIONAL_DUTY_CYCLE = 10,
 	/**
 	 * Uplinks went unanswered for too long. Active member is no_downlink.reason_mask,
 	 * a bitwise OR of RZI_LORAWAN_EVENT_NO_RX_THRESHOLD_* reasons.
@@ -358,11 +343,6 @@ struct rzi_lorawan_event {
 	enum rzi_lorawan_event_type type;
 
 	union {
-		/** Radio test result for TEST_MODE. */
-		struct {
-			enum rzi_lorawan_event_test_mode_status status;
-		} test_mode;
-
 		/* Uplink and downlink */
 		/** TXDONE result, including NOT_SENT. */
 		struct rzi_lorawan_tx_result txdone;
@@ -398,7 +378,7 @@ struct rzi_lorawan_event {
 /**
  * @brief Asynchronous service callback.
  *
- * on_event executes serially in the RZI dispatcher thread, never in an ISR
+ * on_event executes serially in the shared radio dispatcher thread, never in an ISR
  * or the backend modem callback. Each delivered public event produces one call.
  * Each type has independent space for its first pending result. Downlink
  * frames are read from the modem FIFO at dispatch. A single notification

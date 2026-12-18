@@ -27,7 +27,8 @@ rzi/
         │   ├── 0004-reuse-license-annotations.patch
         │   ├── 0005-fuota-session-hooks.patch
         │   ├── 0015-optional-certification-and-test-mode.patch
-        │   └── 0019-certification-port-control.patch
+        │   ├── 0019-certification-port-control.patch
+        │   └── 0020-certification-cw-timeout.patch
         ├── usp_zephyr/
         │   ├── 0005-stm32wl-subghz-radio.patch
         │   ├── 0006-zephyr-4.5-warning-fixes.patch
@@ -98,9 +99,13 @@ cannot yield, which is the idle thread during that locked resume
 when `CONFIG_RZI_USP_IDLE_UNTIL_INIT=y`. `usp/0015` and `usp_zephyr/0016`
 gate the LoRaWAN certification package and radio test mode on
 `CONFIG_LORA_BASICS_MODEM_CERTIFICATION` and `CONFIG_LORA_BASICS_MODEM_TEST_MODE`
-(both default `y`) so flash-constrained builds can omit them. `usp/0019` adds a per-stack
+(both default `y`). Certification selects test mode for TS224 continuous wave.
+To omit test mode, disable both options. `usp/0019` adds a per-stack
 FPort 224 permission checked before parsing certification commands. The
 permission defaults to enabled and leaves certification mode unchanged.
+`usp/0020` schedules the TS224 continuous-wave stop from the modem clock
+plus the requested duration. The previous uplink timestamp only applies to
+periodic uplinks. LCTT needs both LBM options. P2P tests use RAC directly.
 `usp_zephyr/0017`
 sizes the LoRaWAN context read-modify-write buffer to at least 4 KiB and erases
 the page reported by the flash device that holds the context partition. The

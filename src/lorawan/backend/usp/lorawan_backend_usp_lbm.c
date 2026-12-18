@@ -6,6 +6,8 @@
  */
 
 #include <string.h>
+#include <zephyr/sys/util.h>
+
 #include "smtc_modem_hal.h"
 #include "lorawan_api.h"
 #include "modem_supervisor_light.h"
@@ -135,7 +137,7 @@ bool rzi_usp_lbm_clear_session(uint8_t stack_id)
 	};
 	static const uint8_t zero[SMTC_SE_KEY_SIZE];
 
-	for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
+	for (size_t i = 0; i < ARRAY_SIZE(keys); ++i) {
 		if (smtc_secure_element_set_key(keys[i], zero, stack_id) != SMTC_SE_RC_SUCCESS) {
 			return false;
 		}

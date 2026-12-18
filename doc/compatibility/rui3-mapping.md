@@ -270,10 +270,10 @@ This header contains package/stack callbacks excluded from application mapping. 
 | RUI3 C declaration | RZI public API / destination | Mapping | Differences and limits |
 | --- | --- | --- | --- |
 | `service_lora_trssi(int16_t *rssiVal)` | `rzi_lora_test_rssi(void)` `rzi_lora_test_get_rssi(int16_t *rssi_dbm)` | Mapped | Start/read split; getter returns BUSY until ready. |
-| `service_lora_ttone(void)` | `rzi_lora_test_tone(void)` | Mapped | USP/LBM radio test mode. |
+| `service_lora_ttone(void)` | `rzi_lora_test_tone(void)` | Mapped | USP RAC continuous wave. |
 | `service_lora_toff(void)` | `rzi_lora_test_stop(void)` | Mapped | Stops radio tests, not service deinitialization. |
-| `service_lora_trx(int32_t nb_packet)` | `rzi_lora_test_rx(uint32_t packet_count)` | Mapped | Receive-packet test through USP RAC/LBM. |
-| `service_lora_ttx(int32_t nb_packet)` | `rzi_lora_test_tx(uint32_t packet_count)` | Mapped | Transmit-packet test through USP RAC/LBM. |
+| `service_lora_trx(int32_t nb_packet)` | `rzi_lora_test_rx(uint32_t packet_count)` | Mapped | Receive-packet test through USP RAC. |
+| `service_lora_ttx(int32_t nb_packet)` | `rzi_lora_test_tx(uint32_t packet_count)` | Mapped | Transmit-packet test through USP RAC. |
 | `service_lora_set_tconf(testParameter_t *Param)` | `rzi_lora_set_config(const struct rzi_lora_config *config)` | Partial | Only rzi_lora_config fields are covered. No equivalent AFC, CRC-enable, fixed payload-size, hopping, or some test-timeout fields. |
 | `service_lora_get_tconf(testParameter_t *Param)` | `rzi_lora_get_config(struct rzi_lora_config *config)` | Partial | Only rzi_lora_config fields are covered. No equivalent AFC, CRC-enable, fixed payload-size, hopping, or some test-timeout fields. |
 | `service_lora_tth(const testParameter_t *param)` | — | Unmapped | RUI3 hopping test; single-frequency TX/RX is not equivalent. |

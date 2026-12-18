@@ -440,13 +440,16 @@ LoRaWAN has radio priority. A finite receive keeps its original deadline.
 Encryption XORs the payload with the stored key and IV.
 
 `TCONF` reads or writes the six P2P configuration fields. `TRX` and `TRTH`
-start shared continuous receive. `TRTH` accepts the legacy hop parameters
-and listens on the configured frequency. `TRSSI`, `TTONE`, `CW`, `TTX`
-and `TTH` use exclusive test mode when supported. An active join or joined
-session returns `AT_BUSY_ERROR`. To run one of these tests, explicitly leave
-with `AT+JOIN=0` first. During the test, JOIN and ordinary P2P requests
-return busy. `AT+TOFF` stops a test receiver or exits exclusive mode. On OK,
-a provisioned device can issue `AT+JOIN` immediately and wait for `+EVT:JOINED`.
+share RAC receive windows with LoRaWAN. `TTX` and `TRX` stop after the
+requested packet count. Zero means continuous operation. `TTH` and `TRTH`
+use the last legacy hop parameter as the count and stay on one frequency.
+
+`TRSSI`, `TTONE`, `CW`, `TTX` and `TTH` require an idle radio. Leave an
+active network with `AT+JOIN=0` and stop ordinary P2P reception first.
+During an exclusive test, JOIN, region changes and ordinary P2P requests
+return `AT_BUSY_ERROR`. The last field of `AT+CW=<Hz>:<dBm>:<ms>` sets
+the duration in milliseconds. Zero keeps the carrier on like `TTONE`.
+`AT+TOFF` stops a running test without cancelling ordinary P2P reception.
 
 ## RUI3 commands not implemented
 
@@ -487,6 +490,8 @@ backend such as NVS for persistence.
 including the `AT+NWM` preference. An AT build without this option can
 still persist shared LoRaWAN settings when RZI Storage is enabled.
 Class, ADR, DR and the MAC request policies are runtime choices.
+
+<a id="factory-reset"></a>
 
 ### Factory reset
 

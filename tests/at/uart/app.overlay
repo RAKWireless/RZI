@@ -1,0 +1,16 @@
+/* SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/ {
+	aliases {
+		rzi-at-uart = &at_uart;
+	};
+
+	at_uart: uart-emul {
+		compatible = "zephyr,uart-emul";
+		zephyr,deferred-init;
+		current-speed = <115200>;
+		rx-fifo-size = <128>;
+		tx-fifo-size = <128>;
+	};
+};

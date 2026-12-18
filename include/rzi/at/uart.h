@@ -29,18 +29,20 @@ extern "C" {
 /**
  * @brief Initialize the AT service on an interrupt-driven UART.
  *
- * RZI takes exclusive ownership of the UART receive callback after this
- * function succeeds.
+ * With CONFIG_RZI_AT_ADAPTER_UART, rzi_init() calls this function for the
+ * rzi-at-uart alias. Applications should register their command arrays with
+ * rzi_at_register_commands() and call rzi_init() once. A second UART
+ * initialization returns -RZI_ERR_ALREADY. RZI takes exclusive ownership
+ * of the UART receive callback on success.
  *
  * @param uart Ready UART device with interrupt-driven API support.
  * @param commands Optional application commands with the lifetime required by rzi_at_init().
- * @param count Number of commands. Pass NULL and 0 for built-ins only.
+ * @param count Number of commands. Pass NULL and 0 to omit the startup array.
  *
  * @return Zero when initialized, otherwise a negative RZI_ERR_* from device
  *         validation, the UART driver, or the AT service.
  *
- * @pre UART interrupt support is enabled. If USP radio commands are built
- *      in, call rzi_init() successfully before starting the adapter.
+ * @pre UART interrupt support is enabled and selected radio services are ready.
  * @note Thread context only.
  */
 __must_check int rzi_at_uart_init(const struct device *uart, const struct rzi_at_command *commands,

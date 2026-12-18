@@ -291,6 +291,7 @@ install, not `zephyr.hex`; see [`doc/architecture/boot.md`](doc/architecture/boo
 | Sample | Purpose |
 |---|---|
 | [`samples/lorawan/periodical_uplink`](samples/lorawan/periodical_uplink/README.rst) | OTAA join and periodic uplink, with a low-power variant |
+| [`samples/lorawan/multiprotocol`](samples/lorawan/multiprotocol/README.rst) | Exchange P2P PING/PONG frames and report the counts over LoRaWAN Class A on one radio |
 | [`samples/lorawan/fuota`](samples/lorawan/fuota/README.rst) | ChirpStack-compatible FUOTA (`rak4631/nrf52840/rzi`, `rak3372_f`) |
 | [`samples/at`](samples/at/README.rst) | RUI3-compatible AT modem (LoRaWAN, P2P, radio tests) over USB CDC (`rak4631/nrf52840/rzi`) or uart20 (`rak3362`) |
 | [`samples/lora/tx_cw`](samples/lora/tx_cw/README.rst) | Continuous-wave carrier for RF measurements |

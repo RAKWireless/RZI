@@ -14,7 +14,8 @@ The text trees trace major USP calls and continuation steps. Checks/secondary br
 ```text
 include/rzi/lorawan/*.h
          ↓
-lorawan.c                 Lifecycle, join/leave/send, state, subscribers, dispatcher
+lorawan.c                 Lifecycle, join/leave/send, state, subscribers, event queue
+../common/radio_dispatch.c Shared callback thread for LoRaWAN and P2P
 api/*.c                   Configuration, credentials, channels, domain facades
          ↓
 backend/lorawan_backend.h  base + typed optional ops
@@ -79,7 +80,7 @@ rzi_lorawan_join()
 
 [asynchronous JOINED / JOINFAIL]
 modem_event_callback() → rzi_lorawan_usp_on_event() → rzi_lorawan_usp_publish()
-→ submit_event() → event queue → dispatcher() → dispatch()
+→ submit_event() → event queue → dispatcher() → rzi_lorawan_dispatch_one() → dispatch()
   ├─ apply_joined()                             [JOINED only]
   ├─ notification_is_current() → on_event       [before each subscriber]
   └─ notify_services()                         [unless the join was invalidated]
@@ -128,7 +129,11 @@ modem_event_callback()                           [src/usp/usp_platform.c]
       └─ queue_entry() → sys_dlist_append()
 
 [RZI dispatcher thread]
-dispatcher()
+dispatcher()               [one turn per enabled service, repeat until idle]
+├─ rzi_lorawan_dispatch_one()
+└─ rzi_lora_dispatch_one()                       [P2P TX or RX]
+
+rzi_lorawan_dispatch_one()
 ├─ take_event()
 ├─ [DOWNDATA] dispatch_downlinks()               [repeat while frames remain]
 │  ├─ base.get_downlink → usp_get_downlink()
@@ -151,7 +156,7 @@ backend becomes idle. Serial callers wait for their completion event.
 
 Application callbacks run in the dispatcher, not inside modem submission. Chapter 5 covers loss.
 
-Sources: [send/dispatcher](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c), [USP uplink](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp.c), [USP events](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp_event.c), [modem events](https://github.com/RAKWireless/RZI/blob/main/src/usp/usp_platform.c).
+Sources: [send and event queue](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/lorawan.c), [dispatcher](https://github.com/RAKWireless/RZI/blob/main/src/common/radio_dispatch.c), [USP uplink](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp.c), [USP events](https://github.com/RAKWireless/RZI/blob/main/src/lorawan/backend/usp/lorawan_backend_usp_event.c), [modem events](https://github.com/RAKWireless/RZI/blob/main/src/usp/usp_platform.c).
 
 DOWNDATA is independent reception, including Class B/C windows. A single DOWNDATA notification drains the FIFO in frame order, including frames that arrive during earlier callbacks.
 

@@ -208,8 +208,9 @@ its trailer format unchanged. Preserve settings and modem context on the
 external NOR. Do not switch modes during a pending upgrade.
 
 With scratch swap and the MCUboot image manager enabled, `rzi_init()` calls
-`rzi_boot_confirm()` after all enabled services initialize and before it
-reports success by default. The FUOTA sample sets
+`rzi_boot_confirm()` after storage and radio setup and before UART AT startup
+by default. A subsequent AT startup failure leaves the image confirmed.
+The FUOTA sample sets
 `CONFIG_RZI_MCUBOOT_DEFER_CONFIRM=y` and confirms the image itself after
 checking the update journal and joining LoRaWAN.
 If initialization or confirmation fails, the caller can retry `rzi_init()`.
