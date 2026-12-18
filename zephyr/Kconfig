@@ -1,6 +1,18 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 RAKwireless
 # SPDX-License-Identifier: Apache-2.0
 
+config RZI_MCUBOOT_VERSION
+	def_bool MCUBOOT
+	depends on BOARD_RAK3172_STM32WLE5XX_RZI || BOARD_RAK3372_F || \
+		   BOARD_RAK4631_NRF52840_RZI || BOARD_RAK3362_NRF54L15_CPUAPP
+	select BINDESC
+	select BINDESC_DEFINE
+	select BINDESC_DEFINE_VERSION
+	select BINDESC_APP_VERSION_STRING
+	help
+	  Embed MCUboot's own VERSION string after the Cortex-M vector
+	  table so AT+BOOTVER can identify the installed bootloader.
+
 config RZI_MCUBOOT_RESET_CAUSE
 	bool "Preserve the RAK3372-F reset cause in MCUboot"
 	depends on BOARD_RAK3372_F && BOOT_SERIAL_BOOT_MODE

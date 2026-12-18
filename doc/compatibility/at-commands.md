@@ -74,7 +74,10 @@ accepted, not that the radio operation has completed.
 - `AT+HWMODEL` reports `CONFIG_BOARD`; `AT+HWID` reports `CONFIG_SOC`.
 - `AT+SN` and `AT+FSN` report a serial derived from `hwinfo` when available.
 - `AT+ALIAS` stores an operator name (max 16 characters).
-- `AT+BUILDTIME`, `AT+REPOINFO` and `AT+BOOTVER` report build information.
+- `AT+BUILDTIME` and `AT+REPOINFO` report build information.
+- `AT+BOOTVER=?` reads the [installed MCUboot version](../architecture/boot.md#installed-mcuboot-version).
+  For example, `AT+BOOTVER=2.5.0` is followed by `OK`. An unavailable or
+  invalid version descriptor returns `AT_ERROR`.
 - `AT+DEBUG` reports the version, lock and echo state. With
   `CONFIG_RZI_AT_DEBUG_LOG=y`, use `AT+DEBUG=?` to read the saved diagnostic
   log switch and `AT+DEBUG=0` or `AT+DEBUG=1` to change it. Other builds

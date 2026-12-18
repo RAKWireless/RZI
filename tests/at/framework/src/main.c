@@ -12,6 +12,7 @@
 #include <rzi/version.h>
 #include <rzi/at/at.h>
 #include "../../../../src/at/at_priv.h"
+#include "../../../../src/boot/boot_version.h"
 #if defined(CONFIG_RZI_AT_NVM)
 #include <rzi/storage/storage.h>
 #endif
@@ -212,6 +213,46 @@ ZTEST(rzi_at_framework, test_boot_requires_serial_recovery)
 #endif
 	rzi_at_set_locked(true);
 	send_command_until("AT+BOOT\r", "\r\nAT_ERROR\r\n");
+}
+
+/* Zephyr binary descriptors from a simulated MCUboot image. */
+static uint8_t boot_descriptors[] = {
+	0x46, 0x60, 0xa4, 0x7e, 0x5a, 0x3e, 0x86, 0xb9, 0x00, 0x18, 0x06, 0x00,
+	'2',  '.',  '5',  '.',  '0',  0,    0,    0,    0xff, 0xff, 0x00, 0x00,
+};
+
+const char *__wrap_rzi_boot_version_get(void)
+{
+	return rzi_boot_version_parse(boot_descriptors, sizeof(boot_descriptors));
+}
+
+ZTEST(rzi_at_framework, test_installed_boot_version)
+{
+	send_command_until("AT+BOOTVER=?\r", "\r\nAT+BOOTVER=2.5.0\r\nOK\r\n");
+	memcpy(boot_descriptors + 12, "2.4.1", 6);
+	send_command_until("AT+BOOTVER=?\r", "\r\nAT+BOOTVER=2.4.1\r\nOK\r\n");
+	memcpy(boot_descriptors + 12, "2.5.0", 6);
+	boot_descriptors[0] = 0;
+	send_command_until("AT+BOOTVER=?\r", "\r\nAT_ERROR\r\n");
+	boot_descriptors[0] = 0x46;
+	send_command_until("AT+BOOTVER=1\r", "\r\nAT_ERROR\r\n");
+}
+
+ZTEST(rzi_at_framework, test_invalid_boot_version)
+{
+	uint8_t data[sizeof(boot_descriptors)];
+
+	memcpy(data, boot_descriptors, sizeof(data));
+	zassert_is_null(rzi_boot_version_parse(data, 7));
+	zassert_is_null(rzi_boot_version_parse(data, 17));
+	data[17] = 'x';
+	zassert_is_null(rzi_boot_version_parse(data, sizeof(data)));
+	data[17] = 0;
+	data[12] = '\r';
+	zassert_is_null(rzi_boot_version_parse(data, sizeof(data)));
+	data[12] = '2';
+	data[9] = 0x19;
+	zassert_is_null(rzi_boot_version_parse(data, sizeof(data)));
 }
 
 ZTEST(rzi_at_framework, test_debug_legacy_operations)

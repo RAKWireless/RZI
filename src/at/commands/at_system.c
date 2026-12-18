@@ -42,6 +42,7 @@
 #endif
 
 #include "../at_priv.h"
+#include "../../boot/boot_version.h"
 
 #define RZI_ATCMD_VER         "VER"
 #define RZI_ATCMD_FIRMWAREVER "FIRMWAREVER"
@@ -318,9 +319,14 @@ static int handle_boot(const struct rzi_at_request *request, void *user_data)
 
 static int handle_bootver(const struct rzi_at_request *request, void *user_data)
 {
+	const char *version = rzi_boot_version_get();
+
 	ARG_UNUSED(request);
 	ARG_UNUSED(user_data);
-	return rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_BOOTVER, "RZI MCUboot"));
+	if (version == NULL) {
+		return -RZI_ERR_NO_DATA;
+	}
+	return rzi_at_respond_value(RZI_AT_VALUE(RZI_ATCMD_BOOTVER, "%s"), version);
 }
 
 static int handle_debug(const struct rzi_at_request *request, void *user_data)
@@ -622,7 +628,7 @@ static const struct rzi_at_command commands[] = {
 #endif
 	{
 		.name = RZI_ATCMD_BOOTVER,
-		.help = "get the version of RUI Bootloader",
+		.help = "get the installed MCUboot version",
 		.allowed_operations = RZI_AT_ALLOW_READ,
 		.handler = handle_bootver,
 	},

@@ -8,6 +8,18 @@ how to flash, and how FUOTA lands in a slot.
 
 See also: [fuota.md](../api/fuota.md).
 
+## Installed MCUboot version
+
+RZI enables Zephyr's application version string descriptor in the MCUboot
+image. Its value comes from MCUboot's own `boot/zephyr/VERSION` file.
+On the supported Cortex-M boards the descriptor block immediately follows
+the vector table in `boot_partition`. The application reads that block
+when it receives `AT+BOOTVER=?`. The partition layout is unchanged.
+
+An application-only update leaves this version unchanged. If the installed
+bootloader predates the descriptor, the query returns `AT_ERROR`. To enable
+the query on such devices, install the matching merged image over SWD.
+
 ## Contract (every product board)
 
 1. Target an RZI board or variant. For upstream RAK4631 and RAK3172,

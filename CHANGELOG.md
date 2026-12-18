@@ -18,6 +18,9 @@ Initial release of RZI, a C SDK for RAKWireless devices running Zephyr.
 
 ### Changed
 
+- `AT+BOOTVER=?` now reports the installed MCUboot version, for example
+  `AT+BOOTVER=2.5.0`. Flash the updated merged image once to install the
+  version descriptor. Older bootloaders without it return `AT_ERROR`.
 - The build now generates the SDK version from the first version heading
   in this changelog. Applications continue to include `<rzi/version.h>`.
 - Use `ATZ` for a normal reboot. With serial recovery enabled on RAK3372-F,
